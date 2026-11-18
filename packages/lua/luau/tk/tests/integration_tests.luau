@@ -127,7 +127,7 @@ end
 local function stopServer(child: any, port: number): ()
 	-- Graceful: the HTTP route tears the server down and unregisters the row.
 	pcall(function()
-		net.request("http://127.0.0.1:" .. tostring(port) .. "/api/stop", { method = "POST" })
+		net.request("http://127.0.0.1:" .. tostring(port) .. "/api/stop", { method = "POST", headers = { ["content-type"] = "application/json" }, body = "{}" })
 	end)
 	pcall(function()
 		child:kill()

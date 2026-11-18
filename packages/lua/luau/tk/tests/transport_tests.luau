@@ -71,7 +71,7 @@ check("lune.request: happy path with method + body passthrough", function()
 		return {
 			status = 200,
 			headers = { ["content-type"] = "application/json" },
-			body = json.encode({ method = req.method, path = req.path, parsed = json.decode(body) }),
+			body = json.encode({ method = req.method, path = req.path, parsed = json.decode(body), contentType = req.headers["content-type"] }),
 		}
 	end)
 	local ok, res = pcall(function()
@@ -83,6 +83,8 @@ check("lune.request: happy path with method + body passthrough", function()
 	local echoed = json.decode(res.body)
 	assert(echoed.method == "POST" and echoed.path == "/api/rpc")
 	assert(echoed.parsed.verb == "issue.create")
+	-- tk web's request guard refuses a state-changing request that is not declared JSON.
+	assert(echoed.contentType == "application/json", "content-type " .. tostring(echoed.contentType))
 end)
 
 check("lune.request: GET without body", function()

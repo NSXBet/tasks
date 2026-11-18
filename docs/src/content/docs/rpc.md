@@ -23,6 +23,7 @@ The socket is `tkd.sock` in the OS temp directory (`TKD_SOCKET` overrides it) �
 
 - `root` is **not** accepted from the client. The server injects the workspace it serves into every request; any client-supplied `root` is ignored. This keeps a browser page from pointing RPC calls at another workspace.
 - Bodies are single JSON objects (not NDJSON lines), capped at 1 MiB (`413` above the cap); malformed JSON is `400`.
+- Requests pass the web server's request guard first: `content-type: application/json` is required, the `Host` must name loopback (`localhost`, `127.0.0.1`, `[::1]`), and a browser's `Origin` / `Sec-Fetch-Site` must be same-origin. A refused request gets `403 {"error":{"kind":"forbidden","message":…}}` — an HTTP-level answer, not an RPC envelope and not one of the RPC error kinds. See Architecture → Request guard.
 
 ```sh
 curl -X POST http://localhost:21579/api/rpc \

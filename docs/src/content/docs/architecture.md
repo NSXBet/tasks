@@ -214,6 +214,17 @@ The event wire has one writer path and one reader path; there is no daemon broke
 | `POST /api/review/:id/comments/send` | the explicit batched send (`{ ids? }`) |
 | `POST /api/review/:id/commit`, `POST /api/review/:id/pr` | WORKSPC `commit` (`{ message }`) and `open pr` (`tk pr create`) |
 
+**Request guard** (`packages/web/src/guard.ts`, `guardRequest`): the server has no login and any web page can make the user's browser send requests to localhost, so one guard runs before every route. A refusal is always `403 {"error":{"kind":"forbidden","message":…}}`.
+
+| Rule | Applies to | Stops |
+|---|---|---|
+| `Host` names `localhost`, `127.0.0.1` or `[::1]`; a port in it must be the server's own (a bare name is accepted — lune's HTTP client, which the Luau client runs on, sends no port) | every request | DNS rebinding — an attacker's domain pointed at 127.0.0.1 still sends its own name as `Host` |
+| `Content-Type` is `application/json` | every method except `GET`/`HEAD` | cross-site forms, `fetch` no-cors and `sendBeacon`, which can only send `text/plain`, urlencoded or multipart without a CORS preflight; JSON forces a preflight, which the server refuses (`OPTIONS` gets the same 403, and no response carries `Access-Control-Allow-*`) |
+| `Sec-Fetch-Site`, when sent, is `same-origin` or `none` | every method except `GET`/`HEAD` | requests a browser labels `cross-site` or `same-site` (another localhost port) |
+| `Origin`, when sent, is `http://<Host>` | every method except `GET`/`HEAD` | cross-origin requests from browsers that send no fetch metadata; `Origin: null` (sandboxed frames) |
+
+Clients outside a browser — `tk web` repointing a live instance, `tk web stop`, curl, scripts — send neither `Sec-Fetch-Site` nor `Origin` and pass on the JSON content type alone. That is safe because page script cannot remove `Origin` from a cross-origin `POST` and cannot send a JSON content type cross-origin without the preflight. Every `POST`/`PUT` therefore needs `content-type: application/json`, including the body-less ones (`POST /api/stop`, `POST /api/sprint/close`). `GET`s are only Host-checked: without CORS headers another origin can trigger a read but never see the answer, and the one `GET` that changes state (`?ws=`) has its own rule above. The guard does not authenticate anyone — a local process, or a LAN peer that forges `Host` while the server still binds all interfaces, is not stopped by it (see Concerns → Security Considerations).
+
 **State Management:**
 - Server-side state lives entirely in the storage backend; the process holds no entity caches beyond one open `SurfaceStore`.
 - TUI state: single React `App` component owns all `useState` (board, view, selection, modal, composer, toast) and exposes it via `AppContext`/`useApp()` (`packages/tui/src/app/context.ts`); no external state library, no panel touches the store directly.
