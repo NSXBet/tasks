@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_WEB_BASE, HARNESS_REGISTRY, agentLine, commentSummary, commentsLine, detectHarness, harnessEntry, reviewDoors } from '../src/index.js';
+import { DEFAULT_WEB_BASE, HARNESS_REGISTRY, agentLine, commentSummary, commentsLine, detectHarness, harnessEntry, reviewDoors, webLink, WORKSPACE_PARAM } from '../src/index.js';
 
 describe('review record', () => {
   it('registry is data with omp first, codex and cursor present', () => {
@@ -14,6 +14,11 @@ describe('review record', () => {
   });
   it('doors are the tui command and the web url', () => {
     expect(reviewDoors('tk-1', 'http://x:1/')).toEqual({ tui: 'tk review tk-1', web: 'http://x:1/tasks/tk-1' });
+  });
+  it('the web door carries the workspace folder as ?ws= and composes with an existing query', () => {
+    expect(reviewDoors('tk-1', 'http://x:1', '/w/a b')).toEqual({ tui: 'tk review tk-1', web: 'http://x:1/tasks/tk-1?ws=/w/a%20b' });
+    expect(webLink('http://x:1', '/tasks/tk-1/diff?file=a.ts', '/w')).toBe('http://x:1/tasks/tk-1/diff?file=a.ts&ws=/w');
+    expect(WORKSPACE_PARAM).toBe('ws');
   });
   it('default web base is the real web server port (WEB_DEFAULT_PORT 21579)', () => {
     expect(DEFAULT_WEB_BASE).toBe('http://localhost:21579');

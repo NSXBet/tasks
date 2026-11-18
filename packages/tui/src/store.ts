@@ -14,6 +14,8 @@ export interface Board {
   readonly fetchedAt: Date;
   /** Web base for review doors: the registered web runtime, else the default port (no probing). */
   readonly webBase: string;
+  /** Workspace root carried in web doors (`?ws=`) so opening one repoints tk web here; absent → bare links. */
+  readonly workspace?: string;
 }
 
 export const isBlocked = (issue: Issue, all: readonly Issue[]): boolean =>
@@ -25,7 +27,7 @@ export const isReady = (issue: Issue, all: readonly Issue[]): boolean =>
   && (issue.deferUntil === null || issue.deferUntil <= new Date())
   && !isBlocked(issue, all);
 
-export const buildBoard = (issues: readonly Issue[], activeSprintId: string | null = null, webBase = `http://localhost:${WEB_DEFAULT_PORT}`): Board => {
+export const buildBoard = (issues: readonly Issue[], activeSprintId: string | null = null, webBase = `http://localhost:${WEB_DEFAULT_PORT}`, workspace?: string): Board => {
   const tally = (predicate: (issue: Issue) => boolean): number => issues.filter(predicate).length;
   return {
     issues,
@@ -40,6 +42,7 @@ export const buildBoard = (issues: readonly Issue[], activeSprintId: string | nu
     },
     fetchedAt: new Date(),
     webBase,
+    ...(workspace === undefined ? {} : { workspace }),
   };
 };
 
@@ -414,7 +417,7 @@ const openTuiStore = async (root: string): Promise<TuiStore> => {
     if (!page.ok) throw new Error(page.error.message);
     const sprints = await surface.sprintList();
     const activeSprintId = sprints.ok ? sprints.value.find((sprint) => sprint.status === "active")?.id ?? null : null;
-    return buildBoard(page.value, activeSprintId, await resolveWebBase(surface.store.tasksDir));
+    return buildBoard(page.value, activeSprintId, await resolveWebBase(surface.store.tasksDir), surface.store.root);
   };
   const watch = (onEvent: (event: WatchEvent) => void): (() => void) => {
     let stopped = false;

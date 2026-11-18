@@ -60,14 +60,17 @@ export const reportStampFor = async (
   return { changes: { commits: stat.commits, files: stat.files, additions: stat.additions, deletions: stat.deletions }, head, at: at.toISOString() };
 };
 
-/** The fallback ladder (see module doc). `cwd` is the repo root: branch refs live in the common dir, so the worktree directory need not exist. */
+/**
+ * The fallback ladder (see module doc). `cwd` is the repo root: branch refs live in the common dir, so the worktree directory need not exist.
+ * `workspace` is carried in the web link (`?ws=`) so opening it repoints tk web there; omit it for a bare link (e.g. a PR body bound for a remote).
+ */
 export const resolveChanges = async (
-  ctx: { readonly cwd: string },
+  ctx: { readonly cwd: string; readonly workspace?: string },
   issue: Issue,
   webBase: string,
   runner: ProcessRunner = bunRunner,
 ): Promise<ChangesView | null> => {
-  const links = changesLinks(issue.id, webBase);
+  const links = changesLinks(issue.id, webBase, ctx.workspace);
   const view = (source: ChangesView['source'], stale: boolean, at: string | null, stat: ChangesStat): ChangesView => ({ id: issue.id, source, stale, at, stat, links });
   const snapshot = readChangesetSnapshot(issue.metadata);
   if (issue.status === 'closed' && snapshot !== null) return view('snapshot', false, issue.closedAt === null ? null : issue.closedAt.toISOString(), statFromChangeset(snapshot));
@@ -94,7 +97,7 @@ export const changesOf = async (store: SurfaceStore, id: string, runner: Process
   const shown = await showIssue(store, id);
   if (!shown.ok) return shown;
   try {
-    return ok(await resolveChanges({ cwd: store.root }, shown.value, await resolveWebBase(store.tasksDir), runner));
+    return ok(await resolveChanges({ cwd: store.root, workspace: store.root }, shown.value, await resolveWebBase(store.tasksDir), runner));
   } catch (cause) {
     return err({ kind: 'runtime', message: cause instanceof Error ? cause.message : String(cause) });
   }

@@ -55,7 +55,7 @@ order: 7
     | status → `rejected` | `↩ <id> rejected — next: tk work <id>` |
     | PR change (`task.pr`, from another session) | `🔀 PR #<n> on <id> — <state> (<url>)`, plus `next: tk close <id>` when merged |
 
-    PR and verdict messages end with the task's stat card line (`Changes · <id>  N commits · +A −D · F files  → <web>/tasks/<id>/diff · tk review <id>`) from `TasksSurface.changes(id)` — the `resolveChanges` ladder, so a worktree out of reach shows the report/snapshot counts with the stale pill. A failed or empty card leaves the message unchanged; the drain brief stays card-free. Never a diff.
+    PR and verdict messages end with the task's stat card line (`Changes · <id>  N commits · +A −D · F files  → <web>/tasks/<id>/diff?ws=<workspace> · tk review <id>`) from `TasksSurface.changes(id)` — the `resolveChanges` ladder, so a worktree out of reach shows the report/snapshot counts with the stale pill. A failed or empty card leaves the message unchanged; the drain brief stays card-free. Never a diff.
 
     Other review moves (resolve, dismiss, reopen) and other status moves stay silent. Every user-authored field has ANSI escapes and C0/C1 control characters stripped.
   - Session-start drain brief: when the session already has a cursor, the gap past it is drained and, if anything matched, one message headed `📬 while you were away` lists it (same formats), then the cursor sits at the log end. A first-ever session seeds its cursor at the log end and sends no brief (no full-history dump).

@@ -88,6 +88,7 @@ export const prCreate = async (deps: PrDeps, id: string, opts: { readonly title?
       op = 'adopt';
     } else {
       const base = (await gitDefaultBranch(deps.cwd, runner)) ?? 'main';
+      // No `workspace`: the PR body lands on the remote, where a local absolute path would only leak the user's filesystem layout.
       const view = await resolveChanges({ cwd: deps.cwd }, issue, deps.webBase ?? DEFAULT_WEB_BASE, runner);
       const body = opts.body ?? [`tk: ${issue.id}`, firstParagraph(issue.description), view === null ? '' : statCardLine(view)].filter((part) => part !== '').join('\n\n');
       pr = await ghPrCreate({ head: branch, base, title: opts.title ?? issue.title, body }, deps.cwd, ghRunner);

@@ -232,7 +232,7 @@ export const TaskView = () => {
   });
 
   if (issue === undefined) return null;
-  const doors = reviewDoors(issue.id, state.board.webBase);
+  const doors = reviewDoors(issue.id, state.board.webBase, state.board.workspace);
   const root = state.store.surface.store.root;
   const centerWidth = Math.max(20, termWidth - navWidth(state) - (showTasks ? TASKS_WIDTH : 0) - (wide ? RAIL_WIDTH : 0) - 3);
   const recorded = typeof issue.metadata["worktree"] === "string" && issue.metadata["worktree"] !== "" ? issue.metadata["worktree"] : null;

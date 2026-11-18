@@ -131,7 +131,7 @@ describe("tk finish (FIN-01)", () => {
     expect(result.stdout).toContain("✓ Finished");
     expect(result.stdout).toContain(`Changes · ${id}`);
     expect(result.stdout).toContain("1 commit · +1 −0 · 1 file");
-    expect(result.stdout).toContain(`/tasks/${id}/diff`);
+    expect(result.stdout).toContain(`/tasks/${id}/diff?ws=`);
     expect(result.stdout).toContain(`tk review ${id}`);
     expect(result.stdout).not.toContain("diff --git");
     expect(result.stdout).not.toContain("@@");
@@ -145,7 +145,10 @@ describe("tk finish (FIN-01)", () => {
     expect(changes["source"]).toBe("live");
     expect(changes["stale"]).toBe(false);
     expect(changes["stat"]).toEqual({ commits: 1, files: 1, additions: 1, deletions: 0 });
-    expect(String((changes["links"] as Record<string, string>)["web"])).toEndWith(`/tasks/${id}/diff`);
+    const web = new URL(String((changes["links"] as Record<string, string>)["web"]));
+    expect(web.pathname).toBe(`/tasks/${id}/diff`);
+    // The link carries the workspace it was printed in, so opening it repoints tk web there.
+    expect(web.searchParams.get("ws")).toBeTruthy();
     const report = (wire["metadata"] as Record<string, unknown>)["report"] as Record<string, unknown>;
     expect(report["changes"]).toEqual({ commits: 1, files: 1, additions: 1, deletions: 0 });
     expect(String(report["head"])).toMatch(/^[0-9a-f]{40}$/);

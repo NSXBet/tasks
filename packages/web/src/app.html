@@ -1312,7 +1312,21 @@
     render();
     if (state.view === "task") void loadTaskView(route.id);
   };
-  const navigate = (url) => { history.pushState(null, "", url); applyRoute(routeFromLocation()); };
+  // `?ws=<workspace>` (the workspace a link was printed in) is the server's to settle: in-app history
+  // never carries it — a stale one would repoint the shared server again on the next reload. A link
+  // for the workspace on screen routes in place without it; one for another workspace is a full load,
+  // so the server switches (or asks) before the page renders.
+  let activeWorkspace = null; // the served workspace, from /api/status
+  const navigate = (url) => {
+    const target = new URL(url, location.href);
+    const ws = target.searchParams.get("ws");
+    if (ws !== null) {
+      if (ws !== activeWorkspace) { location.assign(target.href); return; }
+      target.searchParams.delete("ws");
+    }
+    history.pushState(null, "", target.pathname + target.search + target.hash);
+    applyRoute(routeFromLocation());
+  };
   window.addEventListener("popstate", () => applyRoute(routeFromLocation()));
 
   /* ---------- frame ---------- */
@@ -1442,7 +1456,9 @@
     const fin = typeof m.finished_at === "string" ? ` finished ${m.finished_at.slice(0, 16).replace("T", " ")}` : "";
     return `agent ${harness} · session ${m.agent_session}${fin}`;
   };
-  const doorsFor = (issue) => ({ tui: `tk review ${issue.id}`, web: `${location.origin}/tasks/${issue.id}` });
+  // Mirrors reviewDoors/webLink in @tasks/domain: the web door carries `?ws=<workspace>` (`/` left readable).
+  const wsLink = (path) => activeWorkspace === null ? `${location.origin}${path}` : `${location.origin}${path}${path.includes("?") ? "&" : "?"}ws=${encodeURIComponent(activeWorkspace).replace(/%2F/gi, "/")}`;
+  const doorsFor = (issue) => ({ tui: `tk review ${issue.id}`, web: wsLink(`/tasks/${issue.id}`) });
   // Mirrors commentsLine/commentSummary in @tasks/domain: stored status (legacy resolved:true -> resolved, else open); open+sent = open; dismissed settles.
   const THREAD_STATUSES = ["open", "sent", "resolved", "dismissed"];
   const commentsLine = (issue) => {
@@ -1870,15 +1886,11 @@
     wsSelect.value = s.workspace;
     wsSelect.title = s.workspace;
   };
+  // `?ws=<workspace>` / legacy `?path=<workspace>` deep links are settled server-side before the shell
+  // loads (guarded, then redirected without the parameter), so the page never sees them.
   api("/api/status").then((s) => {
     paintWorkspaces(s);
-    // ?path=<workspace> deep-link: repoint the shared instance, then drop the
-    // param so a reload doesn't re-open it.
-    if (routeFromLocation().view !== null) return; // /tasks/:id/file?path= is a file, not a workspace
-    const wanted = new URLSearchParams(location.search).get("path");
-    if (wanted === null || wanted.length === 0) return;
-    history.replaceState(null, "", location.pathname);
-    api("/api/open", { path: wanted }).catch((err) => { toast(`tk web: ${err.message}`, true); });
+    if (typeof s?.workspace === "string") { activeWorkspace = s.workspace; render(); }
   }).catch(() => {});
   wsSelect.addEventListener("change", () => {
     api("/api/open", { path: wsSelect.value }).catch((err) => {

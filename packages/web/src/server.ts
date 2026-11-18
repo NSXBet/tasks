@@ -20,7 +20,7 @@ import {
 import { ReviewCommentStoreError } from "@tasks/review";
 import { isDocPath } from "@tasks/review/taskview";
 import { gitBranchHead, gitCommonDir } from "@tasks/git";
-import { HARNESS_REGISTRY } from "@tasks/domain";
+import { HARNESS_REGISTRY, WORKSPACE_PARAM } from "@tasks/domain";
 import {
   createSurface, pidAlive, probeWebServer, readRuntimeRegistry, readWebWorkspaces, rootFrom,
   registerRuntime, unregisterRuntime, WEB_DEFAULT_PORT, WEB_RUNTIME_ID, writeWebWorkspaces,
@@ -102,6 +102,57 @@ export class PortBusyError extends Error {
     this.live = live;
   }
 }
+
+const escapeHtml = (text: string): string =>
+  text.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
+
+/** A same-origin redirect that is never cached (the target depends on server state). */
+const seeOther = (location: string): Response =>
+  new Response(null, { status: 303, headers: { location, "cache-control": "no-store" } });
+
+/**
+ * The small standalone page `?ws=` links answer with when they cannot go
+ * straight to the shell: never framed (clickjacking the confirm button), never cached.
+ */
+const workspacePage = (status: number, body: string): Response =>
+  new Response(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>tk web · workspace</title>`
+      + `<meta name="viewport" content="width=device-width, initial-scale=1">`
+      + `<style>body{font:15px/1.5 ui-sans-serif,system-ui,sans-serif;max-width:46rem;margin:12vh auto;padding:0 1.5rem;color:#1d1d1f;background:#fafafa}`
+      + `@media (prefers-color-scheme:dark){body{color:#e8e8ea;background:#16161a}code{background:#26262c!important}}`
+      + `h1{font-size:1.25rem;margin:0 0 .75rem}code{font:13px ui-monospace,monospace;background:#ececf0;padding:.1rem .35rem;border-radius:4px;word-break:break-all}`
+      + `.actions{margin-top:1.5rem;display:flex;gap:.75rem;align-items:center}button{font:inherit;padding:.4rem .9rem;border-radius:6px;border:1px solid #6b6bf5;background:#6b6bf5;color:#fff;cursor:pointer}`
+      + `a{color:#6b6bf5}.err{color:#d9534f}</style></head><body>${body}</body></html>`,
+    {
+      status,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "x-frame-options": "DENY",
+        "content-security-policy": "frame-ancestors 'none'",
+      },
+    },
+  );
+
+const rejectedWorkspaceBody = (wanted: string, reason: string, active: string): string =>
+  `<h1>Not a tasks workspace</h1>`
+  + `<p>This link asked tk web to open <code>${escapeHtml(wanted)}</code>, but that folder is not a tasks workspace, so nothing was switched.</p>`
+  + `<p class="err">${escapeHtml(reason)}</p>`
+  + `<p>Still serving <code>${escapeHtml(active)}</code>. Run <code>tk init</code> in the folder to make it a workspace, or <code>tk web</code> from inside one.</p>`
+  + `<div class="actions"><a href="/">Open the board for ${escapeHtml(active)}</a></div>`;
+
+const confirmWorkspaceBody = (root: string, active: string, location: string): string =>
+  `<h1>Switch tk web to another workspace?</h1>`
+  + `<p>This link wants to open <code>${escapeHtml(root)}</code>.</p>`
+  + `<p>tk web is serving <code>${escapeHtml(active)}</code>. Switching moves every open tk web tab to the new workspace.</p>`
+  + `<p>You are seeing this page because the link did not come from you directly (another site, or a browser that does not say where a navigation came from).</p>`
+  + `<div class="actions"><button id="go" type="button">Switch workspace</button><a href="${escapeHtml(location)}">Stay on ${escapeHtml(active)}</a></div>`
+  + `<p class="err" id="err"></p>`
+  + `<script>document.getElementById("go").addEventListener("click",async()=>{`
+  + `try{const r=await fetch("/api/open",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({path:${JSON.stringify(root).replace(/</g, "\\u003c")}})});`
+  + `if(!r.ok){const b=await r.json().catch(()=>({}));throw new Error(b?.error?.message||("HTTP "+r.status));}`
+  + `location.replace(${JSON.stringify(location).replace(/</g, "\\u003c")});}`
+  + `catch(e){document.getElementById("err").textContent="Could not switch: "+e.message;}});</script>`;
 
 export const startWebServer = async (options: WebServerOptions): Promise<WebServer> => {
   // The served workspace is mutable: POST /api/open repoints the whole
@@ -378,9 +429,16 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
         setTimeout(() => { void stopServer(); }, 50);
         return json({ ok: true, stopped: status() });
       }
-      if (request.method === "GET" && (url.pathname === "/" || /^\/(?:list|board|graph|insights|review)\/?$/.test(url.pathname) || /^\/tasks\/[^/]+(?:\/(?:diff|file))?\/?$/.test(url.pathname))) {
+      const viewRoute = url.pathname === "/" || /^\/(?:list|board|graph|insights|review)\/?$/.test(url.pathname);
+      if (request.method === "GET" && (viewRoute || /^\/tasks\/[^/]+(?:\/(?:diff|file))?\/?$/.test(url.pathname))) {
         // Client-routed shell: the views (/list, /board, /graph, /insights, /review; "?task=<id>" opens the
         // task modal over any of them), /tasks/:id (task view), /tasks/:id/diff (diff view), /tasks/:id/file (file view).
+        // `?ws=<workspace>` (and the legacy `?path=` on the views — on /tasks/:id/file it is the file) names the
+        // workspace the link was printed in: settle it before the shell loads so the first data fetch already
+        // reads that workspace.
+        const legacy = viewRoute && url.searchParams.has("path");
+        const wanted = url.searchParams.get(WORKSPACE_PARAM) ?? (legacy ? url.searchParams.get("path") : null);
+        if (wanted !== null) return workspaceLink(request, url, wanted, legacy);
         const shell = await readFile(shellPath(), "utf8");
         return new Response(shell, { headers: { "content-type": "text/html; charset=utf-8" } });
       }
@@ -659,16 +717,26 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
     dev,
   });
 
-  /** Repoints the server at another tasks workspace. Invalid paths are rejected; the current one is a no-op ack. */
-  const open = async (rawPath: unknown): Promise<{ ok: boolean; message?: string }> => {
+  /**
+   * The workspace a raw path names, validated the way the CLI discovers one: a
+   * subdirectory of a workspace resolves to its enclosing root; anything
+   * without a `.tasks` ancestor is rejected before openStorage can fabricate a
+   * fresh empty workspace. Read-only — shared by POST /api/open and `?ws=` links.
+   */
+  const discoverWorkspace = async (rawPath: unknown): Promise<{ ok: true; root: string } | { ok: false; message: string }> => {
     if (typeof rawPath !== "string" || rawPath.length === 0) return { ok: false, message: "path must be a non-empty string" };
     const root = resolve(rawPath);
-    if (root === active.root) return { ok: true };
-    // Discover from the path like the CLI does: a subdirectory of a workspace
-    // resolves to its enclosing root; anything without a `.tasks` ancestor is
-    // rejected before openStorage can fabricate a fresh empty workspace.
+    if (root === active.root) return { ok: true, root };
     const discovered = await rootFrom(root);
     if (discovered === null) return { ok: false, message: `not a tasks workspace: no .tasks at or above ${root}` };
+    return { ok: true, root: discovered };
+  };
+
+  /** Repoints the server at another tasks workspace. Invalid paths are rejected; the current one is a no-op ack. */
+  const open = async (rawPath: unknown): Promise<{ ok: boolean; message?: string }> => {
+    const found = await discoverWorkspace(rawPath);
+    if (!found.ok) return found;
+    const discovered = found.root;
     // Same workspace through a different path (e.g. a subdirectory): no-op —
     // re-running the swap would close and reopen the surface for nothing.
     if (discovered === active.root) return { ok: true };
@@ -707,6 +775,37 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
     await startEventTail(surface.store.tasksDir);
     broadcastReload();
     return { ok: true };
+  };
+
+  /**
+   * `GET <shell route>?ws=<workspace>`: a link tk printed in some workspace.
+   * Any web page can make the browser GET localhost, so this state-changing
+   * URL is guarded, never weaker than POST /api/open:
+   *  - the path must be a real tasks workspace (`discoverWorkspace`, the same
+   *    check /api/open applies) — otherwise a 400 page says why;
+   *  - the repoint happens only on a navigation the user started: the browser's
+   *    `Sec-Fetch-Site` is `none` (address bar, bookmark, a link opened from the
+   *    terminal or another app) or `same-origin` (this UI). Anything else —
+   *    `cross-site`, `same-site` (another localhost port), or no header at all —
+   *    gets a confirmation page that changes nothing until the user clicks;
+   *  - on success the browser is redirected to the same URL without the
+   *    workspace parameter, so a later reload (every tab reloads on a repoint)
+   *    cannot repoint again and two tabs can never ping-pong the server.
+   * Other query parameters ride through untouched.
+   */
+  const workspaceLink = async (request: Request, url: URL, wanted: string, legacy: boolean): Promise<Response> => {
+    const target = new URL(url);
+    target.searchParams.delete(WORKSPACE_PARAM);
+    if (legacy) target.searchParams.delete("path");
+    const location = `${target.pathname}${target.search}`;
+    const found = await discoverWorkspace(wanted);
+    if (!found.ok) return workspacePage(400, rejectedWorkspaceBody(wanted, found.message, active.root));
+    if (found.root === active.root) return seeOther(location);
+    const site = request.headers.get("sec-fetch-site");
+    if (site !== "none" && site !== "same-origin") return workspacePage(200, confirmWorkspaceBody(found.root, active.root, location));
+    const opened = await open(found.root);
+    if (!opened.ok) return workspacePage(400, rejectedWorkspaceBody(wanted, opened.message ?? "invalid path", active.root));
+    return seeOther(location);
   };
 
   // Ownership proof: on macOS a second listener can "bind" a taken port without

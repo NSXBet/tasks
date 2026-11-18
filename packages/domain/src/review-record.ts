@@ -76,10 +76,30 @@ export interface ReviewDoors {
  */
 export const DEFAULT_WEB_BASE = 'http://localhost:21579';
 
-/** The two doors into one review: the TUI command and the web URL. */
-export const reviewDoors = (id: string, webBase: string = DEFAULT_WEB_BASE): ReviewDoors => ({
+/**
+ * Query parameter carrying the workspace folder on every web link tk emits.
+ * tk web is one shared server; opening `…?ws=<abs path>` repoints it at that
+ * workspace before the page loads, so a link printed in workspace B never
+ * opens against whatever workspace happens to be active. The server mirrors
+ * the name in `packages/web/src/server.ts`.
+ */
+export const WORKSPACE_PARAM = 'ws';
+
+/**
+ * `<base><path>` plus `ws=<workspace>` when a workspace is given. The value is
+ * percent-encoded except `/`, which RFC 3986 allows in a query, so the path
+ * stays readable in a terminal. Composes with a query already on `path`.
+ */
+export const webLink = (webBase: string, path: string, workspace?: string): string => {
+  const url = `${webBase.replace(/\/+$/, '')}${path}`;
+  if (workspace === undefined || workspace === '') return url;
+  return `${url}${url.includes('?') ? '&' : '?'}${WORKSPACE_PARAM}=${encodeURIComponent(workspace).replace(/%2F/gi, '/')}`;
+};
+
+/** The two doors into one review: the TUI command and the web URL (carrying `workspace` when given). */
+export const reviewDoors = (id: string, webBase: string = DEFAULT_WEB_BASE, workspace?: string): ReviewDoors => ({
   tui: `tk review ${id}`,
-  web: `${webBase.replace(/\/+$/, '')}/tasks/${id}`,
+  web: webLink(webBase, `/tasks/${id}`, workspace),
 });
 
 export interface CommentSummary {
