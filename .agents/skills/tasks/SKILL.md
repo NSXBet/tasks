@@ -1,6 +1,9 @@
 ---
 name: tasks
 description: Use when working in a repository that uses tk or Tasks for durable project task tracking, issue dependencies, blocker management, evidence, or review handoff. Trigger when the user asks to find ready work, claim or close tasks, create follow-up work, attach proof of work, hand work over for review, inspect blockers, recover project context, or choose between local planning and persistent project tracking.
+metadata:
+  tk-version: "0.7.1"
+  tk-hash: "96983aea"
 ---
 
 # Tasks

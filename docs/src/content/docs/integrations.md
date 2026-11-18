@@ -161,11 +161,11 @@ The surfaces also carry one lifecycle line: `tk close` prunes the task's worktre
 | Session context | `tk prime`, injected at SessionStart by the agent hooks |
 | Skill | `tk skill` / `tk skill install`; the pi extension bundles its own copy |
 
-**`tk onboard`.** Bare `tk onboard` prints the block. `tk onboard install` writes it into `AGENTS.md`; `--file <path>` targets another instruction file, and `--tool claude|gemini` picks that agent's default filename (`CLAUDE.md`, `GEMINI.md`). The block sits between versioned, hash-stamped markers, `<!-- BEGIN TK INTEGRATION v:1 hash:<8hex> -->` … `<!-- END TK INTEGRATION -->`. The hash is the first 8 hex characters of the sha256 of the body. Only that span is tk-owned; text outside the markers survives install and remove byte-for-byte. Install into a file that is already current is a byte-identical no-op. `tk onboard check` exits 0 only when the block is present and current, and reports `installed but stale` otherwise. `tk onboard remove` strips only the managed span. The body has one source, `packages/cli/templates/agents/tk-section.md`. Never hand-edit inside the markers, or the hash goes stale; edit the template and re-run `tk onboard install`.
+**`tk onboard`.** Bare `tk onboard` prints the block. `tk onboard install` writes it into `AGENTS.md`; `--file <path>` targets another instruction file, and `--tool claude|gemini` picks that agent's default filename (`CLAUDE.md`, `GEMINI.md`). The block sits between markers stamped with the tk version that wrote it and a content hash, `<!-- BEGIN TK INTEGRATION v:<tk version> hash:<8hex> -->` … `<!-- END TK INTEGRATION -->`. The version is the one `tk version` prints; the hash is the first 8 hex characters of the sha256 of the body. Only that span is tk-owned; text outside the markers survives install and remove byte-for-byte. Install reports `installed 0.7.1`, `updated 0.7.0 → 0.7.1`, or `already current (0.7.1)`, and writes nothing when the file is already current. `tk onboard check` exits 0 only when the block is present and current; otherwise it reports `stale` or `modified` with both versions. `tk onboard remove` strips only the managed span. The body has one source, `packages/cli/templates/agents/tk-section.md`. Never hand-edit inside the markers, or the block reads as `modified`; edit the template and re-run `tk onboard install`.
 
 **`tk prime` at SessionStart.** `tk setup codex|cursor` installs agent lifecycle hooks (`tk codex-hook`, `tk cursor-hook`). At SessionStart they run `tk prime` and inject its output as additional context. After a compaction, a one-shot marker makes the next prompt or tool call re-inject it.
 
-**Skill.** `tk skill` prints `packages/cli/skills/tasks/SKILL.md`; `tk skill install [--tool claude|omp|pi|codex] [--global] [--force]` copies it into a skills root (`.agents/skills` by default). This repo's `.agents/skills/tasks/SKILL.md` is such a copy. The pi extension ships `packages/pi-extention/skills/tasks/SKILL.md`. It matches the CLI skill except for step 5's wait paragraph, which names the `tasks_wait` tool and the inbox instead of shell `tk watch`.
+**Skill.** `tk skill` prints `packages/cli/skills/tasks/SKILL.md`; `tk skill install [--tool claude|omp|pi|codex] [--global] [--force]` copies it into a skills root (`.agents/skills` by default) and stamps the copy; see [Version stamp and staleness](#version-stamp-and-staleness). This repo's `.agents/skills/tasks/SKILL.md` is a checked-in, unstamped copy, kept byte-identical to the shipped file. The pi extension ships `packages/pi-extention/skills/tasks/SKILL.md`. It matches the CLI skill except for step 5's wait paragraph, which names the `tasks_wait` tool and the inbox instead of shell `tk watch`.
 
 **Drift guard.** `packages/cli/test/contract.test.ts` checks every surface:
 
@@ -175,7 +175,66 @@ The surfaces also carry one lifecycle line: `tk close` prunes the task's worktre
 - `tk onboard check` passes at the repo root.
 - No surface mentions the removed `tk hunk` command.
 
-If you change the contract text, update the template, `PRIME` in `packages/cli/src/presentation.ts`, and both shipped SKILL.md copies together. Then run `tk skill install --force` and `tk onboard install` at the repo root.
+If you change the contract text, update the template, `PRIME` in `packages/cli/src/presentation.ts`, and both shipped SKILL.md copies together. Then run `tk onboard install` at the repo root, and copy the shipped SKILL.md over `.agents/skills/tasks/SKILL.md` (the checked-in copy stays unstamped, so a plain copy rather than `tk skill install`).
+
+### Version stamp and staleness
+
+Installed guidance is a copy, so it does not follow `tk` upgrades. Each install says which tk wrote it, and tk reports the ones that no longer match what it ships.
+
+**The stamp.** The version is the tk app version, the one `tk version` prints (`VERSION` in `packages/cli/src/presentation.ts`, kept in lockstep with the root `package.json`). There is no separate counter. It is written at install time; the shipped files carry no stamp and need no edit on release.
+
+| Install | Stamp |
+|---|---|
+| Skill (`<skills root>/tasks/SKILL.md`) | Two keys in the YAML frontmatter, under the Agent Skills `metadata` map: `tk-version: "0.7.1"` and `tk-hash: "<8hex>"`, the hash of the shipped `SKILL.md` |
+| Instruction-file block | The BEGIN marker: `v:0.7.1 hash:<8hex>`, the hash of the block body |
+
+```yaml
+---
+name: tasks
+description: …
+metadata:
+  tk-version: "0.7.1"
+  tk-hash: "96983aea"
+---
+```
+
+**States.** State comes from content, never from the version. tk hashes what is in the file (the skill without its stamp, the block body) and compares it with what it ships.
+
+| State | Meaning | Install |
+|---|---|---|
+| `current` | Content equals what this tk ships, whatever version the stamp names | Refreshes the stamp if it differs; says `already current` |
+| `stale` | Content differs, and the stamp hash still matches the file: an older tk wrote it and nobody touched it. An unstamped skill with other content is also `stale` | Replaces it. An unstamped skill needs `--force`, since local edits cannot be ruled out |
+| `modified` | Content differs, and the stamp hash does not match the file: edited by hand | Skill: needs `--force`. Block: replaced, since the span is tk-owned |
+| `missing` | Nothing installed there | Installs |
+
+A tk upgrade that leaves the skill and the block unchanged makes nothing stale.
+
+**Old markers.** Blocks written before the stamp carry `v:1 hash:<8hex>` (a constant counter) or no version at all. Both still parse and splice. They show as `unstamped`, and their state follows the same content rule. An older tk reads the new marker too: it ignores a `v:` that is not an integer and compares the hash.
+
+**Where it shows.**
+
+| Command | Reports |
+|---|---|
+| `tk skill status` | Every known location: the skill in each tool's project and global root (`agents`, `claude`, `omp`, `pi`, `codex`), and the block in `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` at the project root. Each row has the state, the version that wrote it, the path, and the fix command |
+| `tk doctor` | An `Installs:` row with the counts; it points at `tk skill status` when something is stale or modified |
+| `tk prime` | One `⚠` line, only when something is stale, with the fix command. `modified` installs do not warn |
+
+All three take `--json`: `tk skill status --json` returns `{ tk_version, ok, counts, installs: [{ kind, tool, scope, path, state, version, fix }] }`, `tk doctor --json` carries the same object as `installs`, and `tk prime --json` adds `warning` next to `text`. `tk skill install --json` and `tk onboard install --json` add `action`, `version` and `previous_version`.
+
+```text
+$ tk skill status
+tk 0.7.1 — installed agent guidance
+
+Skill (tk skill install)
+  ✓ agents project  current  0.7.1              /repo/.agents/skills/tasks
+  ⚠ claude global   stale    0.6.0 → 0.7.1      ~/.claude/skills/tasks
+      fix: tk skill install --tool claude --global
+
+Instruction-file block (tk onboard install)
+  ✓ AGENTS.md       current  0.7.1              /repo/AGENTS.md
+```
+
+Git hook sections carry their own stamp (`# --- BEGIN TK INTEGRATION v<tk version> ---`); `tk hooks list` reports those.
 
 ## Webhooks & Callbacks
 

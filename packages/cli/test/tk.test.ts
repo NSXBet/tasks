@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -741,7 +741,12 @@ describe("tk executable", () => {
     const local = run(directory, ["skill", "install"]);
     expect(local.status).toBe(0);
     expect(local.stdout).toContain(".agents/skills/tasks");
-    // Non-interactive conflict refuses without --force.
+    // Re-installing an untouched copy needs no consent and writes nothing.
+    const again = run(directory, ["skill", "install"]);
+    expect(again.status).toBe(0);
+    expect(again.stdout).toContain("already current");
+    // A hand-edited copy is a conflict: non-interactive runs refuse without --force.
+    appendFileSync(join(directory, ".agents", "skills", "tasks", "SKILL.md"), "\nlocal edit\n");
     const conflict = run(directory, ["skill", "install"]);
     expect(conflict.status).not.toBe(0);
     expect(conflict.stderr).toContain("--force");

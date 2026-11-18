@@ -25,7 +25,7 @@ import { checkGitHooks, installHooks, managedHookNames, runHookCommand, uninstal
 import { CODEX_EVENTS, installCodexHooks, codexHooksPath, installCursorHooks, cursorHooksTargetPath, removeCodexHooks, removeCursorHooks } from "./hooks-json.js";
 import { runCodexHook, runCursorHook } from "./agent-hooks.js";
 import { runSelfUpdate, UPDATER_HELP } from "./update.js";
-import { runSkill } from "./skill.js";
+import { installSummary, installWarning, runSkill, tryInstallStatus } from "./skill.js";
 import { runOnboard } from "./onboard.js";
 
 /** bd-style collision-resistant issue IDs: <prefix>-<base36 hash>, short like bd (bd-0t0, bd-45g). */
@@ -963,8 +963,8 @@ SETUP
   update                  Self-update the binary (--latest for nightlies; tk update <id> updates an issue)
   quickstart              Quick start guide
   prime                   AI-optimized workflow context
-  skill [path|install]    Print the tasks agent skill (LLM-facing docs: ops table, attachments/evidence/plans); path = location only, install copies it into a skills root — .agents/skills by default, --tool claude|omp|pi|codex picks that agent's root, --global for the user-wide copy; --force replaces an existing install; re-run after upgrading
-  onboard [install|check|remove]  Managed tk block in AGENTS.md (--file <path> or --tool claude|gemini): install replaces the marked section (hash-checked), check exits 1 unless current, remove strips it; bare prints the block
+  skill [path|install|status]  Print the tasks agent skill (LLM-facing docs: ops table, attachments/evidence/plans); path = location only, install copies it into a skills root — .agents/skills by default, --tool claude|omp|pi|codex picks that agent's root, --global for the user-wide copy — stamped with this tk's version (reports installed X / updated X → Y / already current); --force replaces a hand-edited or unstamped install; status lists every skill and AGENTS.md-block install (current/stale/modified/missing, version, fix command)
+  onboard [install|check|remove]  Managed tk block in AGENTS.md (--file <path> or --tool claude|gemini): install replaces the marked section (stamped with this tk's version + content hash; reports installed X / updated X → Y / already current), check exits 1 unless current, remove strips it; bare prints the block
   human                   Focused help menu for human users
 
 GLOBAL FLAGS
@@ -1530,7 +1530,7 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
   // any git repo, like bd hooks). Dispatch before workspace resolution.
   if (command === "hooks") { await runHooks(args, start, json); return; }
   if (command === "setup") { await runAgentHooksSetup(args, start, json); return; }
-  if (command === "skill") { const result = await runSkill(args, import.meta.dir, root); if (json) output({ path: result.path, skill: result.skill, target: result.target, scope: result.scope }, true); else if (markdown) process.stdout.write(formatMarkdown(result, false)); else console.log(result.text); return; }
+  if (command === "skill") { const result = await runSkill(args, import.meta.dir, root ?? start); if (json) output(result.status ?? { path: result.path, skill: result.skill, target: result.target, scope: result.scope, action: result.action, version: result.version, previous_version: result.previous_version }, true); else if (markdown) process.stdout.write(formatMarkdown(result, false)); else console.log(result.text); return; }
   // Onboard writes agent instruction files (AGENTS.md by default), not the
   // .tasks workspace — dispatch before workspace resolution.
   if (command === "onboard") { await runOnboard(args, start, json, import.meta.dir); return; }
@@ -1639,7 +1639,7 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
     else if (command === "export") value = await service.exportWire();
     else if (command === "tree") { const all = await service.all(); const rawDepth = stringFlag(args, "depth"); const status = statusFilter(args); const options: TreeOptions = { all: booleanFlag(args, "all") || status === "all", ...(status === undefined || status === "all" ? {} : { status }), ...(rawDepth === undefined ? {} : { depth: Number(rawDepth) }) }; if (options.depth !== undefined && (!Number.isInteger(options.depth) || options.depth < 1)) fail("invalid --depth: expected positive integer"); const tree = buildTree(all, options); value = { roots: tree.roots.map(treeNodeWire), visible: tree.visible, hidden: tree.hidden }; human = () => formatTree(tree); }
     else if (command === "migrate") { const report = await service.migrate(args); value = report; human = () => formatMigration(report); }
-    else if (command === "doctor") { const all = await service.all(); value = { ok: true, backend: storage.backend, database: storage.location, database_path: storage.location, schema_version: 2, issues: all.length }; human = () => formatDoctor(value as Record<string, unknown>); }
+    else if (command === "doctor") { const all = await service.all(); const installs = await tryInstallStatus(import.meta.dir, workspace); value = { ok: true, backend: storage.backend, database: storage.location, database_path: storage.location, schema_version: 2, issues: all.length, installs }; human = () => `${formatDoctor(value as Record<string, unknown>)}\n${dim("Installs:".padEnd(12))} ${installs === null ? dim("unavailable (shipped skill not found)") : installSummary(installs)}`; }
     else if (command === "ping") { value = { ok: true, service: "tasks", schema_version: 2 }; human = () => "pong"; }
     else if (command === "comment") { const issue = await service.comment(args); value = issueWire(issue); human = () => confirmation("Comment added to", issue); }
     else if (command === "comments") {
@@ -1680,7 +1680,7 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
     else if (command === "rename-prefix") { const result = await service.renamePrefix(args); value = result; human = () => formatRenamePrefix(result); }
     else if (command === "version") { value = { version: VERSION, service: "tk" }; human = () => formatVersion(); }
     else if (command === "quickstart") { value = { text: QUICKSTART }; human = () => QUICKSTART; }
-    else if (command === "prime") { value = { text: PRIME }; human = () => PRIME; }
+    else if (command === "prime") { const installs = await tryInstallStatus(import.meta.dir, workspace); const warning = installs === null ? null : installWarning(installs); const text = warning === null ? PRIME : `${PRIME}\n\n${warning}`; value = { text, ...(warning === null ? {} : { warning }) }; human = () => text; }
     else if (command === "finish") { const issue = await service.finish(args); await seedFinishCursor(tasksDir, stringFlag(args, "session") ?? process.env["TK_SESSION"] ?? "", issue.id); const wire = issueWire(issue);
       // PR-02: one stat card (counts + changes-view links, never a diff) on both the human and JSON paths.
       const view = await resolveChanges({ cwd: workspace, workspace }, issue, await webBase(root!)); wire["changes"] = changesWire(view);

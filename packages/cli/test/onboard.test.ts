@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { VERSION } from "../src/presentation.js";
 
 const executable = join(import.meta.dir, "../../cli/src/tk.ts");
 const workspaces: string[] = [];
@@ -46,9 +47,9 @@ describe("tk onboard (managed instruction-file block, beads contracts)", () => {
   it("install into an empty dir scaffolds AGENTS.md with versioned, hash-stamped markers", () => {
     const dir = workspace();
     const result = json<{ file: string; action: string }>(dir, ["onboard", "install"]);
-    expect(result).toEqual({ file: join(dir, "AGENTS.md"), action: "created" });
+    expect(result).toEqual({ file: join(dir, "AGENTS.md"), action: "created", version: VERSION, previous_version: null, previous_state: null });
     const content = readFileSync(join(dir, "AGENTS.md"), "utf8");
-    const match = content.match(/<!-- BEGIN TK INTEGRATION v:1 hash:([0-9a-f]{8}) -->/);
+    const match = content.match(new RegExp(`<!-- BEGIN TK INTEGRATION v:${VERSION.replaceAll(".", "\\.")} hash:([0-9a-f]{8}) -->`));
     expect(match).not.toBeNull();
     // hash = first 8 hex of sha256 of the body (render.go computeHash)
     expect(match![1]).toBe(createHash("sha256").update(sectionBody(content)).digest("hex").slice(0, 8));
@@ -68,7 +69,7 @@ describe("tk onboard (managed instruction-file block, beads contracts)", () => {
     expect(afterFirst.match(/BEGIN TK INTEGRATION/g)).toHaveLength(1);
 
     const second = json<{ action: string }>(dir, ["onboard", "install"]);
-    expect(second.action).toBe("updated");
+    expect(second.action).toBe("current"); // tasks-0mzr: never "updated" when nothing changed
     const afterSecond = readFileSync(file, "utf8");
     expect(afterSecond.match(/BEGIN TK INTEGRATION/g)).toHaveLength(1);
     expect(afterSecond === afterFirst).toBe(true); // hash-current: no bytes rewritten
@@ -79,13 +80,15 @@ describe("tk onboard (managed instruction-file block, beads contracts)", () => {
     expect(run(dir, ["onboard", "check"]).status).not.toBe(0); // missing
     expect(jsonLoose<{ file: string; state: string }>(dir, ["onboard", "check"]).state).toBe("missing");
     expect(json<{ file: string; state: string }>(dir, ["onboard", "install"]).action).toBe("created");
-    expect(json<{ file: string; state: string }>(dir, ["onboard", "check"])).toEqual({ file: join(dir, "AGENTS.md"), state: "current" });
+    expect(json<{ file: string; state: string }>(dir, ["onboard", "check"])).toEqual({ file: join(dir, "AGENTS.md"), state: "current", version: VERSION, current_version: VERSION });
     expect(run(dir, ["onboard", "check"]).status).toBe(0);
 
-    // Tampering with the body makes it stale; install restores it.
+    // An older tk's body (marker hash matches the body in the file, not the shipped one) is stale; install restores it.
     const file = join(dir, "AGENTS.md");
-    writeFileSync(file, readFileSync(file, "utf8").replace(/hash:[0-9a-f]{8}/, "hash:deadbeef"));
-    expect(jsonLoose<{ file: string; state: string }>(dir, ["onboard", "check"]).state).toBe("stale");
+    const old = "## Tasks Issue Tracker\n\nOlder guidance.";
+    const pristine = readFileSync(file, "utf8");
+    writeFileSync(file, pristine.slice(0, sectionBounds(pristine)[0]) + `${beginMarker} v:0.6.0 hash:${createHash("sha256").update(old).digest("hex").slice(0, 8)} -->\n${old}\n${endMarker}` + pristine.slice(sectionBounds(pristine)[1]));
+    expect(jsonLoose<{ file: string; state: string; version: string }>(dir, ["onboard", "check"])).toMatchObject({ state: "stale", version: "0.6.0" });
     expect(run(dir, ["onboard", "check"]).status).not.toBe(0);
     expect(json<{ action: string }>(dir, ["onboard", "install"]).action).toBe("updated");
     expect(json<{ file: string; state: string }>(dir, ["onboard", "check"]).state).toBe("current");
@@ -95,15 +98,18 @@ describe("tk onboard (managed instruction-file block, beads contracts)", () => {
     expect(jsonLoose<{ file: string; state: string }>(dir, ["onboard", "check"]).state).toBe("no-section");
   });
 
-  it("legacy unversioned markers parse as stale and splice correctly", () => {
+  it("legacy unversioned markers splice correctly: same body is current (restamp only), another body is stale", () => {
     const dir = workspace();
     const file = join(dir, "AGENTS.md");
     const body = json<{ text: string }>(dir, ["onboard"]).text;
     writeFileSync(file, `# Mine\n\n${beginMarker} -->\n${body}\n${endMarker}\n`);
+    expect(jsonLoose<{ file: string; state: string; version: string | null }>(dir, ["onboard", "check"])).toMatchObject({ state: "current", version: null });
+    expect(json<{ action: string }>(dir, ["onboard", "install"]).action).toBe("restamped");
+    writeFileSync(file, `# Mine\n\n${beginMarker} -->\nolder guidance\n${endMarker}\n`);
     expect(jsonLoose<{ file: string; state: string }>(dir, ["onboard", "check"]).state).toBe("stale");
     expect(json<{ action: string }>(dir, ["onboard", "install"]).action).toBe("updated");
     const after = readFileSync(file, "utf8");
-    expect(after).toContain("v:1 hash:");
+    expect(after).toContain(`v:${VERSION} hash:`);
     expect(after).toContain("# Mine");
     expect(after.match(/BEGIN TK INTEGRATION/g)).toHaveLength(1);
   });
