@@ -63,6 +63,9 @@ local ternImpl = {
 		}
 		if body ~= nil then
 			opts.body = body
+			-- Every body this client sends is JSON, and tk web refuses a state-changing
+			-- request without the JSON content type (its request guard, tasks-htre).
+			opts.headers = { ["content-type"] = "application/json" }
 		end
 		return ternHost.fetch(url, opts)
 	end,
@@ -84,6 +87,8 @@ local luneImpl = {
 				local req: any = { url = url, method = method }
 				if body ~= nil then
 					req.body = body
+					-- tk web's request guard: a body is only accepted as JSON.
+					req.headers = { ["content-type"] = "application/json" }
 				end
 				return net.request(req)
 			end)

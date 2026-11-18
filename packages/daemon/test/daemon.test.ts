@@ -227,7 +227,7 @@ describe("tkd daemon", () => {
         // The host must drop its reference — a stale `hosting: true` here is
         // exactly the phantom that made the next `tk web start` report a URL
         // owned by whatever process grabbed the freed port.
-        await fetch(`${started.url}/api/stop`, { method: "POST" });
+        await fetch(`${started.url}/api/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
         const deadline = Date.now() + 5000;
         let status = (await client.call("web.status")) as { readonly hosting: boolean };
         while (status.hosting && Date.now() < deadline) {

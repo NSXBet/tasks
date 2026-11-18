@@ -26,6 +26,7 @@ import {
   registerRuntime, unregisterRuntime, WEB_DEFAULT_PORT, WEB_RUNTIME_ID, writeWebWorkspaces,
   type SurfaceError, type TasksSurface, type WebRuntimeRow, type WebServerStatus,
 } from "@tasks/surface";
+import { guardRequest } from "./guard.js";
 import { dispatchRpc, rpcResponse, PROTOCOL_VERSION, type RpcOutcome, type RpcRequest, type SurfaceLease } from "@tasks/rpc";
 import { commitWorktree, lastEventSeq, normalizeKinds, prCreate, readEvents, storeTransact, tailEvents, toWatchEvent, type TailHandle, type WatchEvent } from "@tasks/surface";
 
@@ -420,6 +421,9 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
     server = Bun.serve({
       port,
       async fetch(request, httpServer): Promise<Response> {
+      // tasks-htre: one guard for every route — loopback Host always; same-origin + JSON for anything that changes state.
+      const refused = guardRequest(request, httpServer.port ?? port);
+      if (refused !== null) return refused;
       const url = new URL(request.url);
       const body = async (): Promise<Record<string, unknown>> => {
         try {

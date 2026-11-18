@@ -27,7 +27,7 @@ describe("tk web server", () => {
     const server = await startWebServer({ root, port: 0, onStopped: () => { stopped++; } });
     try {
       expect(stopped).toBe(0);
-      const ack = await fetch(`${server.url}/api/stop`, { method: "POST" });
+      const ack = await fetch(`${server.url}/api/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
       expect(ack.status).toBe(200);
       // The route acks first and tears down on a timer — poll for the hook, then
       // verify the listening socket is actually gone.
@@ -232,7 +232,7 @@ describe("tk web server", () => {
       expect(unknownVerb.status).toBe(400);
       const unknownVerbError = isObject(unknownVerb.body) ? unknownVerb.body["error"] : undefined;
       expect(isObject(unknownVerbError) && unknownVerbError["kind"]).toBe("method_unknown");
-      const badJson = await fetch(`${server.url}/api/rpc`, { method: "POST", body: "{nope" });
+      const badJson = await fetch(`${server.url}/api/rpc`, { method: "POST", headers: { "content-type": "application/json" }, body: "{nope" });
       expect(badJson.status).toBe(400);
       const oversized = await fetch(`${server.url}/api/rpc`, {
         method: "POST", headers: { "content-type": "application/json" },
@@ -418,7 +418,7 @@ describe("review comment lifecycle endpoints", () => {
 
       const resolved = await post(`/api/review/${id}/threads/${file.id}/status`, { status: "resolved" });
       expect(resolved.status).toBe("resolved");
-      const bad = await fetch(`${server.url}/api/review/${id}/threads/${file.id}/status`, { method: "POST", body: JSON.stringify({ status: "sent" }) });
+      const bad = await fetch(`${server.url}/api/review/${id}/threads/${file.id}/status`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "sent" }) });
       expect(bad.status).toBe(400);
 
       const sent = await post(`/api/review/${id}/comments/send`, {});

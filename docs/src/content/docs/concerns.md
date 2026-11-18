@@ -55,11 +55,11 @@ No `TODO`/`FIXME`/`HACK`/`XXX` markers exist in `packages/` (verified by grep), 
 
 ## Security Considerations
 
-**`tk web` binds all interfaces with an unauthenticated mutation API:**
-- Risk: `packages/web/src/server.ts` calls `Bun.serve({ port, ... })` without a `hostname` option, which in Bun defaults to `0.0.0.0` (all interfaces). The JSON API includes unauthenticated mutations — `POST /api/issue/:id/comment`, issue update endpoints, `POST /api/stop`, sprint mutations — so anyone on the LAN can read and mutate the tracker, and `POST /api/stop` is reachable by a drive-by `fetch(..., {mode:'no-cors'})` from any website open in a local browser (empty body passes the handler).
-- Files: `packages/web/src/server.ts` (serve setup ~line 90-140, stop endpoint)
-- Current mitigation: Instance model checks and `PortBusyError` prevent port confusion, not access control; `unregisterRuntime` cleanup only tidies registry state.
-- Recommendations: Bind `127.0.0.1` explicitly (add a `--host` escape hatch for the rare LAN-share case); reject requests whose `Host`/`Origin` is not the bound host for state-changing methods.
+**`tk web` binds all interfaces with an unauthenticated API (browser-borne attacks closed, tasks-htre):**
+- Risk: `packages/web/src/server.ts` calls `Bun.serve({ port, ... })` without a `hostname` option, which in Bun defaults to `0.0.0.0` (all interfaces), and the JSON API has no authentication. Anyone who can reach the port and send their own headers — a LAN peer using curl with `Host: localhost:<port>`, or any local process — can read and mutate the tracker, stop the server, write files in a task worktree (`PUT /api/review/:id/file`) and commit there.
+- Files: `packages/web/src/server.ts` (serve setup), `packages/web/src/guard.ts`
+- Current mitigation: `guardRequest` runs before every route and closes the paths that go through the user's browser. Before it, a `text/plain` POST from any website (no CORS preflight) reached every mutating route — verified for `POST /api/open`, `/api/rpc`, `/api/stop`, `/api/issue…`, `/api/sprint/…` and the review routes — and a rebound domain could read and write everything. Now a non-loopback `Host` is refused on every request (DNS rebinding; this also turns away a browser opening the UI by LAN address), and anything but `GET`/`HEAD` needs `content-type: application/json` plus, when the browser sends them, a same-origin `Sec-Fetch-Site` and `Origin`. Rules and reasoning: Architecture → Request guard.
+- Recommendations: Bind `127.0.0.1` explicitly (add a `--host` escape hatch for the rare LAN-share case, which would also need to extend the Host allowlist). A per-instance token would be needed to stop other local processes.
 
 **Blob responses served with stored mime (hardened, tasks-dqir):**
 - Risk: Blob bytes are served back with the stored `mime` from metadata. Without hardening, a stored `image/svg+xml` or `text/html` blob navigated directly executes script in the board's origin.

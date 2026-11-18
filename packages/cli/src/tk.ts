@@ -1110,7 +1110,7 @@ async function runWeb(args: ParsedArgs, root: string | null, start: string): Pro
       exit(sub === "stop" ? 0 : 1);
     }
     if (sub === "port") { process.stdout.write(`${status!.url}\n`); exit(0); }
-    const stopped = await fetch(`${status!.url}/api/stop`, { method: "POST" }).catch(() => null);
+    const stopped = await fetch(`${status!.url}/api/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => null);
     if (stopped === null || !stopped.ok) fail(`tk web: could not stop ${status!.url} (pid ${status!.pid})`);
     process.stdout.write(`${green("✓")} stopped ${status!.url} (pid ${status!.pid})\n`);
     exit(0);
