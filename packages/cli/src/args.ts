@@ -30,7 +30,8 @@ export function parseArgs(tokens: readonly string[]): ParsedArgs {
     if (inline !== undefined) { setOrAppend(flags, name, inline); continue; }
     if (valueFlags[name] === true) {
       const next = tokens[index + 1];
-      if (next === undefined || next.startsWith("-")) throw new ArgumentParseError(`--${name} requires value`);
+      // A bare `-` is a value (stdin by convention, e.g. `--evidence -`), not a flag.
+      if (next === undefined || (next.startsWith("-") && next !== "-")) throw new ArgumentParseError(`--${name} requires value`);
       setOrAppend(flags, name, next); index += 1;
     } else flags.set(name, true);
   }

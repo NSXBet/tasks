@@ -40,7 +40,7 @@ import {
   type LeaseAcquireInput, type LeaseOutcome, type LeaseReleaseInput, type LeaseRenewInput,
 } from './operations/leases.js';
 import type { LeaseRow } from './leases.js';
-import { evidenceRead, detachBlob, type BlobDetach, type EvidenceRead } from './operations/attachments.js';
+import { attachEvidence, evidenceRead, detachBlob, type BlobAttach, type BlobDetach, type EvidenceRead, type NamedContent } from './operations/attachments.js';
 import {
   allIssues, counts, stats, boardTree, dependencyGraph, duplicatePairs,
   lintIssues,
@@ -127,6 +127,8 @@ export interface TasksSurface {
   detach(id: string, path: string): ReturnType<typeof detachFile>;
   /** Detach a blob-backed attachment (bytes removed; comments keep the `evidence:` reference). */
   detachBlob(id: string, ref: string): BlobDetach;
+  /** Ingest named content as an evidence blob (mime from the name; same name replaces in place). */
+  attachEvidence(id: string, content: NamedContent): BlobAttach;
   comments(id: string): ReturnType<typeof commentsOf>;
   comment(id: string, body: string): ReturnType<typeof addComment>;
   /** Review comments of a task: cards (location, author, body, status) plus counts. */
@@ -198,6 +200,7 @@ export const createSurface = async (options: SurfaceOptions = {}): Promise<Tasks
     attach: (id, path, metadata) => attachFile(store, id, path, metadata),
     detach: (id, path) => detachFile(store, id, path),
     detachBlob: (id, ref) => detachBlob(store, id, ref),
+    attachEvidence: (id, content) => attachEvidence(store, id, [content]),
     duplicate: (id, canonical) => markDuplicate(store, id, canonical),
     supersede: (id, replacement) => markSuperseded(store, id, replacement),
     closeMany: (ids, reason) => closeMany(store, ids, reason),

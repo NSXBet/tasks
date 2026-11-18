@@ -18,7 +18,7 @@ import {
   formatLeaseList, formatFinish, formatChanges, formatPr, formatReviewComments, formatReviewSend, formatReviewStatus,
   HUMAN_HELP, INIT_HELP, LINT_SECTIONS, PRIME, QUICKSTART, SWITCH_BACKEND_HELP, VERSION, cyan, dim, duration, formatError, formatMarkdown, green, issueWire, output, rasterizeSvgImages, treeNodeWire,
 } from "./presentation.js";
-import { withEventLog, resolveChanges, changesWire, prCreate, prSync, prShow, prClose, prMerge, PR_MERGE_METHODS, attachEvidenceUow, attachPathUow, detachBlobUow, deriveChangeset, pruneIssueWorktree, evidenceReadUow, finishIssueUow, freezeChangesetUow, readChangesetBase, readChangesetSnapshot, reviewComments, reviewCommentListUow, reviewCommentSendUow, reviewCommentSetStatusUow, inboxEntries, markInboxArchived, markInboxRead, openSurfaceStore, probeWebServer, readActivity, readInboxMarkers, readRuntimeRegistry, resolveWebBase, resolveWebPort, unregisterRuntime, WEB_DEFAULT_PORT, type ActivityRow, type BlobContent, type InboxEntry, type RuntimeRow, acquirePolling, clampTtl, LeaseBusyError, LeaseStateError, readLeases, releaseLeaseFile, renewLeaseFile, waitDeadline, getOrThrow, type LeaseRequest, type LeaseRow } from "@tasks/surface";
+import { withEventLog, resolveChanges, changesWire, prCreate, prSync, prShow, prClose, prMerge, PR_MERGE_METHODS, attachEvidenceUow, attachPathUow, detachBlobUow, deriveChangeset, pruneIssueWorktree, evidenceReadUow, finishIssueUow, freezeChangesetUow, readChangesetBase, readChangesetSnapshot, reviewComments, reviewCommentListUow, reviewCommentSendUow, reviewCommentSetStatusUow, inboxEntries, markInboxArchived, markInboxRead, openSurfaceStore, probeWebServer, readActivity, readInboxMarkers, readRuntimeRegistry, resolveWebBase, resolveWebPort, unregisterRuntime, WEB_DEFAULT_PORT, type ActivityRow, type BlobContent, type BlobSource, type InboxEntry, type RuntimeRow, acquirePolling, clampTtl, LeaseBusyError, LeaseStateError, readLeases, releaseLeaseFile, renewLeaseFile, waitDeadline, getOrThrow, type LeaseRequest, type LeaseRow } from "@tasks/surface";
 import { bridgeStdio, cleanStaleSocket, connectDaemon, connectOrSpawn, daemonSocketPath, probeDaemon, RpcCallError, socketAlive, type DaemonStatus } from "@tasks/daemon";
 import { buildTree, type TreeOptions } from "./tree.js";
 import { checkGitHooks, installHooks, managedHookNames, runHookCommand, uninstallHooks } from "./hooks.js";
@@ -625,9 +625,22 @@ class CommandService {
       return { issue, attached: entries.length, evidence: false };
     }
     const evidencePaths = [...flagged, ...trailing];
+    const name = stringFlag(args, "name");
+    const stdinCount = evidencePaths.filter((path) => path === "-").length;
+    if (stdinCount > 1) fail("--evidence - may appear once (stdin is read once)");
+    if (stdinCount === 1 && (name === undefined || name === "")) fail("--evidence - requires --name <file name> (names the piped content; same name replaces in place)");
+    if (stdinCount === 0 && name !== undefined) fail("--name applies only to --evidence - (stdin); file evidence is named by its file name");
+    if (stdinCount === 1 && stdin.isTTY === true) fail("--evidence - reads stdin, but stdin is a terminal; pipe content in (e.g. cat mock.svg | tk attach <id> --evidence - --name mock.svg)");
+    const sources: BlobSource[] = [];
+    for (const path of evidencePaths) {
+      if (path !== "-") { sources.push(path); continue; }
+      const bytes = await Bun.stdin.bytes();
+      if (bytes.length === 0) fail("--evidence - read nothing from stdin");
+      sources.push({ name: name!, bytes });
+    }
     const id = await this.selected(args);
-    const issue = await transaction(this.database, (uow) => attachEvidenceUow(uow, { root: this.root, tasksDir: join(this.root, ".tasks") }, id, evidencePaths));
-    return { issue, attached: evidencePaths.length, evidence: true };
+    const issue = await transaction(this.database, (uow) => attachEvidenceUow(uow, { root: this.root, tasksDir: join(this.root, ".tasks") }, id, sources));
+    return { issue, attached: sources.length, evidence: true };
   }
   /** `tk detach <id> <path|name|id>`: remove one attachment; blob entries lose their stored bytes too. */
   async detach(args: ParsedArgs): Promise<Issue> {
@@ -853,7 +866,7 @@ WORKING WITH ISSUES
   comments send <id> [cid…]  Send open review comments to the agent as one batch
   comments resolve|dismiss|reopen <id> <cid>  ✓ done / ✕ remove / reopen one comment
   note <id> <text>        Append a note
-  attach <id> <path>      Attach a file path (--attach-metadata k=v,k2=v2); --evidence <path>... ingests blobs instead
+  attach <id> <path>      Attach a file path (--attach-metadata k=v,k2=v2); --evidence <path>... ingests blobs instead (--evidence - --name <n> reads stdin)
   detach <id> <ref>       Remove one attachment: path, blob name, or blob id (evidence bytes deleted with it)
   create/update --plan <path>  Set the issue plan file (kind=plan attachment; replaces prior plan)
   assign <id> <user>      Set assignee
@@ -1006,7 +1019,8 @@ const COMMAND_USAGE_OVERRIDES: Readonly<Record<string, string>> = {
     --metadata <json>, --set-metadata k=v, --unset-metadata k
     --attach <path>... (--attach-metadata k=v,k2=v2), --plan <path>, --detach <ref>`,
   attach: `  attach <id> <path>...   Attach file paths (--attach-metadata k=v,k2=v2)
-    --evidence <path>...    Ingest file contents as blobs (slug identity replaces in place)`,
+    --evidence <path>...    Ingest file contents as blobs (slug identity replaces in place)
+    --evidence - --name <n> Ingest piped stdin as one blob named <n> (mime from the name)`,
   list: `  list [filters]          List issues
     --status <s> --parent <id> --assignee <u> --type <t> --priority <0-4> --label <l>
     --sprint <scope>, --limit <n>, --archived

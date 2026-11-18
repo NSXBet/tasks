@@ -63,7 +63,7 @@ One JSON object per line (NDJSON). Requests and responses both carry `v: 2` (`PR
 Call `hello` first. It returns the contract versions and the full method list:
 
 ```jsonc
-{ "tk": "tk", "protocol": 2, "verbs": 6, "methods": ["board.get", "comments.list", …] }
+{ "tk": "tk", "protocol": 2, "verbs": 7, "methods": ["board.get", "comments.list", …] }
 ```
 
 Clients must fail loudly on drift — `expectContract()` throws `ContractMismatch` when either version differs. `protocol` bumps on envelope changes (fields, error kinds); `verbs` bumps when methods, params, or result shapes change.
@@ -206,7 +206,8 @@ Shared param schemas:
 | `issue.closeMany` | `{ ids, reason? }` |
 | `issue.delete` | `{ ids }` |
 | `issue.rename` | `{ from, to }` |
-| `issue.attach` | `{ id, path, metadata? }` |
+| `issue.attach` | `{ id, path, metadata? }` — records a path reference; bytes are not copied |
+| `issue.attachEvidence` | `{ id, name, content, encoding?: "utf8" \| "base64" }` → updated issue — stores `content` as an evidence blob (`utf8` default; `base64` for binary). `name` must be a bare file name: it is the display name, the mime source (sniffed from the extension, as for `tk attach --evidence <file>`), and the slug identity — attaching the same name again replaces that evidence in place (same `ev-` id). A path-like or empty name fails with `validation`. Added in `verbs: 7`. |
 | `issue.detach` | `{ id, path }` |
 | `issue.detachBlob` | `{ id, ref }` |
 | `deps.list` | `{ id, direction?: "up" \| "down" }` |

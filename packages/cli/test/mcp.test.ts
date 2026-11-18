@@ -87,6 +87,36 @@ describe("tk mcp", () => {
     expect(await exited(mcp.child, 2000)).toBe(0);
   }, 30_000);
 
+  it("issue_attachEvidence stores named content as an evidence blob and replaces it by name (tasks-7xbx)", async () => {
+    const root = workspace();
+    const created = JSON.parse(new TextDecoder().decode(Bun.spawnSync([process.execPath, executable, "-C", root, "create", "mcp evidence", "--json"], { stdout: "pipe" }).stdout)) as { id: string };
+    const mcp = spawnMcp(["mcp", "--root", root], {});
+    const call = async (rpcId: number, args: object): Promise<any> => {
+      mcp.send({ jsonrpc: "2.0", id: rpcId, method: "tools/call", params: { name: "issue_attachEvidence", arguments: args, _meta: META } });
+      return mcp.next();
+    };
+    const first = await call(1, { id: created.id, name: "mock.svg", content: "<svg id=\"v1\"/>" });
+    expect(first.result.isError, JSON.stringify(first)).toBe(false);
+    const issue = JSON.parse(first.result.content[0].text) as { attachments: Array<{ kind?: string; id?: string; name?: string; mime?: string; size?: number }> };
+    const blob = issue.attachments.find((attachment) => attachment.kind === "evidence");
+    expect(blob).toMatchObject({ name: "mock.svg", mime: "image/svg+xml", size: 14 });
+    // Same name replaces in place (same blob id, new bytes); base64 carries binary.
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
+    const second = await call(2, { id: created.id, name: "mock.svg", content: "<svg id=\"version-2\"/>" });
+    const third = await call(3, { id: created.id, name: "dot.png", content: png, encoding: "base64" });
+    expect(second.result.isError).toBe(false);
+    const after = JSON.parse(third.result.content[0].text) as { attachments: Array<{ kind?: string; id?: string; name?: string; mime?: string; size?: number }> };
+    expect(after.attachments.filter((attachment) => attachment.kind === "evidence").map(({ id, name, mime, size }) => ({ id, name, mime, size }))).toEqual([
+      { id: blob!.id, name: "mock.svg", mime: "image/svg+xml", size: 21 },
+      { id: expect.stringMatching(/^ev-/), name: "dot.png", mime: "image/png", size: 8 },
+    ]);
+    const bad = await call(4, { id: created.id, name: "../escape.svg", content: "x" });
+    expect(bad.result.isError).toBe(true);
+    expect(bad.result.content[0].text).toContain("bare file name");
+    mcp.child.stdin.end();
+    expect(await exited(mcp.child, 2000)).toBe(0);
+  }, 30_000);
+
   it("serves a legacy initialize over the bridge, with --root taking precedence", async () => {
     const root = workspace();
     const mcp = spawnMcp(["mcp", "--root", root], { CLAUDE_PROJECT_DIR: "/nonexistent-tk-mcp-dir" });
