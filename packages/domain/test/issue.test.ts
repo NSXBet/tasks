@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AgentSchema, IssueAttachmentSchema, IssueSchema, IssueStatusSchema, IssueTypeSchema, DependencyTypeSchema, RunSchema, agentFromBdWire, agentSlug, agentToBdWire, dependencyTarget, evidenceRef, isBlobAttachment, parseEvidenceRef, issueFromBdWire, issueId, issuePriority, issueTitle, issueToBdWire, runFromBdWire, runId, runToBdWire, transitionStatus } from '../src/index.js';
+import { AgentSchema, IssueAttachmentSchema, IssueSchema, IssueStatusSchema, IssueTypeSchema, DependencyTypeSchema, RunSchema, agentFromBdWire, agentSlug, agentToBdWire, dependencyTarget, evidenceRef, EVIDENCE_KINDS, EVIDENCE_KIND_KEY, parseEvidenceKind, evidenceKindProblem, evidenceKindOf, isBlobAttachment, parseEvidenceRef, issueFromBdWire, issueId, issuePriority, issueTitle, issueToBdWire, runFromBdWire, runId, runToBdWire, transitionStatus } from '../src/index.js';
 
 const timestamps = { encode: (value: Date) => `wire:${value.toISOString()}`, decode: (value: string) => { if (!value.startsWith('wire:')) throw new Error('codec boundary used'); return new Date(value.slice(5)); } };
 const createdAt = 'wire:2025-01-01T00:00:00.000Z';
@@ -15,6 +15,22 @@ describe('tk-compatible issue domain', () => {
   it('round trips attachments with metadata and unknown fields', () => { const withAttachments = { ...json, attachments: [{ path: 'foo.yaml', metadata: { kind: 'spec' }, attachment_future: 'kept' }, { path: 'notes/plan.md' }] }; const wire = issueFromBdWire(withAttachments, timestamps); expect(wire.issue['attachments']).toEqual([{ path: 'foo.yaml', metadata: { kind: 'spec' }, wireUnknown: { attachment_future: 'kept' } }, { path: 'notes/plan.md', metadata: {}, wireUnknown: {} }]); const roundTrip = issueToBdWire(wire, timestamps); expect(roundTrip['attachments']).toEqual([{ attachment_future: 'kept', path: 'foo.yaml', metadata: { kind: 'spec' } }, { path: 'notes/plan.md', metadata: {} }]); expect(issueFromBdWire(json, timestamps).issue['attachments']).toEqual([]); });
   it('round trips blob-backed attachments and preserves their unknown fields', () => { const withBlob = { ...json, attachments: [{ kind: 'evidence', id: 'ev-1a2b3c', name: 'screenshot.png', mime: 'image/png', size: 2048, sha256: 'a'.repeat(64), metadata: { via: 'clipboard' }, blob_future: 'kept' }] }; const wire = issueFromBdWire(withBlob, timestamps); expect(wire.issue['attachments']).toEqual([{ kind: 'evidence', id: 'ev-1a2b3c', name: 'screenshot.png', mime: 'image/png', size: 2048, sha256: 'a'.repeat(64), metadata: { via: 'clipboard' }, wireUnknown: { blob_future: 'kept' } }]); expect(isBlobAttachment(wire.issue['attachments'][0]!)).toBe(true); const roundTrip = issueToBdWire(wire, timestamps); expect(roundTrip['attachments']).toEqual([{ blob_future: 'kept', kind: 'evidence', id: 'ev-1a2b3c', name: 'screenshot.png', mime: 'image/png', size: 2048, sha256: 'a'.repeat(64), metadata: { via: 'clipboard' } }]); expect(issueFromBdWire(roundTrip, timestamps).issue['attachments']).toEqual(wire.issue['attachments']); });
   it('rejects blob attachments missing required fields', () => { const wire = issueFromBdWire(json, timestamps); expect(IssueAttachmentSchema.safeParse({ kind: 'evidence', id: 'ev-1a2b3c', name: 'x.png', mime: 'image/png', size: 1, sha256: 'ab' }).success).toBe(false); expect(IssueAttachmentSchema.safeParse({ kind: 'inline', id: 'ev-1a2b3c', name: 'x.png', mime: 'image/png', size: -1, sha256: 'ab' }).success).toBe(false); expect(IssueAttachmentSchema.safeParse({ kind: 'inline', id: 'bad id', name: 'x.png', mime: 'image/png', size: 1, sha256: 'ab' }).success).toBe(false); expect(IssueAttachmentSchema.safeParse({ path: 'foo.yaml' }).success).toBe(true); expect(IssueAttachmentSchema.safeParse({ path: '' }).success).toBe(false); expect(wire.issue['attachments']).toEqual([]); });
+  it('evidence kinds are mock, before and after, read from the blob attachment metadata', () => {
+    expect(EVIDENCE_KINDS).toEqual(['mock', 'before', 'after']);
+    expect(EVIDENCE_KIND_KEY).toBe('evidence_kind');
+    for (const kind of EVIDENCE_KINDS) expect(parseEvidenceKind(kind)).toBe(kind);
+    for (const bad of ['', 'Before', 'sketch', 'evidence', 3, null, undefined]) expect(parseEvidenceKind(bad)).toBeNull();
+    expect(evidenceKindProblem('sketch')).toBe('unknown evidence kind "sketch"; valid kinds: mock, before, after');
+    expect(evidenceKindOf({ metadata: { evidence_kind: 'after' } })).toBe('after');
+    // The blob's own `kind` (evidence / inline) is a different field and never read as the evidence kind.
+    expect(evidenceKindOf({ kind: 'evidence', metadata: {} } as { metadata: unknown })).toBeNull();
+    for (const metadata of [undefined, null, 'after', ['after'], { evidence_kind: 'sketch' }, { kind: 'after' }]) expect(evidenceKindOf({ metadata })).toBeNull();
+    // The tag survives the wire: metadata on a blob attachment round-trips untouched.
+    const withBlob = { ...json, attachments: [{ kind: 'evidence', id: 'ev-1a2b3c', name: 'after.png', mime: 'image/png', size: 1, sha256: '0'.repeat(64), metadata: { evidence_kind: 'after' } }] };
+    const wire = issueFromBdWire(withBlob, timestamps);
+    expect(evidenceKindOf(wire.issue.attachments[0]!)).toBe('after');
+    expect(evidenceKindOf((issueToBdWire(wire, timestamps)['attachments'] as { metadata: unknown }[])[0]!)).toBe('after');
+  });
   it('round trips evidence refs between id and comment-body form', () => { expect(evidenceRef('ev-1a2b3c')).toBe('evidence:ev-1a2b3c'); expect(parseEvidenceRef('evidence:ev-1a2b3c')).toBe('ev-1a2b3c'); expect(parseEvidenceRef(evidenceRef('ev-9f8e7d'))).toBe('ev-9f8e7d'); expect(parseEvidenceRef('evidence:ev-bad')).toBe(null); expect(parseEvidenceRef('evidence:')).toBe(null); expect(parseEvidenceRef('path:foo.yaml')).toBe(null); expect(parseEvidenceRef('foo.yaml')).toBe(null); });
 });
 

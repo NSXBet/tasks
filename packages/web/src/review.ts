@@ -11,7 +11,7 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { readPrRecord, type IssueAttachment, type Metadata, type PrRecord } from "@tasks/domain";
+import { evidenceKindOf, readPrRecord, type EvidenceKind, type IssueAttachment, type Metadata, type PrRecord } from "@tasks/domain";
 import { bunRunner, gitBranchHead, gitDiffPatch, gitDirtyCount, gitShowFile, type ProcessRunner } from "@tasks/git";
 import {
   deriveChangeset,
@@ -77,6 +77,8 @@ export interface ReviewEvidence {
   readonly id: string;
   readonly name: string;
   readonly mime: string;
+  /** What the evidence shows (`tk attach --evidence … --kind`), null when untagged — lets a view pair before with after. */
+  readonly kind: EvidenceKind | null;
 }
 
 /** `ev-` + 6 base36 chars — the AttachmentId shape; anything else never reaches a URL or element id. */
@@ -87,9 +89,9 @@ const evidenceOf = (issue: ReviewIssueLike): readonly ReviewEvidence[] => {
   const attachments = Array.isArray(issue.attachments) ? issue.attachments : [];
   const out: ReviewEvidence[] = [];
   for (const attachment of attachments) {
-    const row = attachment as { id?: unknown; name?: unknown; mime?: unknown };
+    const row = attachment as { id?: unknown; name?: unknown; mime?: unknown; metadata?: unknown };
     if (typeof row.id !== "string" || !EVIDENCE_ID.test(row.id) || typeof row.mime !== "string" || row.mime === "") continue;
-    out.push({ id: row.id, name: typeof row.name === "string" && row.name !== "" ? row.name : row.id, mime: row.mime });
+    out.push({ id: row.id, name: typeof row.name === "string" && row.name !== "" ? row.name : row.id, mime: row.mime, kind: evidenceKindOf(row) });
   }
   return out;
 };

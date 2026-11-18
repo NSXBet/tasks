@@ -21,8 +21,10 @@ export const PROTOCOL_VERSION = 2;
  * covers both).
  * 7: `issue.attachEvidence` — content (utf8 or base64) + name stored as an
  * evidence blob.
+ * 8: `issue.attachEvidence` takes an optional `kind` (mock | before | after),
+ * stored as the blob's `metadata.evidence_kind`.
  */
-export const VERBS_VERSION = 7;
+export const VERBS_VERSION = 8;
 
 export type RpcErrorCode =
   | 'method_unknown' // method not in the table (client too new, or typo)

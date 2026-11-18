@@ -5,7 +5,7 @@ import { cwd, exit, stdin } from "node:process";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { findBeadsWorkspace, inferPrefix, migrateBeadsJsonl, resolveBeadsJsonl, searchPath, type MigrationSummary } from "@tasks/beads";
-import { AgentAccessSchema, AgentModeSchema, AgentSchema, RunSchema, RunStateSchema, agentId, agentName, agentSlug, dependencyTarget, isBlobAttachment, issueDescription, issueFromBdWire, issueId, issuePriority, issueTitle, issueToBdWire, runId, reviewDoors, readReportStat, readPrRecord, detectHarness, SprintSchema, type PrRecord, sprintSlug, sprintToBdWire, type Agent, type AgentAccess, type AgentMode, type Issue, type IssueAttachment, type IssueId, type IssuePathAttachment, type Metadata, type Run, type Sprint } from "@tasks/domain";
+import { AgentAccessSchema, AgentModeSchema, AgentSchema, RunSchema, RunStateSchema, agentId, agentName, agentSlug, dependencyTarget, isBlobAttachment, issueDescription, issueFromBdWire, issueId, issuePriority, issueTitle, issueToBdWire, runId, parseEvidenceKind, evidenceKindProblem, reviewDoors, readReportStat, readPrRecord, detectHarness, SprintSchema, type PrRecord, sprintSlug, sprintToBdWire, type Agent, type AgentAccess, type AgentMode, type Issue, type IssueAttachment, type IssueId, type IssuePathAttachment, type Metadata, type Run, type Sprint } from "@tasks/domain";
 import { applyRunSideEffects, canonicalTimestampCodec, err, isActiveRunState, nextRunId, ok, type IssueUnitOfWork, type Result } from "@tasks/application";
 import { DEFAULT_STORAGE, describeStorage, openEphemeralScratch, openStorage, readWorkspaceConfig, resolveStorageConfig, writeWorkspaceConfig, type StorageAdapter, type StorageConfig, type WorkspaceConfig } from "@tasks/workspace";
 import { booleanFlag, directory, parseArgs, stringFlag, ArgumentParseError, type ParsedArgs } from "./args.js";
@@ -617,7 +617,10 @@ class CommandService {
     const evidence = args.flags.get("evidence");
     const trailing = args.positionals.slice(2).filter((value): value is string => value !== undefined && value !== "");
     const flagged = (evidence === undefined ? [] : Array.isArray(evidence) ? evidence : [evidence]).filter((value): value is string => typeof value === "string" && value !== "");
+    const kind = stringFlag(args, "kind");
+    if (kind !== undefined && parseEvidenceKind(kind) === null) fail(evidenceKindProblem(kind));
     if (flagged.length === 0) {
+      if (kind !== undefined) fail("--kind applies only to --evidence (it tags evidence blobs, not path attachments)");
       if (trailing.length === 0) fail("attach requires a file path or --evidence <path>");
       const id = await this.selected(args);
       const entries = parseAttachmentEntries(trailing.map((entry) => { const separator = entry.indexOf("="); return separator > 0 ? [entry.slice(0, separator), entry.slice(separator + 1)] as const : [entry, undefined] as const; }), this.root, stringFlag(args, "attach-metadata"));
@@ -639,7 +642,7 @@ class CommandService {
       sources.push({ name: name!, bytes });
     }
     const id = await this.selected(args);
-    const issue = await transaction(this.database, (uow) => attachEvidenceUow(uow, { root: this.root, tasksDir: join(this.root, ".tasks") }, id, sources));
+    const issue = await transaction(this.database, (uow) => attachEvidenceUow(uow, { root: this.root, tasksDir: join(this.root, ".tasks") }, id, sources, { kind }));
     return { issue, attached: sources.length, evidence: true };
   }
   /** `tk detach <id> <path|name|id>`: remove one attachment; blob entries lose their stored bytes too. */
@@ -866,7 +869,7 @@ WORKING WITH ISSUES
   comments send <id> [cid…]  Send open review comments to the agent as one batch
   comments resolve|dismiss|reopen <id> <cid>  ✓ done / ✕ remove / reopen one comment
   note <id> <text>        Append a note
-  attach <id> <path>      Attach a file path (--attach-metadata k=v,k2=v2); --evidence <path>... ingests blobs instead (--evidence - --name <n> reads stdin)
+  attach <id> <path>      Attach a file path (--attach-metadata k=v,k2=v2); --evidence <path>... ingests blobs instead (--evidence - --name <n> reads stdin; --kind mock|before|after tags them)
   detach <id> <ref>       Remove one attachment: path, blob name, or blob id (evidence bytes deleted with it)
   create/update --plan <path>  Set the issue plan file (kind=plan attachment; replaces prior plan)
   assign <id> <user>      Set assignee
@@ -1020,7 +1023,9 @@ const COMMAND_USAGE_OVERRIDES: Readonly<Record<string, string>> = {
     --attach <path>... (--attach-metadata k=v,k2=v2), --plan <path>, --detach <ref>`,
   attach: `  attach <id> <path>...   Attach file paths (--attach-metadata k=v,k2=v2)
     --evidence <path>...    Ingest file contents as blobs (slug identity replaces in place)
-    --evidence - --name <n> Ingest piped stdin as one blob named <n> (mime from the name)`,
+    --evidence - --name <n> Ingest piped stdin as one blob named <n> (mime from the name)
+    --kind mock|before|after  Tag every evidence blob of this call with what it shows (shown by tk show;
+                            re-attaching a name with another --kind updates it, without --kind keeps it)`,
   list: `  list [filters]          List issues
     --status <s> --parent <id> --assignee <u> --type <t> --priority <0-4> --label <l>
     --sprint <scope>, --limit <n>, --archived

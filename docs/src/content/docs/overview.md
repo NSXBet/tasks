@@ -583,8 +583,29 @@ render-report | tk attach tk-abc --evidence after.txt - --name report.md   # fil
 
 `-` may appear once; `--name` without `-` is an error, as are empty stdin, a
 terminal on stdin, and a name with a directory part. Agents on MCP / RPC use
-the `issue.attachEvidence` verb (`{ id, name, content, encoding? }`; see the
+the `issue.attachEvidence` verb (`{ id, name, content, encoding?, kind? }`; see the
 RPC verb table).
+
+`--kind mock|before|after` says what the evidence shows, so a review can tell a
+mock from a before-shot from an after-shot (and pair before with after):
+
+```bash
+tk attach tk-abc --evidence before.png --kind before
+tk attach tk-abc --evidence after.png after-dark.png --kind after     # one kind for every blob of the call
+cat mock.svg | tk attach tk-abc --evidence - --name mock.svg --kind mock
+```
+
+The kind is optional and belongs to evidence only (`--kind` on a path attachment
+is an error). Any other value fails before anything is stored and lists the valid
+ones: `unknown evidence kind "sketch"; valid kinds: mock, before, after`.
+Re-attaching a name with a different `--kind` updates the kind in place;
+re-attaching it without `--kind` keeps the kind it had (detach and attach again
+to drop a kind). `tk show` prints it after the entry —
+`after.png (ev-a1b2c3, 4.2 kB) · after` — and the web review payload
+(`GET /api/review/<id>`) carries it as `evidence[].kind` (`null` when untagged).
+It is stored as `metadata.evidence_kind` on the blob attachment entry (the
+entry's own `kind` field stays `evidence` / `inline`), so it needs no schema
+migration and round-trips every storage backend and the JSONL export.
 
 Comments reference evidence as `evidence:<id>`; `tk detach <id>
 <name|id>` removes the entry and its bytes.

@@ -2,7 +2,7 @@ import { writeSync } from "node:fs";
 import { exit } from "node:process";
 import { isSvgMime, rasterizeSvg, SVG_RASTER_HINT, terminalImageEscape, terminalImageKind, type TerminalImageIO } from "@tasks/terminal-image";
 import type { Agent, Issue, IssueAttachment, IssuePathAttachment, Metadata, Run } from "@tasks/domain";
-import { agentLine, commentSummary, commentsLine, isBlobAttachment, prLine, readPrRecord, reviewDoors, statCardLine, type ChangesView, type PrRecord, type ReviewDoors } from "@tasks/domain";
+import { agentLine, commentSummary, commentsLine, evidenceKindOf, isBlobAttachment, prLine, readPrRecord, reviewDoors, statCardLine, type ChangesView, type PrRecord, type ReviewDoors } from "@tasks/domain";
 import type { ActivityRow, BlobContent, ChangesetPayload, InboxEntry, LeaseRow, ReviewCommentCard, ReviewCommentCounts, RuntimeRow } from "@tasks/surface";
 import { reviewComments } from "@tasks/surface";
 import type { IssueTree, TreeNode } from "./tree.js";
@@ -204,7 +204,11 @@ export function formatAttachments(attachments: readonly IssueAttachment[], image
   const inline = blobs.filter((blob) => blob.kind !== "evidence");
   const lines: string[] = [];
   lines.push(`${bold("ATTACHMENTS:")} ${paths.length === 0 ? dim("(none)") : paths.map((attachment) => cyan(attachment.path)).join(", ")}`);
-  const blobLine = (blob: (typeof blobs)[number]): string => `${blob.kind === "evidence" ? "" : `${dim("inline")} `}${cyan(`${blob.name} (${blob.id}, ${kB(blob.size)})`)}`;
+  // An evidence blob tagged with a kind (`--kind mock|before|after`) carries it after the size: `shot.png (ev-a1b2c3, 4.2 kB) · after`.
+  const blobLine = (blob: (typeof blobs)[number]): string => {
+    const evidenceKind = blob.kind === "evidence" ? evidenceKindOf(blob) : null;
+    return `${blob.kind === "evidence" ? "" : `${dim("inline")} `}${cyan(`${blob.name} (${blob.id}, ${kB(blob.size)})`)}${evidenceKind === null ? "" : ` · ${evidenceKind}`}`;
+  };
   const evidenceLines: string[] = [];
   for (const blob of evidences) {
     evidenceLines.push(blobLine(blob));

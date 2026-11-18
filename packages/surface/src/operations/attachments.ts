@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { isAbsolute, basename, resolve } from 'node:path';
 import type { BlobMeta, Issue, IssueBlobAttachment } from '@tasks/domain';
-import { isBlobAttachment, parseEvidenceRef } from '@tasks/domain';
+import { EVIDENCE_KIND_KEY, evidenceKindProblem, isBlobAttachment, parseEvidenceKind, parseEvidenceRef } from '@tasks/domain';
 import { ensureLfsAttributes, guessMime, newBlobId, openBlobStore, readWorkspaceConfig } from '@tasks/workspace';
 import { err, ok, type IssueUnitOfWork, type Result } from '@tasks/application';
 import type { SurfaceStore } from '../store.js';
@@ -18,6 +18,8 @@ export interface BlobContext {
  * Blob-backed attachment operations. Bytes go to the configured blob backend
  * (fs default / s3 / postgres); the issue stores only `{kind, id, name, mime,
  * size, sha256}` refs, so they round-trip every storage adapter unchanged.
+ * An evidence blob may also carry a kind (`mock` / `before` / `after`) in its
+ * ref's `metadata.evidence_kind`.
  *
  * Replace semantics are slug identity: re-attaching a file whose display name
  * matches an existing entry of the same kind reuses its blob id — the file
@@ -40,6 +42,17 @@ export interface NamedContent {
 /** One item to ingest: a file path (string) or named content. */
 export type BlobSource = string | NamedContent;
 
+/** Per-call options of an evidence attach. */
+export interface EvidenceOptions {
+  /**
+   * Evidence kind (`mock` | `before` | `after`) recorded on every blob of the
+   * call, as `metadata.evidence_kind`. Anything else fails the call before a
+   * byte is stored. Omitted: a replaced blob keeps the kind it had, a new one
+   * has none.
+   */
+  readonly kind?: string | undefined;
+}
+
 /** A display name must be a bare file name: no directory part, not `.`/`..`, no control characters. */
 export const blobNameProblem = (name: string): string | null => {
   if (name.trim() === '') return 'evidence name is empty';
@@ -52,9 +65,11 @@ export const blobNameProblem = (name: string): string | null => {
 
 interface ResolvedSource { readonly label: string; readonly name: string; readonly read: () => Promise<Uint8Array> }
 
-const attachBlobsCore = async (uow: IssueUnitOfWork, ctx: BlobContext, id: string, sources: readonly BlobSource[], kind: IssueBlobAttachment['kind']): Promise<Result<Issue>> => {
+const attachBlobsCore = async (uow: IssueUnitOfWork, ctx: BlobContext, id: string, sources: readonly BlobSource[], kind: IssueBlobAttachment['kind'], options: EvidenceOptions = {}): Promise<Result<Issue>> => {
   const issue = await getOrThrow(uow, id);
   if (sources.length === 0) return err({ kind: 'validation', message: 'attach requires at least one file' });
+  const evidenceKind = options.kind === undefined ? null : parseEvidenceKind(options.kind);
+  if (options.kind !== undefined && evidenceKind === null) return err({ kind: 'validation', message: `nothing attached; ${evidenceKindProblem(options.kind)}` });
   // Validate the whole batch before storing anything: every path must exist,
   // every content name must be a bare file name, and display names must be
   // unique, or one would silently replace another.
@@ -90,7 +105,10 @@ const attachBlobsCore = async (uow: IssueUnitOfWork, ctx: BlobContext, id: strin
     const bytes = await read();
     const prior = issue.attachments.find((attachment): attachment is IssueBlobAttachment => isBlobAttachment(attachment) && attachment.kind === kind && attachment.name === name);
     const meta = await blobs.put(bytes, { id: prior?.id ?? newBlobId(), name, mime: guessMime(name) });
-    byName.set(name, { kind, id: meta.id, name: meta.name, mime: meta.mime, size: meta.size, sha256: meta.sha256, metadata: {}, wireUnknown: {} });
+    // A replaced blob keeps the kind it had unless this call names one.
+    const priorKind = prior === undefined ? null : parseEvidenceKind(prior.metadata[EVIDENCE_KIND_KEY]);
+    const tag = evidenceKind ?? priorKind;
+    byName.set(name, { kind, id: meta.id, name: meta.name, mime: meta.mime, size: meta.size, sha256: meta.sha256, metadata: tag === null ? {} : { [EVIDENCE_KIND_KEY]: tag }, wireUnknown: {} });
   }
   const replaced = new Set(byName.keys());
   const keep = issue.attachments.filter(attachment => !(isBlobAttachment(attachment) && attachment.kind === kind && replaced.has(attachment.name)));
@@ -125,7 +143,7 @@ const resolveBlobAttachment = (issue: Issue, ref: string): IssueBlobAttachment |
   issue.attachments.find((attachment): attachment is IssueBlobAttachment => isBlobAttachment(attachment) && (attachment.id === ref || attachment.name === ref)) ?? null;
 
 /** Attach files (paths) or named content as evidence entries (`tk attach`, `issue.attachEvidence`). */
-export const attachEvidence = (store: SurfaceStore, id: string, paths: readonly BlobSource[]): BlobAttach => store.transact(async (uow) => unwrapBlob(await attachBlobsCore(uow, { root: store.root, tasksDir: store.tasksDir }, id, paths, 'evidence')));
+export const attachEvidence = (store: SurfaceStore, id: string, paths: readonly BlobSource[], options: EvidenceOptions = {}): BlobAttach => store.transact(async (uow) => unwrapBlob(await attachBlobsCore(uow, { root: store.root, tasksDir: store.tasksDir }, id, paths, 'evidence', options)));
 
 /** Attach files as inline-comment images (`tk comment --image`, ingest rewrites). */
 export const attachInline = (store: SurfaceStore, id: string, paths: readonly string[]) => store.transact(async (uow) => unwrapBlob(await attachBlobsCore(uow, { root: store.root, tasksDir: store.tasksDir }, id, paths, 'inline')));
@@ -166,8 +184,8 @@ const unwrapBlob = (outcome: Result<Issue>): Issue => {
 };
 
 /** Uow-level forms for CLI-style callers that already hold a transaction. */
-export const attachEvidenceUow = async (uow: IssueUnitOfWork, ctx: BlobContext, id: string, paths: readonly BlobSource[]): Promise<Issue> => {
-  const outcome = await attachBlobsCore(uow, ctx, id, paths, 'evidence');
+export const attachEvidenceUow = async (uow: IssueUnitOfWork, ctx: BlobContext, id: string, paths: readonly BlobSource[], options: EvidenceOptions = {}): Promise<Issue> => {
+  const outcome = await attachBlobsCore(uow, ctx, id, paths, 'evidence', options);
   return unwrapBlob(outcome);
 };
 export const detachBlobUow = async (uow: IssueUnitOfWork, ctx: BlobContext, id: string, ref: string): Promise<Issue> => unwrapBlob(await detachBlobCore(uow, ctx, id, ref));
