@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Issue } from "@tasks/domain";
+import { isBlobAttachment, type Issue } from "@tasks/domain";
 import { attachEvidenceUow, createSurface } from "../src/index.js";
 
 const workspaces: string[] = [];
@@ -65,6 +65,46 @@ describe("tasks surface", () => {
     expect(removed.ok && removed.value.attachments.map((attachment) => attachment.path)).toEqual(["notes/plan.md"]);
     const shown = await surface.show(created.value.id);
     expect(shown.ok && shown.value.attachments.map((attachment) => attachment.path)).toEqual(["notes/plan.md"]);
+    await surface.store.close();
+  });
+
+  it("evidence carries a kind: stored per call, updated on re-attach, kept when omitted, unknown rejected", async () => {
+    const root = workspace();
+    const surface = await createSurface({ root });
+    const created = await surface.create({ title: "kinds" });
+    if (!created.ok) throw created.error;
+    const id = created.value.id;
+    const ctx = { root: surface.store.root, tasksDir: surface.store.tasksDir };
+    const kinds = async (): Promise<Record<string, unknown>> => {
+      const shown = await surface.show(id);
+      if (!shown.ok || shown.value === null) throw new Error("show failed");
+      return Object.fromEntries(shown.value.attachments.filter(isBlobAttachment).map((attachment) => [attachment.name, attachment.metadata["evidence_kind"] ?? null]));
+    };
+    for (const name of ["before.png", "after.png", "plain.png"]) await Bun.write(join(root, name), Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    // One call, one kind, on every blob of the call (files and named content alike).
+    await surface.store.transact((uow) => attachEvidenceUow(uow, ctx, id, [join(root, "before.png"), { name: "mock.svg", bytes: new TextEncoder().encode("<svg/>") }], { kind: "before" }));
+    await surface.store.transact((uow) => attachEvidenceUow(uow, ctx, id, [join(root, "plain.png")]));
+    expect((await surface.attachEvidence(id, { name: "after.png", bytes: new Uint8Array([1]) }, { kind: "after" })).ok).toBe(true);
+    expect(await kinds()).toEqual({ "before.png": "before", "mock.svg": "before", "plain.png": null, "after.png": "after" });
+
+    // Same name, another kind: updated in place (same blob id). Same name, no kind: the tag is kept.
+    const before = await surface.show(id);
+    const blobId = (name: string, issue: typeof before): string | undefined =>
+      issue.ok && issue.value !== null ? issue.value.attachments.filter(isBlobAttachment).find((attachment) => attachment.name === name)?.id : undefined;
+    expect((await surface.attachEvidence(id, { name: "mock.svg", bytes: new TextEncoder().encode("<svg id='2'/>") }, { kind: "mock" })).ok).toBe(true);
+    expect((await surface.attachEvidence(id, { name: "after.png", bytes: new Uint8Array([2, 3]) })).ok).toBe(true);
+    expect(await kinds()).toEqual({ "before.png": "before", "mock.svg": "mock", "plain.png": null, "after.png": "after" });
+    const after = await surface.show(id);
+    expect(blobId("mock.svg", after)).toBe(blobId("mock.svg", before));
+    expect(blobId("mock.svg", after)).toMatch(/^ev-/);
+
+    // An unknown kind stores nothing and names the valid ones.
+    const rejected = await surface.attachEvidence(id, { name: "new.png", bytes: new Uint8Array([9]) }, { kind: "sketch" });
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok) expect(rejected.error.message).toContain('unknown evidence kind "sketch"; valid kinds: mock, before, after');
+    const retag = await surface.attachEvidence(id, { name: "before.png", bytes: new Uint8Array([9]) }, { kind: "" });
+    expect(retag.ok).toBe(false);
+    expect(await kinds()).toEqual({ "before.png": "before", "mock.svg": "mock", "plain.png": null, "after.png": "after" });
     await surface.store.close();
   });
 

@@ -57,6 +57,31 @@ export type IssueAttachment = z.infer<typeof IssueAttachmentSchema>;
 export const BlobMetaSchema = z.object({ id: AttachmentIdSchema, name: z.string().trim().min(1), mime: z.string().trim().regex(/^[\w.+-]+\/[\w.+-]+$/, 'expected mime type (e.g. image/png)'), size: z.int().nonnegative(), sha256: z.string().regex(/^[0-9a-f]{64}$/, 'expected lowercase hex sha256') }).strict();
 export type BlobMeta = z.infer<typeof BlobMetaSchema>;
 export const isBlobAttachment = (attachment: IssueAttachment): attachment is IssueBlobAttachment => 'kind' in attachment;
+/**
+ * What an evidence blob shows, so review can tell a mock from a before-shot
+ * from an after-shot (`tk attach --evidence … --kind <k>`). Not the blob's
+ * `kind` field — that one is the attachment's role (`evidence` / `inline`).
+ */
+export const EVIDENCE_KINDS = ['mock', 'before', 'after'] as const;
+export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
+/**
+ * Where the evidence kind lives: this key of the blob attachment's own
+ * `metadata`. Attachment metadata already round-trips every storage backend
+ * and the bd wire, so the tag needs no schema change and no migration.
+ */
+export const EVIDENCE_KIND_KEY = 'evidence_kind';
+/** A valid evidence kind, or null for anything else. */
+export const parseEvidenceKind = (value: unknown): EvidenceKind | null =>
+  typeof value === 'string' && (EVIDENCE_KINDS as readonly string[]).includes(value) ? (value as EvidenceKind) : null;
+/** The error for a kind that is not one of {@link EVIDENCE_KINDS}; names the valid ones. */
+export const evidenceKindProblem = (value: unknown): string =>
+  `unknown evidence kind ${typeof value === 'string' ? `"${value}"` : String(value)}; valid kinds: ${EVIDENCE_KINDS.join(', ')}`;
+/** The evidence kind recorded on an attachment (or attachment-shaped wire row); null when untagged or not recognised. */
+export const evidenceKindOf = (attachment: { readonly metadata?: unknown }): EvidenceKind | null => {
+  const metadata = attachment.metadata;
+  if (metadata === null || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
+  return parseEvidenceKind((metadata as Record<string, unknown>)[EVIDENCE_KIND_KEY]);
+};
 
 /** Canonical comment-body ref to a stored blob: `evidence:<id>` (e.g. `evidence:ev-a1b2c3`). */
 export const evidenceRef = (id: string): string => `evidence:${id}`;

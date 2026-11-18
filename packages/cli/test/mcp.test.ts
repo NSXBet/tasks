@@ -113,6 +113,14 @@ describe("tk mcp", () => {
     const bad = await call(4, { id: created.id, name: "../escape.svg", content: "x" });
     expect(bad.result.isError).toBe(true);
     expect(bad.result.content[0].text).toContain("bare file name");
+    // tasks-ndud: kind tags the evidence (metadata.evidence_kind); an unknown kind is rejected naming the valid ones.
+    const tagged = await call(5, { id: created.id, name: "mock.svg", content: "<svg id=\"v3\"/>", kind: "mock" });
+    expect(tagged.result.isError, JSON.stringify(tagged)).toBe(false);
+    const kinds = (JSON.parse(tagged.result.content[0].text) as { attachments: Array<{ name?: string; metadata?: Record<string, unknown> }> }).attachments.map((attachment) => [attachment.name, attachment.metadata?.["evidence_kind"] ?? null]);
+    expect(Object.fromEntries(kinds)).toEqual({ "mock.svg": "mock", "dot.png": null });
+    const unknownKind = await call(6, { id: created.id, name: "dot.png", content: "x", kind: "sketch" });
+    expect(unknownKind.result.isError).toBe(true);
+    expect(unknownKind.result.content[0].text).toContain('unknown evidence kind "sketch"; valid kinds: mock, before, after');
     mcp.child.stdin.end();
     expect(await exited(mcp.child, 2000)).toBe(0);
   }, 30_000);

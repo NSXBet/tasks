@@ -72,7 +72,8 @@ Attachments are **references, not copies** — they store a path plus optional m
 - Stored backend: `attachments.store` in `.tasks/config.json` (`fs` default; `s3`/`postgres` available); `attachments.lfs` tracks `fs` blobs with git-lfs.
 - Every path after `--evidence` is ingested (`--evidence a.png b.png c.png`); the confirmation counts them. A missing file or two paths with the same file name fail the whole call — nothing is stored.
 - Re-attach with the same file name replaces the prior evidence entry in place (same id, new bytes).
-- No file on disk? Pipe it: `cat mock.svg | tk attach <id> --evidence - --name mock.svg` (`--name` required with `-`; it sets the mime and the replace-by-name identity). Over MCP: `issue_attachEvidence { id, name, content, encoding? }` (`base64` for binary).
+- No file on disk? Pipe it: `cat mock.svg | tk attach <id> --evidence - --name mock.svg` (`--name` required with `-`; it sets the mime and the replace-by-name identity). Over MCP: `issue_attachEvidence { id, name, content, encoding?, kind? }` (`base64` for binary).
+- Say what the evidence shows: `--kind mock|before|after` tags every blob of the call (`tk attach <id> --evidence before.png --kind before`); `tk show` prints it and review uses it to pair before with after. Re-attach with another `--kind` to change it.
 - Reference evidence from comments as `evidence:<id>` (e.g. `see evidence:ev-a1b2c3`); `tk detach <id> <name-or-id>` removes the entry and its stored bytes.
 
 ## Leases — shared resources

@@ -184,7 +184,7 @@ describe("diff modal + evidence in the diff flow (09-07)", () => {
     try {
       // The review and task-view payloads carry id + name + mime only: the client has no markup to inline.
       const reviewText = await (await fetch(`${server.url}/api/review/${id}`)).text();
-      expect((JSON.parse(reviewText) as { evidence: unknown }).evidence).toEqual([{ id: evidenceId, name: "mock.svg", mime: "image/svg+xml" }]);
+      expect((JSON.parse(reviewText) as { evidence: unknown }).evidence).toEqual([{ id: evidenceId, name: "mock.svg", mime: "image/svg+xml", kind: null }]);
       expect(reviewText).not.toContain(marker);
       expect(reviewText).not.toContain("<script");
       const viewText = await (await fetch(`${server.url}/api/review/${id}/taskview`)).text();
@@ -225,7 +225,15 @@ describe("diff modal + evidence in the diff flow (09-07)", () => {
     const server = await startWebServer({ root: repo, port: 0 });
     try {
       const payload = await (await fetch(`${server.url}/api/review/${id}`)).json() as { evidence: unknown };
-      expect(payload.evidence).toEqual([{ id: evidenceId, name: "shot.png", mime: "image/png" }]);
+      expect(payload.evidence).toEqual([{ id: evidenceId, name: "shot.png", mime: "image/png", kind: null }]);
+      // tasks-ndud: the evidence kind (`--kind mock|before|after`) rides the payload; re-tagging shows on the next read.
+      const before = join(repo, "before.png");
+      writeFileSync(before, png());
+      tk(repo, ["attach", id, "--evidence", before, "--kind", "before"]);
+      tk(repo, ["attach", id, "--evidence", shot, "--kind", "after"]);
+      const tagged = await (await fetch(`${server.url}/api/review/${id}`)).json() as { evidence: { name: string; kind: string | null }[] };
+      expect(Object.fromEntries(tagged.evidence.map((entry) => [entry.name, entry.kind]))).toEqual({ "shot.png": "after", "before.png": "before" });
+      expect(tagged.evidence.find((entry) => entry.name === "shot.png")).toEqual({ id: evidenceId, name: "shot.png", mime: "image/png", kind: "after" });
       expect(evidenceId).toMatch(/^ev-[a-z0-9]{6}$/);
       const plain = await (await fetch(`${server.url}/api/review/${bare}`)).json() as { evidence: unknown };
       expect(plain.evidence).toEqual([]);

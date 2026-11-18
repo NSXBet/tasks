@@ -27,6 +27,7 @@ import { runCodexHook, runCursorHook } from "./agent-hooks.js";
 import { runSelfUpdate, UPDATER_HELP } from "./update.js";
 import { installSummary, installWarning, runSkill, tryInstallStatus } from "./skill.js";
 import { runOnboard } from "./onboard.js";
+import { evidenceKindProblem, parseEvidenceKind } from "@tasks/domain";
 
 /** bd-style collision-resistant issue IDs: <prefix>-<base36 hash>, short like bd (bd-0t0, bd-45g). */
 const generateId = (): string => randomBytes(6).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "x");
@@ -617,7 +618,10 @@ class CommandService {
     const evidence = args.flags.get("evidence");
     const trailing = args.positionals.slice(2).filter((value): value is string => value !== undefined && value !== "");
     const flagged = (evidence === undefined ? [] : Array.isArray(evidence) ? evidence : [evidence]).filter((value): value is string => typeof value === "string" && value !== "");
+    const kind = stringFlag(args, "kind");
+    if (kind !== undefined && parseEvidenceKind(kind) === null) fail(evidenceKindProblem(kind));
     if (flagged.length === 0) {
+      if (kind !== undefined) fail("--kind applies only to --evidence (it tags evidence blobs, not path attachments)");
       if (trailing.length === 0) fail("attach requires a file path or --evidence <path>");
       const id = await this.selected(args);
       const entries = parseAttachmentEntries(trailing.map((entry) => { const separator = entry.indexOf("="); return separator > 0 ? [entry.slice(0, separator), entry.slice(separator + 1)] as const : [entry, undefined] as const; }), this.root, stringFlag(args, "attach-metadata"));
@@ -639,7 +643,7 @@ class CommandService {
       sources.push({ name: name!, bytes });
     }
     const id = await this.selected(args);
-    const issue = await transaction(this.database, (uow) => attachEvidenceUow(uow, { root: this.root, tasksDir: join(this.root, ".tasks") }, id, sources));
+    const issue = await transaction(this.database, (uow) => attachEvidenceUow(uow, { root: this.root, tasksDir: join(this.root, ".tasks") }, id, sources, { kind }));
     return { issue, attached: sources.length, evidence: true };
   }
   /** `tk detach <id> <path|name|id>`: remove one attachment; blob entries lose their stored bytes too. */
@@ -866,7 +870,7 @@ WORKING WITH ISSUES
   comments send <id> [cid…]  Send open review comments to the agent as one batch
   comments resolve|dismiss|reopen <id> <cid>  ✓ done / ✕ remove / reopen one comment
   note <id> <text>        Append a note
-  attach <id> <path>      Attach a file path (--attach-metadata k=v,k2=v2); --evidence <path>... ingests blobs instead (--evidence - --name <n> reads stdin)
+  attach <id> <path>      Attach a file path (--attach-metadata k=v,k2=v2); --evidence <path>... ingests blobs instead (--evidence - --name <n> reads stdin; --kind mock|before|after tags them)
   detach <id> <ref>       Remove one attachment: path, blob name, or blob id (evidence bytes deleted with it)
   create/update --plan <path>  Set the issue plan file (kind=plan attachment; replaces prior plan)
   assign <id> <user>      Set assignee
@@ -1021,7 +1025,9 @@ const COMMAND_USAGE_OVERRIDES: Readonly<Record<string, string>> = {
     --attach <path>... (--attach-metadata k=v,k2=v2), --plan <path>, --detach <ref>`,
   attach: `  attach <id> <path>...   Attach file paths (--attach-metadata k=v,k2=v2)
     --evidence <path>...    Ingest file contents as blobs (slug identity replaces in place)
-    --evidence - --name <n> Ingest piped stdin as one blob named <n> (mime from the name)`,
+    --evidence - --name <n> Ingest piped stdin as one blob named <n> (mime from the name)
+    --kind mock|before|after  Tag every evidence blob of this call with what it shows (shown by tk show;
+                            re-attaching a name with another --kind updates it, without --kind keeps it)`,
   list: `  list [filters]          List issues
     --status <s> --parent <id> --assignee <u> --type <t> --priority <0-4> --label <l>
     --sprint <scope>, --limit <n>, --archived

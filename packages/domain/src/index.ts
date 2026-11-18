@@ -6,3 +6,5 @@ export { statFromChangeset, readReportStat, changesLinks, statSummary, statCardL
 export type { ChangesStat, ChangesSource, ChangesLinks, ChangesView } from './changes-card.js';
 export { normalizePrState, parsePrRecord, readPrRecord, prLine } from './pr-record.js';
 export type { PrRecord, PrState } from './pr-record.js';
+export { EVIDENCE_KINDS, EVIDENCE_KIND_KEY, parseEvidenceKind, evidenceKindProblem, evidenceKindOf } from './issue.js';
+export type { EvidenceKind } from './issue.js';
