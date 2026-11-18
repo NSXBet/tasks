@@ -70,6 +70,7 @@ Attachments are **references, not copies** — they store a path plus optional m
 `tk attach <id> --evidence <path>...` **copies bytes into the workspace** (`.tasks/attachments/`), replacing path references: entries become `{kind, id (ev-…), name, mime, size, sha256}`. Use it for proof of work — screenshots, logs, outputs — that must survive the file moving.
 
 - Stored backend: `attachments.store` in `.tasks/config.json` (`fs` default; `s3`/`postgres` available); `attachments.lfs` tracks `fs` blobs with git-lfs.
+- Every path after `--evidence` is ingested (`--evidence a.png b.png c.png`); the confirmation counts them. A missing file or two paths with the same file name fail the whole call — nothing is stored.
 - Re-attach with the same file name replaces the prior evidence entry in place (same id, new bytes).
 - Reference evidence from comments as `evidence:<id>` (e.g. `see evidence:ev-a1b2c3`); `tk detach <id> <name-or-id>` removes the entry and its stored bytes.
 

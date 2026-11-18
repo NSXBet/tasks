@@ -622,6 +622,39 @@ describe("tk executable", () => {
     expect(jsonShown.attachments.find((attachment) => attachment.kind === "evidence")).toMatchObject({ id: blobId, name: "dot.png" });
     expect(run(directory, ["show", created.id, "--json"]).stdout).not.toContain("\x1b");
   });
+  it("ingests every path after --evidence and counts them in the confirmation (tasks-iz6n)", () => {
+    const directory = workspace();
+    json(directory, ["init"]);
+    for (const name of ["a.svg", "b.svg", "c.svg"]) writeFileSync(join(directory, name), `<svg id="${name}"/>`);
+    const created = json<{ id: string }>(directory, ["create", "multi evidence"]);
+    const human = run(directory, ["attach", created.id, "--evidence", "a.svg", "b.svg", "c.svg"]);
+    expect(human.status, human.stderr).toBe(0);
+    expect(human.stdout).toContain("Attached 3 evidence files to");
+    const [shown] = json<ReadonlyArray<{ attachments: ReadonlyArray<{ kind?: string; name?: string; path?: string }> }>>(directory, ["show", created.id]);
+    expect(shown!.attachments.filter((attachment) => attachment.kind === "evidence").map((attachment) => attachment.name)).toEqual(["a.svg", "b.svg", "c.svg"]);
+    expect(shown!.attachments.some((attachment) => attachment.path !== undefined)).toBe(false);
+    // Repeated --evidence flags mix with trailing paths; re-attaching a name replaces in place.
+    writeFileSync(join(directory, "d.svg"), "<svg/>");
+    const mixed = json<{ attachments: ReadonlyArray<{ kind?: string; name?: string }> }>(directory, ["attach", created.id, "--evidence", "a.svg", "--evidence", "d.svg", "b.svg"]);
+    expect(mixed.attachments.map((attachment) => attachment.name)).toEqual(["c.svg", "a.svg", "d.svg", "b.svg"]);
+    expect(run(directory, ["attach", created.id, "--evidence", "c.svg"]).stdout).toContain("Attached 1 evidence file to");
+  });
+  it("fails loudly and stores nothing when an evidence path is missing or names collide (tasks-iz6n)", () => {
+    const directory = workspace();
+    json(directory, ["init"]);
+    mkdirSync(join(directory, "sub"));
+    writeFileSync(join(directory, "a.svg"), "<svg/>");
+    writeFileSync(join(directory, "sub", "a.svg"), "<svg/>");
+    const created = json<{ id: string }>(directory, ["create", "strict evidence"]);
+    const missing = run(directory, ["attach", created.id, "--evidence", "a.svg", "nope.svg", "gone.png"]);
+    expect(missing.status).not.toBe(0);
+    expect(missing.stderr).toContain("nope.svg, gone.png");
+    const clash = run(directory, ["attach", created.id, "--evidence", "a.svg", "sub/a.svg"]);
+    expect(clash.status).not.toBe(0);
+    expect(clash.stderr).toContain("sub/a.svg");
+    const [shown] = json<ReadonlyArray<{ attachments: readonly unknown[] }>>(directory, ["show", created.id]);
+    expect(shown!.attachments).toEqual([]);
+  });
   it("sets the plan via the attachment system and replaces it on update", () => {
     const directory = workspace();
     json(directory, ["init"]);

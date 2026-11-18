@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { isAbsolute, basename, resolve } from 'node:path';
 import type { BlobMeta, Issue, IssueBlobAttachment } from '@tasks/domain';
 import { isBlobAttachment, parseEvidenceRef } from '@tasks/domain';
@@ -23,17 +23,35 @@ export interface BlobContext {
  * matches an existing entry of the same kind reuses its blob id — the file
  * content is replaced in place, no duplicates accumulate.
  */
+const isFile = async (path: string): Promise<boolean> => {
+  try { return (await stat(path)).isFile(); } catch { return false; }
+};
+
 const attachBlobsCore = async (uow: IssueUnitOfWork, ctx: BlobContext, id: string, paths: readonly string[], kind: IssueBlobAttachment['kind']): Promise<Result<Issue>> => {
   const issue = await getOrThrow(uow, id);
   if (paths.length === 0) return err({ kind: 'validation', message: 'attach requires at least one file' });
+  // Validate the whole batch before storing anything: every path must exist and
+  // display names (basenames) must be unique, or one would silently replace another.
+  const resolved = paths.map(raw => ({ raw, path: isAbsolute(raw) ? raw : resolve(ctx.root, raw) }));
+  const missing: string[] = [];
+  for (const entry of resolved) if (!(await isFile(entry.path))) missing.push(entry.raw);
+  if (missing.length > 0) return err({ kind: 'validation', message: `nothing attached; not a readable file: ${missing.join(', ')}` });
+  const seen = new Map<string, string>();
+  const clashes: string[] = [];
+  for (const entry of resolved) {
+    const name = basename(entry.path);
+    const first = seen.get(name);
+    if (first !== undefined) clashes.push(`${first} and ${entry.raw} (both "${name}")`);
+    else seen.set(name, entry.raw);
+  }
+  if (clashes.length > 0) return err({ kind: 'validation', message: `nothing attached; evidence names must be unique per call: ${clashes.join('; ')}` });
   const config = await readWorkspaceConfig(ctx.tasksDir);
   const blobs = await openBlobStore({ tasksDir: ctx.tasksDir, config });
   if ((config.attachments?.store ?? 'fs') === 'fs' && (config.attachments?.lfs ?? true)) {
     await ensureLfsAttributes(ctx.root);
   }
   const byName = new Map<string, IssueBlobAttachment>();
-  for (const raw of paths) {
-    const path = isAbsolute(raw) ? raw : resolve(ctx.root, raw);
+  for (const { path } of resolved) {
     const name = basename(path);
     const bytes = new Uint8Array(await readFile(path));
     const prior = issue.attachments.find((attachment): attachment is IssueBlobAttachment => isBlobAttachment(attachment) && attachment.kind === kind && attachment.name === name);

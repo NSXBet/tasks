@@ -608,19 +608,26 @@ class CommandService {
   async fieldPatch(args: ParsedArgs, key: "priority", value: number): Promise<Issue>;
   async fieldPatch(args: ParsedArgs, key: "assignee" | "priority", value: string | number): Promise<Issue> { const id = await this.selected(args); return transaction(this.database, async (uow) => { const issue = await get(uow, id); const patch: Partial<Issue> = key === "assignee" ? { assignee: String(value) } : { priority: issuePriority(Number(value)) }; const result = changed(issue, patch); unwrap(await uow.save(result)); return result; }); }
   async note(args: ParsedArgs, body: string): Promise<Issue> { const id = await this.selected(args); return transaction(this.database, async (uow) => { const issue = await get(uow, id); const result = changed(issue, { notes: [issue.notes, body].filter(Boolean).join("\n") }); unwrap(await uow.save(result)); return result; }); }
-  /** `tk attach <id> <path...>`: record path refs; `--evidence <path...>` ingests blobs (slug identity replaces in place). */
-  async attach(args: ParsedArgs): Promise<Issue> {
+  /**
+   * `tk attach <id> <path...>`: record path refs; `--evidence <path...>` ingests blobs (slug identity replaces in place).
+   * `--evidence` consumes one token, so `--evidence a b c` leaves `b c` as positionals: in evidence mode every
+   * trailing positional is another evidence path, never silently dropped.
+   */
+  async attach(args: ParsedArgs): Promise<{ readonly issue: Issue; readonly attached: number; readonly evidence: boolean }> {
     const evidence = args.flags.get("evidence");
-    const evidencePaths = (evidence === undefined ? [] : Array.isArray(evidence) ? evidence : [evidence]).filter((value): value is string => typeof value === "string" && value !== "");
-    if (evidencePaths.length === 0) {
-      const paths = args.positionals.slice(2).filter((value): value is string => value !== undefined);
-      if (paths.length === 0) fail("attach requires a file path or --evidence <path>");
+    const trailing = args.positionals.slice(2).filter((value): value is string => value !== undefined && value !== "");
+    const flagged = (evidence === undefined ? [] : Array.isArray(evidence) ? evidence : [evidence]).filter((value): value is string => typeof value === "string" && value !== "");
+    if (flagged.length === 0) {
+      if (trailing.length === 0) fail("attach requires a file path or --evidence <path>");
       const id = await this.selected(args);
-      const entries = parseAttachmentEntries(paths.map((entry) => { const separator = entry.indexOf("="); return separator > 0 ? [entry.slice(0, separator), entry.slice(separator + 1)] as const : [entry, undefined] as const; }), this.root, stringFlag(args, "attach-metadata"));
-      return transaction(this.database, async (uow) => { let issue = await get(uow, id); for (const entry of entries) issue = await attachPathUow(uow, id, entry.path, entry.metadata); return issue; });
+      const entries = parseAttachmentEntries(trailing.map((entry) => { const separator = entry.indexOf("="); return separator > 0 ? [entry.slice(0, separator), entry.slice(separator + 1)] as const : [entry, undefined] as const; }), this.root, stringFlag(args, "attach-metadata"));
+      const issue = await transaction(this.database, async (uow) => { let issue = await get(uow, id); for (const entry of entries) issue = await attachPathUow(uow, id, entry.path, entry.metadata); return issue; });
+      return { issue, attached: entries.length, evidence: false };
     }
+    const evidencePaths = [...flagged, ...trailing];
     const id = await this.selected(args);
-    return transaction(this.database, (uow) => attachEvidenceUow(uow, { root: this.root, tasksDir: join(this.root, ".tasks") }, id, evidencePaths));
+    const issue = await transaction(this.database, (uow) => attachEvidenceUow(uow, { root: this.root, tasksDir: join(this.root, ".tasks") }, id, evidencePaths));
+    return { issue, attached: evidencePaths.length, evidence: true };
   }
   /** `tk detach <id> <path|name|id>`: remove one attachment; blob entries lose their stored bytes too. */
   async detach(args: ParsedArgs): Promise<Issue> {
@@ -1568,7 +1575,7 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
     // JSON stays byte-identical for agents; humans get colored, iconed output.
     if (command === "create") { const issue = await service.create(args); value = issueWire(issue); human = () => confirmation("Created issue", issue); }
     else if (command === "note") { const body = args.positionals.slice(2).join(" ") || fail("note requires text"); const issue = await service.note(args, body); value = issueWire(issue); human = () => confirmation("Note added to", issue); }
-    else if (command === "attach") { const issue = await service.attach(args); value = issueWire(issue); human = () => confirmation("Attached file to", issue); }
+    else if (command === "attach") { const { issue, attached, evidence } = await service.attach(args); value = issueWire(issue); human = () => confirmation(`Attached ${attached} ${evidence ? "evidence " : ""}file${attached === 1 ? "" : "s"} to`, issue); }
     else if (command === "detach") { const issue = await service.detach(args); value = issueWire(issue); human = () => confirmation("Detached file from", issue); }
     else if (command === "q") { const id = await service.quick(args); value = { id }; human = () => id; }
     else if (command === "work") { const result = await service.work(args); value = result.value; human = result.human; }
