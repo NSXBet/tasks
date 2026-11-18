@@ -255,6 +255,12 @@ done, tasks to review → [tk review tk-abc tk-def](http://localhost:21579/tasks
 
 `tk changes <id>` does not print it — the line is a finish-time handoff, not part of the stat card.
 
+Agents are told to end their message with this line, unchanged, in three places that say the same
+thing: the tasks skill (`packages/cli/skills/tasks/SKILL.md`, step 5 “Hand over”), the `AGENTS.md`
+block `tk onboard install` writes (`packages/cli/templates/agents/tk-section.md`, step 4) and
+`tk prime`. Changing that shipped text makes skills and blocks installed by an earlier tk read
+`stale` in `tk skill status` until they are re-installed.
+
 ### The review record
 
 `tk show` (and every surface that shows a task: the human-output footer of `tk list`/`ready`/`query`/`children`/`search`/`blocked`/`stale`/`agent issues` when at least one task is listed, the TUI task view plus a footer line for the focused row/card/issue in the TUI list, kanban and detail pane, and the web task modal, board cards and list-view rows) carries the **review doors**: the TUI command `tk review <id>` and the web URL `<web base>/tasks/<id>?ws=<workspace>` (web base = the registered web runtime, else `http://localhost:21579`, the web server's default port; resolved by `resolveWebBase` in `@tasks/surface` from `<tasksDir>/runtime.json` without probing — one rule for the CLI and TUI; the TUI re-reads it on every board refresh; the web UI uses its own origin). `--json` list output carries no doors footer; `tk show --json` carries `review_doors`. `tk show` also renders:
