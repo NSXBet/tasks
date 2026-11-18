@@ -73,6 +73,26 @@ jobs:
       - name: Smoke test native binary
         run: ./dist/tk-linux-x64 version
 
+      - name: Smoke test embedded skill and onboard template
+        # The binary carries SKILL.md and tk-section.md (tasks-laor): run it
+        # from a scratch project with a scratch HOME and cache dir, far from
+        # the checkout, so nothing can be read from the source tree.
+        run: |
+          tk="$PWD/dist/tk-linux-x64"
+          scratch="$(mktemp -d)"
+          export HOME="$scratch/home" XDG_CACHE_HOME="$scratch/cache"
+          mkdir -p "$HOME" "$scratch/project"
+          cd "$scratch/project"
+          "$tk" init
+          test -s "$("$tk" skill path)"
+          "$tk" skill install --install "$scratch/skills"
+          grep -q 'tk-hash: "' "$scratch/skills/tasks/SKILL.md"
+          "$tk" skill status
+          "$tk" onboard install
+          "$tk" onboard check
+          "$tk" doctor | grep -E 'Installs: +✓ 1 current'
+          rm -rf "$scratch"
+
       - name: Generate checksums
         working-directory: dist
         run: shasum -a 256 tk-* > checksums.txt

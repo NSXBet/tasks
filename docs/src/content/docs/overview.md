@@ -653,7 +653,7 @@ contract; see [Agent injection — the workflow contract](#agent-injection--the-
 ```bash
 tk skill                     # print the full SKILL.md
 tk skill --json              # { path, skill } for programmatic loading
-tk skill path                # installed skill file location only
+tk skill path                # a file holding the skill (source checkout: the shipped file; release binary: extracted to the user cache dir)
 tk skill --install ~/.pi/agent/skills   # copy the skill into an agent skills dir
 tk skill install --tool claude          # copy into .claude/skills (--global: ~/.claude/skills)
 tk skill status              # every skill and AGENTS.md-block install: state, version, fix command
