@@ -23,7 +23,7 @@ The socket is `tkd.sock` in the OS temp directory (`TKD_SOCKET` overrides it) �
 
 - `root` is **not** accepted from the client. The server injects the workspace it serves into every request; any client-supplied `root` is ignored. This keeps a browser page from pointing RPC calls at another workspace.
 - Bodies are single JSON objects (not NDJSON lines), capped at 1 MiB (`413` above the cap); malformed JSON is `400`.
-- Requests pass the web server's request guard first: `content-type: application/json` is required, the `Host` must name loopback (`localhost`, `127.0.0.1`, `[::1]`), and a browser's `Origin` / `Sec-Fetch-Site` must be same-origin. A refused request gets `403 {"error":{"kind":"forbidden","message":…}}` — an HTTP-level answer, not an RPC envelope and not one of the RPC error kinds. See Architecture → Request guard.
+- Requests pass the web server's request guard first: `content-type: application/json` is required, the `Host` must name loopback (`localhost`, `127.0.0.1`, `[::1]`) or the address the server was bound to with `--host`, and a browser's `Origin` / `Sec-Fetch-Site` must be same-origin. A refused request gets `403 {"error":{"kind":"forbidden","message":…}}` — an HTTP-level answer, not an RPC envelope and not one of the RPC error kinds. See Architecture → Request guard.
 
 ```sh
 curl -X POST http://localhost:21579/api/rpc \
@@ -90,8 +90,8 @@ The daemon intercepts these frames itself; everything else falls through to the 
 | `daemon.ping` | — | `{ pid, socketPath, roots, connections, eventSubscriptions, idleMs, uptimeMs }` — `roots` are the workspace roots currently holding open surfaces |
 | `transport.bind` | `{ root }` | `{ root }` — sets this connection's default workspace root for MCP tool calls (see [MCP on the daemon](#mcp-on-the-daemon)); `root_invalid` when empty. Stored per socket, dropped on close |
 | `daemon.stop` | — | Stops the daemon: hosted web, event subscriptions, and the registry row all shut down |
-| `web.start` | `{ root, port?, open? }` | Hosts the web UI for one workspace inside the daemon (port `0` binds ephemeral — tests); returns the live server (`url`, …). A live host is left running; `tk web` repoints it per workspace |
-| `web.status` | — | `{ hosting: false }` or `{ hosting: true, url, … }` |
+| `web.start` | `{ root, port?, host?, open? }` | Hosts the web UI for one workspace inside the daemon (port `0` binds ephemeral — tests; `host` is the bind address, default `127.0.0.1`, anything that is not an IP address or hostname is `param_invalid`); returns the live server (`url`, `port`, `host`, …). A live host is left running; `tk web` repoints it per workspace |
+| `web.status` | — | `{ hosting: false }` or `{ hosting: true, url, port, host, … }` |
 | `web.stop` | — | `{ stopped: boolean }` |
 | `events.subscribe` | see below | No response value; event frames arrive unsolicited |
 | `events.unsubscribe` | `{ subscription? }` | Omit to drop every subscription on the connection |

@@ -6,6 +6,8 @@ export interface WebStartParams {
   /** Workspace root to serve; required — the global daemon hosts any root. */
   readonly root: string;
   readonly port?: number;
+  /** Bind address, already normalized by the caller; omitted binds `127.0.0.1`. */
+  readonly host?: string;
   readonly open?: boolean;
 }
 
@@ -13,6 +15,8 @@ export interface WebStartParams {
 export interface WebHostServer {
   readonly url: string;
   readonly port: number;
+  /** The address the server is bound to. */
+  readonly host: string;
   readonly pid: number;
   readonly startedAt: string;
   readonly dev: boolean;
@@ -34,7 +38,7 @@ export const createWebHost = (surfaceFor: (root: string) => Promise<TasksSurface
 
   const describe = (web: WebServer): WebHostServer => {
     const s = web.status();
-    return { url: s.url, port: s.port, pid: s.pid, startedAt: s.startedAt, dev: s.dev, root: s.workspace };
+    return { url: s.url, port: s.port, host: web.host, pid: s.pid, startedAt: s.startedAt, dev: s.dev, root: s.workspace };
   };
 
   const start = async (params: WebStartParams): Promise<WebHostServer> => {
@@ -47,6 +51,7 @@ export const createWebHost = (surfaceFor: (root: string) => Promise<TasksSurface
       // the next web.start must be able to start fresh.
       onStopped: () => { server = undefined; },
       ...(params.port === undefined ? {} : { port: params.port }),
+      ...(params.host === undefined ? {} : { host: params.host }),
     });
     server = started;
     if (params.open === true) launchBrowser(started.url);

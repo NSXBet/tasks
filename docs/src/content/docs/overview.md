@@ -233,6 +233,19 @@ only at close, never at finish.
 - `comments N · M open K ✓`: total comments, open and resolved review comments (read from `metadata.reviewThreads`, written by the TUI and web review alike; zero when absent). Each comment's stored status decides: `open` and `sent` count as open, `resolved` as ✓, `dismissed` settles without counting either way (legacy records with only `resolved: true` read as resolved). Once at least one comment exists and none is open or sent, the row reads `comments N · All resolved · K ✓`. The TUI task view and the web task modal use the same rule.
 - `REVIEW (N) · M open · K ✓` (or `REVIEW (N) · All resolved`): one row per review comment, `○` open, `→` sent, `✓` resolved, `–` dismissed, followed by its location (`file:line`, `file:line-endLine`, `file`, or `evidence:<id>`), the author and the first line of the body (control characters stripped). Legacy Hunk comments appear here too, imported on read. The section is omitted when the task has no review comments.
 
+### Who can reach tk web
+
+`tk web` has no login, so it listens on `127.0.0.1` only: the UI and its API are reachable from this machine and nowhere else. Open it as `http://localhost:21579` (or `http://127.0.0.1:21579`; `http://[::1]:21579` is not served).
+
+```bash
+tk web                         # http://localhost:21579, this machine only
+tk web --port 8080             # another port (TK_WEB_PORT, config webPort)
+tk web --host 192.168.1.20     # serve one LAN address instead (TK_WEB_HOST, config webHost)
+tk web --host 0.0.0.0          # serve every interface
+```
+
+`--host` is for the rare case of sharing a board on a trusted network. It prints a warning, because anyone who can reach that address can then read and change the workspace, write files in task worktrees and commit there. With a specific address the UI is opened under that address (`http://192.168.1.20:21579`) and no longer on localhost; with `0.0.0.0` it answers on localhost and on each of the machine's addresses. A hostname must be passed as `--host <name>` to be served under that name. The setting applies when the server starts: if one is already running, `tk web` repoints it and tells you its bind — `tk web stop`, then `tk web --host …`, to change it. `tk daemon status` shows the address the hosted server is bound to.
+
 ### Web links carry the workspace
 
 `tk web` is one shared server that serves one workspace at a time, so every web link tk prints — the review doors, the stat card (`tk finish`, `tk changes`, `tk show`, the agent extension's cards), the TUI doors line and the web task modal's own `web` door — names the workspace it was printed in: `?ws=<absolute workspace root>` (percent-encoded except `/`; built by `webLink` in `@tasks/domain`, `WORKSPACE_PARAM = "ws"`). It composes with other query parameters (`/tasks/<id>/diff?file=a.ts&ws=…`). The one exception is the PR body `tk pr create` writes: it goes to the remote, so its stat card link is left bare rather than leak a local path.

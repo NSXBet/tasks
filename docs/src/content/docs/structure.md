@@ -120,7 +120,7 @@ packages/<name>/
 **Configuration:**
 - `package.json` (root): workspaces `packages/*`, scripts (`build`, `check`, `test`, `tk`, `tk:tui`), exports map `./domain`, `./workspace`, `./application` (bun→src, default→dist), `./cli`.
 - `tsconfig.json` (root): composite references — `git, domain, application, sqlite, postgres, file, workspace, s3, surface, cli, beads, tui, web, rpc, daemon` (note: `review`, `terminal-image`, `lua` and `pi-extention` are NOT in references).
-- `packages/workspace/src/config.ts`: schema for `.tasks/config.json` (`prefix`, `storage` {backend, filename, url, urlEnv}, `attachments`, `webPort`, `worktree` {dir, post_start, post_checkout, pre_end, install}, `tuiImage`).
+- `packages/workspace/src/config.ts`: schema for `.tasks/config.json` (`prefix`, `storage` {backend, filename, url, urlEnv}, `attachments`, `webPort`, `webHost`, `worktree` {dir, post_start, post_checkout, pre_end, install}, `tuiImage`).
 - `.github/workflows/*.yml`: build/release/nightly CI.
 - `install.sh`: installs bins from GitHub releases.
 

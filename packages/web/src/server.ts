@@ -12,6 +12,8 @@
  */
 import { watch as nativeWatch, type FSWatcher } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
+import { isIP } from "node:net";
+import { networkInterfaces } from "node:os";
 import { join, resolve } from "node:path";
 import {
   readBaseFile, readWorktreeFile, renderDocBlocks, reviewPayloadFor, reviewThreads, taskViewFor, threadInputFrom,
@@ -23,10 +25,10 @@ import { gitBranchHead, gitCommonDir } from "@tasks/git";
 import { HARNESS_REGISTRY, WORKSPACE_PARAM } from "@tasks/domain";
 import {
   createSurface, pidAlive, probeWebServer, readRuntimeRegistry, readWebWorkspaces, rootFrom,
-  registerRuntime, unregisterRuntime, WEB_DEFAULT_PORT, WEB_RUNTIME_ID, writeWebWorkspaces,
+  isLoopbackHost, isWildcardHost, registerRuntime, unregisterRuntime, WEB_DEFAULT_HOST, WEB_DEFAULT_PORT, WEB_RUNTIME_ID, webProbeUrl, webUrl, writeWebWorkspaces,
   type SurfaceError, type TasksSurface, type WebRuntimeRow, type WebServerStatus,
 } from "@tasks/surface";
-import { guardRequest } from "./guard.js";
+import { guardRequest, hostAllowlist } from "./guard.js";
 import { dispatchRpc, rpcResponse, PROTOCOL_VERSION, type RpcOutcome, type RpcRequest, type SurfaceLease } from "@tasks/rpc";
 import { commitWorktree, lastEventSeq, normalizeKinds, prCreate, readEvents, storeTransact, tailEvents, toWatchEvent, type TailHandle, type WatchEvent } from "@tasks/surface";
 
@@ -34,6 +36,12 @@ export interface WebServerOptions {
   readonly root: string;
   /** Port to bind; 0 binds an ephemeral port (tests). Omitted: the shared default. */
   readonly port?: number;
+  /**
+   * Address to bind (already normalized — see `resolveWebHost`). Omitted: `127.0.0.1`,
+   * so only this machine can connect. Any other value also extends the request
+   * guard's Host allowlist to that address.
+   */
+  readonly host?: string;
   readonly dev?: boolean;
   /** Inject an existing surface (daemon hosting): reused verbatim, never closed by the server. */
   readonly surface?: TasksSurface;
@@ -43,6 +51,8 @@ export interface WebServerOptions {
 
 export interface WebServer {
   readonly port: number;
+  /** The bound address. */
+  readonly host: string;
   readonly url: string;
   readonly status: () => WebServerStatus;
   /** Repoints the server at another tasks workspace (`POST /api/open`). */
@@ -169,6 +179,10 @@ const confirmWorkspaceBody = (root: string, active: string, location: string): s
   + `location.replace(${JSON.stringify(location).replace(/</g, "\\u003c")});}`
   + `catch(e){document.getElementById("err").textContent="Could not switch: "+e.message;}});</script>`;
 
+/** Every address assigned to an interface of this machine (IPv6 without its zone id). */
+const localAddresses = (): ReadonlySet<string> =>
+  new Set(Object.values(networkInterfaces()).flatMap((list) => list ?? []).map((entry) => entry.address.split("%", 1)[0]!.toLowerCase()));
+
 export const startWebServer = async (options: WebServerOptions): Promise<WebServer> => {
   // The served workspace is mutable: POST /api/open repoints the whole
   // surface (dispatch root, review threads, worktree watchers) at another
@@ -201,6 +215,10 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
   // The shared-interface slot is WEB_DEFAULT_PORT; `--port N` moves it, port 0
   // binds an ephemeral port (tests only).
   const port = options.port ?? WEB_DEFAULT_PORT;
+  // Loopback unless the caller asked for more: nothing off this machine can
+  // connect to the default bind, whatever Host header it sends (tasks-fug7).
+  const host = options.host ?? WEB_DEFAULT_HOST;
+  const allowedHost = hostAllowlist(host);
   const tasksDir = active.surface.store.tasksDir;
   // Known workspaces for the browser picker: the boot workspace first, then
   // every workspace this server has served (persisted beside the runtime
@@ -215,7 +233,7 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
     (row): row is WebRuntimeRow => row.kind === "web" && !pidAlive(row.pid),
   );
   for (const row of staleWebRows) await unregisterRuntime(tasksDir, row.id);
-  const live = port === 0 ? null : await probeWebServer(`http://localhost:${port}`);
+  const live = port === 0 ? null : await probeWebServer(webProbeUrl(host, port));
   if (live !== null) throw new PortBusyError(port, live);
 
   let shellGeneration = 0;
@@ -420,9 +438,11 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
   try {
     server = Bun.serve({
       port,
+      hostname: host,
       async fetch(request, httpServer): Promise<Response> {
-      // tasks-htre: one guard for every route — loopback Host always; same-origin + JSON for anything that changes state.
-      const refused = guardRequest(request, httpServer.port ?? port);
+      // tasks-htre: one guard for every route — a Host that names this server always; same-origin + JSON for anything that changes state.
+      const bound = httpServer.port ?? port;
+      const refused = guardRequest(request, bound, allowedHost, webUrl(host, bound));
       if (refused !== null) return refused;
       const url = new URL(request.url);
       const body = async (): Promise<Record<string, unknown>> => {
@@ -711,8 +731,14 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
   } catch {
     stopWatching?.();
     if (active.owned) await active.surface.store.close();
+    // Bun reports every failed listen as EADDRINUSE. A host that is not one
+    // of this machine's addresses is not a busy port, so say which it was.
+    if (!isWildcardHost(host) && !isLoopbackHost(host) && !localAddresses().has(host)) {
+      throw new Error(`cannot listen on ${host} port ${port} — --host must be an address of this machine (127.0.0.1, one of its LAN addresses, or 0.0.0.0 for every interface)${isIP(host) === 0 ? "; a hostname must resolve to one, and the port must be free" : ""}`);
+    }
     throw new PortBusyError(port, null);
   }
+  const url = webUrl(host, server.port ?? port);
 
   // Replace-by-id registration: the fixed `web` id makes the row a singleton per workspace.
   await registerRuntime(tasksDir, {
@@ -720,7 +746,8 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
     kind: "web",
     pid: process.pid,
     port: server.port ?? port,
-    url: `http://localhost:${server.port}`,
+    host,
+    url,
     workspace: options.root,
     startedAt,
   });
@@ -730,7 +757,8 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
     workspaces,
     pid: process.pid,
     port: server.port ?? port,
-    url: `http://localhost:${server.port}`,
+    host,
+    url,
     startedAt,
     dev,
   });
@@ -777,7 +805,8 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
       kind: "web",
       pid: process.pid,
       port: server.port ?? port,
-      url: `http://localhost:${server.port}`,
+      host,
+      url,
       workspace: discovered,
       startedAt,
     });
@@ -830,7 +859,7 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
   // error while the kernel keeps routing traffic to the original owner, so only
   // a live HTTP answer carrying our own pid proves we actually serve this port.
   // Runs after `status` is defined — the probe exercises the real /api/status route.
-  const owned = await probeWebServer(`http://localhost:${server.port ?? port}`);
+  const owned = await probeWebServer(webProbeUrl(host, server.port ?? port));
   if (owned === null || owned.pid !== process.pid) {
     options.onStopped?.();
     stopWatching?.();
@@ -852,7 +881,8 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
   };
   return {
     port: server.port ?? 0,
-    url: `http://localhost:${server.port}`,
+    host,
+    url,
     status,
     open,
     close: stopServer,

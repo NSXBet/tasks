@@ -19,6 +19,7 @@ import {
   HUMAN_HELP, INIT_HELP, LINT_SECTIONS, PRIME, QUICKSTART, SWITCH_BACKEND_HELP, VERSION, cyan, dim, duration, formatError, formatMarkdown, green, issueWire, output, rasterizeSvgImages, treeNodeWire,
 } from "./presentation.js";
 import { withEventLog, resolveChanges, changesWire, prCreate, prSync, prShow, prClose, prMerge, PR_MERGE_METHODS, attachEvidenceUow, attachPathUow, detachBlobUow, deriveChangeset, pruneIssueWorktree, evidenceReadUow, finishIssueUow, freezeChangesetUow, readChangesetBase, readChangesetSnapshot, reviewComments, reviewCommentListUow, reviewCommentSendUow, reviewCommentSetStatusUow, inboxEntries, markInboxArchived, markInboxRead, openSurfaceStore, probeWebServer, readActivity, readInboxMarkers, readRuntimeRegistry, resolveWebBase, resolveWebPort, unregisterRuntime, WEB_DEFAULT_PORT, type ActivityRow, type BlobContent, type BlobSource, type InboxEntry, type RuntimeRow, acquirePolling, clampTtl, LeaseBusyError, LeaseStateError, readLeases, releaseLeaseFile, renewLeaseFile, waitDeadline, getOrThrow, type LeaseRequest, type LeaseRow } from "@tasks/surface";
+import { resolveWebHost, webBindWarning, webProbeUrl } from "@tasks/surface";
 import { bridgeStdio, cleanStaleSocket, connectDaemon, connectOrSpawn, daemonSocketPath, probeDaemon, RpcCallError, socketAlive, type DaemonStatus } from "@tasks/daemon";
 import { buildTree, type TreeOptions } from "./tree.js";
 import { checkGitHooks, installHooks, managedHookNames, runHookCommand, uninstallHooks } from "./hooks.js";
@@ -893,10 +894,12 @@ WORKING WITH ISSUES
                          Launch the terminal UI (board, kanban, graph, insights);
                          a tk:// deep link boots straight into that state, e.g.
                          'tk://task/<id>', 'tk://board', 'tk://composer/create'
-  web [workspace|stop|port] [-d] [--open] [--port N]
+  web [workspace|stop|port] [-d] [--open] [--port N] [--host ADDR]
                           Web UI over the workspace (-d: daemon; --dev dev mode; --open
                           open browser; port: --port, TK_WEB_PORT, or config webPort
-                          (default 21579); one shared interface — running it again from
+                          (default 21579); bind address: --host, TK_WEB_HOST, or config
+                          webHost (default 127.0.0.1 — this machine only; a LAN address
+                          or 0.0.0.0 exposes the login-less UI); one shared interface — running it again from
                           another workspace repoints it; stop: shut the live instance;
                           port: print its URL)
   daemon [start|status|stop|restart] [--json] [--idle-ms N]
@@ -1002,6 +1005,7 @@ EXAMPLES
 ENVIRONMENT
   NO_COLOR                Disable colored output
   TK_WEB_PORT             Port for tk web when --port is absent (beats config webPort; default 21579)
+  TK_WEB_HOST             Bind address for tk web when --host is absent (beats config webHost; default 127.0.0.1)
   TK_SESSION              Agent session id (tk finish); also names the default tk watch subscriber
 `;
 /** Fuller usage for commands whose one-line HELP entry omits real flags (`tk <cmd> -h`). */
@@ -1119,7 +1123,10 @@ function openBrowser(url: string): void {
  * down over HTTP and prunes a stale registry row; `port` prints the live
  * instance URL. `--open` launches the browser. The port is `--port`, else
  * `TK_WEB_PORT`, else the workspace config's `webPort`, else the shared
- * default (21579).
+ * default (21579). The bind address follows the same order — `--host`,
+ * `TK_WEB_HOST`, config `webHost` — and defaults to 127.0.0.1; a non-loopback
+ * bind prints a one-line warning, and a live instance bound elsewhere is
+ * repointed as it is (a note says to restart it to change the bind).
  */
 async function runWeb(args: ParsedArgs, root: string | null, start: string): Promise<void> {
   const sub = args.positionals[1];
@@ -1134,12 +1141,13 @@ async function runWeb(args: ParsedArgs, root: string | null, start: string): Pro
     const row = (await readRuntimeRegistry(tasksDir)).find((entry) => entry.kind === "web") ?? null;
     const webConfig = await readWebConfig(tasksDir);
     const { port: requested } = resolveWebPort(stringFlag(args, "port"), process.env["TK_WEB_PORT"], webConfig?.webPort);
+    const { host: requestedHost } = resolveWebHost(stringFlag(args, "host"), process.env["TK_WEB_HOST"], webConfig?.webHost);
     // One shared web interface: the registry row is only a hint (the instance
     // it named may since have been repointed at another workspace), so the row
     // URL is probed first and the shared port falls back — a live HTTP answer
     // is the only proof. The instance is stopped or reported regardless of
     // which workspace it currently serves.
-    const status = (row !== null && row.kind === "web" ? await probeWebServer(row.url) : null) ?? await probeWebServer(`http://localhost:${requested}`);
+    const status = (row !== null && row.kind === "web" ? await probeWebServer(row.url) : null) ?? await probeWebServer(webProbeUrl(requestedHost, requested));
     if (status === null) {
       if (row !== null) await unregisterRuntime(tasksDir, row.id);
       process.stdout.write(`tk web: no server running for ${root}\n`);
@@ -1157,11 +1165,12 @@ async function runWeb(args: ParsedArgs, root: string | null, start: string): Pro
   const open = booleanFlag(args, "open");
   const daemon = booleanFlag(args, "daemon");
   const port = stringFlag(args, "port");
+  const hostFlag = stringFlag(args, "host");
   if (dev) {
     // Dev mode keeps the foreground child: the live-reload server owns the
     // terminal and its lifetime is the CLI lifetime.
     const entry = join(import.meta.dir, "..", "..", "web", "src", "main.ts");
-    const child = Bun.spawn(["bun", entry, workspace!, "--dev", ...(open ? ["--open"] : []), ...(port !== undefined ? ["--port", port] : []), ...(daemon ? ["--daemon"] : [])], { cwd: workspace!, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+    const child = Bun.spawn(["bun", entry, workspace!, "--dev", ...(open ? ["--open"] : []), ...(port !== undefined ? ["--port", port] : []), ...(hostFlag !== undefined ? ["--host", hostFlag] : []), ...(daemon ? ["--daemon"] : [])], { cwd: workspace!, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     exit(await child.exited);
   }
   // Default: one shared web interface. A live instance answering the port is
@@ -1171,10 +1180,17 @@ async function runWeb(args: ParsedArgs, root: string | null, start: string): Pro
   if (dir === null) fail(await beadsHint(workspace!));
   const webConfig = await readWebConfig(join(dir!, ".tasks"));
   const { port: resolvedPort } = resolveWebPort(port, process.env["TK_WEB_PORT"], webConfig?.webPort);
+  const { host: resolvedHost, ignored: ignoredHosts } = resolveWebHost(hostFlag, process.env["TK_WEB_HOST"], webConfig?.webHost);
+  for (const bad of ignoredHosts) process.stderr.write(`tk web: ignoring invalid host ${JSON.stringify(bad)}\n`);
+  // A running instance keeps the address it was started on; say so when that is not the one asked for.
+  const bindNote = (boundHost: string | undefined, url: string): void => {
+    if (boundHost === resolvedHost) return;
+    process.stderr.write(`tk web: ${url} is bound to ${boundHost ?? "every interface (started by an older tk)"}, not ${resolvedHost} — run tk web stop, then tk web, to rebind\n`);
+  };
 
   const tasksDir = join(dir!, ".tasks");
   const row = (await readRuntimeRegistry(tasksDir)).find((entry) => entry.kind === "web") ?? null;
-  const live = (row !== null ? await probeWebServer(row.url) : null) ?? await probeWebServer(`http://localhost:${resolvedPort ?? WEB_DEFAULT_PORT}`);
+  const live = (row !== null ? await probeWebServer(row.url) : null) ?? await probeWebServer(webProbeUrl(resolvedHost, resolvedPort ?? WEB_DEFAULT_PORT));
   if (live !== null) {
     // Replace, never rival: repoint the running instance at this workspace.
     const response = await fetch(`${live.url}/api/open`, {
@@ -1190,6 +1206,7 @@ async function runWeb(args: ParsedArgs, root: string | null, start: string): Pro
     // Inline macOS browser open: the CLI talks to the web server only over
     // HTTP, so @tasks/web's launchBrowser is not imported here.
     if (open) { try { Bun.spawn(["open", live.url], { stdout: "ignore", stderr: "ignore" }); } catch { /* non-macOS */ } }
+    bindNote(live.host, live.url);
     process.stdout.write(`tk web → ${live.url}  (now serving ${dir}, was ${live.workspace})\n`);
     exit(0);
   }
@@ -1199,8 +1216,13 @@ async function runWeb(args: ParsedArgs, root: string | null, start: string): Pro
     const served = await client.call("web.start", {
       root: dir,
       ...(resolvedPort !== undefined ? { port: resolvedPort } : {}),
+      host: resolvedHost,
       ...(open ? { open: true } : {}),
-    }) as { readonly url: string; readonly port: number; readonly pid: number };
+    }) as { readonly url: string; readonly port: number; readonly host?: string; readonly pid: number };
+    // The daemon keeps a web server it already hosts (web.start is idempotent), so report the bind it actually has.
+    bindNote(served.host, served.url);
+    const exposed = served.host === undefined ? null : webBindWarning(served.host, served.port);
+    if (exposed !== null) process.stderr.write(`${exposed}\n`);
     process.stdout.write(`tk web → ${served.url}  (daemon pid ${served.pid})\n`);
   } catch (error) {
     fail(`tk web: ${error instanceof RpcCallError ? error.wireError.message : error instanceof Error ? error.message : String(error)}`);
@@ -1249,15 +1271,15 @@ async function runDaemon(args: ParsedArgs, start: string): Promise<void> {
   // One snapshot: daemon status + hosted web, or null when not running (raced
   // shutdown included). Every command goes through here or probes first — none
   // of the management paths ever spawns a daemon.
-  const describe = async (): Promise<{ readonly daemon: DaemonStatus; readonly web: { readonly url: string; readonly port: number; readonly root?: string } | null } | null> => {
+  const describe = async (): Promise<{ readonly daemon: DaemonStatus; readonly web: { readonly url: string; readonly port: number; readonly host?: string; readonly root?: string } | null } | null> => {
     const client = await connectDaemon();
     if (client === null) return null;
     try {
       const daemon = await client.call("daemon.ping") as DaemonStatus;
-      let web: { readonly url: string; readonly port: number; readonly root?: string } | null = null;
+      let web: { readonly url: string; readonly port: number; readonly host?: string; readonly root?: string } | null = null;
       try {
-        const webStatus = await client.call("web.status") as { readonly hosting: boolean; readonly url?: string; readonly port?: number; readonly root?: string };
-        if (webStatus.hosting) web = { url: webStatus.url!, port: webStatus.port!, ...(webStatus.root === undefined ? {} : { root: webStatus.root }) };
+        const webStatus = await client.call("web.status") as { readonly hosting: boolean; readonly url?: string; readonly port?: number; readonly host?: string; readonly root?: string };
+        if (webStatus.hosting) web = { url: webStatus.url!, port: webStatus.port!, ...(webStatus.host === undefined ? {} : { host: webStatus.host }), ...(webStatus.root === undefined ? {} : { root: webStatus.root }) };
       } catch { /* web host torn down between ping and status: not hosting */ }
       return { daemon, web };
     } finally {
@@ -1288,7 +1310,7 @@ async function runDaemon(args: ParsedArgs, start: string): Promise<void> {
         idle_ms: daemon.idleMs,
         uptime_ms: daemon.uptimeMs,
         uptime: duration(daemon.uptimeMs / 1000),
-        web: web === null ? { hosting: false } : { hosting: true, url: web.url, port: web.port, ...(web.root === undefined ? {} : { root: web.root }) },
+        web: web === null ? { hosting: false } : { hosting: true, url: web.url, port: web.port, ...(web.host === undefined ? {} : { host: web.host }), ...(web.root === undefined ? {} : { root: web.root }) },
       }, true);
       return;
     }
@@ -1301,7 +1323,7 @@ async function runDaemon(args: ParsedArgs, start: string): Promise<void> {
       `  ${dim("connections")} ${Math.max(0, daemon.connections - 1)}  ${dim("event subscriptions")} ${daemon.eventSubscriptions}  ${dim("idle exit")} ${daemon.idleMs === 0 ? "disabled" : `${duration(daemon.idleMs / 1000)} idle`}`,
       web === null
         ? `  ${dim("web")} ${dim("not hosted (tk web starts it)")}`
-        : `  ${dim("web")} ${cyan(web.url)} ${dim(`(port ${web.port}${web.root === undefined ? "" : `, ${web.root}`})`)}`,
+        : `  ${dim("web")} ${cyan(web.url)} ${dim(`(port ${web.port}${web.host === undefined ? "" : `, bound to ${web.host}`}${web.root === undefined ? "" : `, ${web.root}`})`)}`,
     ];
     process.stdout.write(lines.join("\n") + "\n");
     return;

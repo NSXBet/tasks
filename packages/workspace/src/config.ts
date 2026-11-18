@@ -115,6 +115,8 @@ export const WorkspaceConfigSchema = z.object({
   attachments: AttachmentsConfigSchema,
   /** tk web's default port for this workspace; `--port` and `TK_WEB_PORT` override it. */
   webPort: z.number().int().min(1).max(65535).optional(),
+  /** tk web's bind address for this workspace (default `127.0.0.1`); `--host` and `TK_WEB_HOST` override it. Anything but loopback exposes the unauthenticated UI to the network. */
+  webHost: z.string().min(1).optional(),
   /** Workspace-wide worktree placement and lifecycle (see WorktreeConfigSchema). */
   worktree: WorktreeConfigSchema.optional(),
   /** tk-tui's attachment-image cell size (width x height terminal cells); the `tk-tui --image-size WxH` flag overrides it. */

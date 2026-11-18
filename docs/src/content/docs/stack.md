@@ -61,8 +61,8 @@ order: 4
 ## Configuration
 
 **Environment:**
-- Workspace config lives in `.tasks/config.json` (per-project), validated by zod in `packages/workspace/src/config.ts`. Keys: `prefix`, `storage` (`{backend: file|sqlite|postgres, filename?, url?, urlEnv?}`), `attachments` (`{store: fs|s3|postgres, s3?, postgres?, lfs?}`), `webPort`, `worktree` (`{dir?, post_start?, post_checkout?, pre_end?, install?}` — see [Task worktrees](#task-worktrees)), `tuiImage` (`{width, height}`).
-- Env vars: `TASKS_DATABASE_URL` (postgres connection string, env-indirected on purpose so credentials never land in committed config — `packages/workspace/src/storage.ts`), `TK_WEB_PORT` (web server port override, `packages/web/src/main.ts`), `TK_BUILD_REF` (compile-time `--define` baked by CI, `.github/workflows/build-binaries.yml`); the task → review loop adds optional `TK_SESSION`, `TK_HARNESS`, `TK_GH`, `TK_INBOX`, `TK_EVENTS` (see [Integrations](#environment-configuration)).
+- Workspace config lives in `.tasks/config.json` (per-project), validated by zod in `packages/workspace/src/config.ts`. Keys: `prefix`, `storage` (`{backend: file|sqlite|postgres, filename?, url?, urlEnv?}`), `attachments` (`{store: fs|s3|postgres, s3?, postgres?, lfs?}`), `webPort`, `webHost` (tk web bind address, default `127.0.0.1`), `worktree` (`{dir?, post_start?, post_checkout?, pre_end?, install?}` — see [Task worktrees](#task-worktrees)), `tuiImage` (`{width, height}`).
+- Env vars: `TASKS_DATABASE_URL` (postgres connection string, env-indirected on purpose so credentials never land in committed config — `packages/workspace/src/storage.ts`), `TK_WEB_PORT` (web server port override, `packages/web/src/main.ts`), `TK_WEB_HOST` (web server bind address override), `TK_BUILD_REF` (compile-time `--define` baked by CI, `.github/workflows/build-binaries.yml`); the task → review loop adds optional `TK_SESSION`, `TK_HARNESS`, `TK_GH`, `TK_INBOX`, `TK_EVENTS` (see [Integrations](#environment-configuration)).
 - No `.env` files present in the repo (checked; none exist). No `bunfig.toml`. No inline secrets.
 - `skills-lock.json` — lockfile for agent skills pulled from GitHub/local sources (hashes recorded).
 - Root `package.json` `pi` and `omp` fields register the agent extension entry (`./packages/pi-extention/src/index.ts`) and skill globs for both agent hosts.
@@ -79,7 +79,7 @@ order: 4
 **Production:**
 - Self-contained single-binary `tk` (no Bun required at runtime) for linux/darwin on arm64/x64, published as GitHub Release assets with `checksums.txt` (sha256). Consumers install via `install.sh` (curl/wget + shasum) or Homebrew (`nsxbet/tap/tasks`); `tk update` (in `packages/cli/src/update.ts`) self-updates from GitHub Releases or shells out to `brew upgrade`.
 - Optional: an SVG rasterizer for SVG evidence in `tk show` and the TUI — `rsvg-convert` (librsvg: `brew install librsvg`, `apt-get install -y librsvg2-bin`), or `sips`, which ships with macOS. It is spawned as a system tool (`packages/terminal-image/src/svg.ts`), not bundled; without one, SVG evidence shows its name and a hint instead of an image. The web review needs none.
-- The web UI (`tk web`) runs wherever Bun runs; it binds a local port (default via `WEB_DEFAULT_PORT` in `packages/surface/src/runtime.ts`) and coordinates single-instance/port-busy behavior through a runtime registry on disk (`packages/surface/src/runtime.ts`).
+- The web UI (`tk web`) runs wherever Bun runs; it binds a port on loopback (defaults `WEB_DEFAULT_PORT` and `WEB_DEFAULT_HOST` in `packages/surface/src/runtime.ts`) and coordinates single-instance/port-busy behavior through a runtime registry on disk (`packages/surface/src/runtime.ts`).
 
 ---
 

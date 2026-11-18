@@ -109,7 +109,7 @@ order: 7
 ## Authentication & Identity
 
 **Auth Provider:**
-- None (local-first tool). All access is local filesystem/process level; the web server binds a local port with single-instance enforcement via an on-disk runtime registry (`packages/surface/src/runtime.ts`: `registerRuntime`, `heartbeatRuntime`, `resolveWebPort`).
+- None (local-first tool). All access is local filesystem/process level; the web server binds a port on `127.0.0.1` (another address only with `--host`) with single-instance enforcement via an on-disk runtime registry (`packages/surface/src/runtime.ts`: `registerRuntime`, `heartbeatRuntime`, `resolveWebPort`).
 
 ## Monitoring & Observability
 
@@ -135,6 +135,7 @@ order: 7
 **Required env vars:**
 - `TASKS_DATABASE_URL` — only for postgres backend (env-indirected; set per workspace via `storage.urlEnv` override). Never required for the default file backend.
 - `TK_WEB_PORT` — optional web port override (`packages/web/src/main.ts`; precedence: `--port` flag > `TK_WEB_PORT` > `config.json` `webPort` > `WEB_DEFAULT_PORT`).
+- `TK_WEB_HOST` — optional web bind address (precedence: `--host` flag > `TK_WEB_HOST` > `config.json` `webHost` > `127.0.0.1`). Anything but loopback exposes the login-less UI to that network and prints a warning.
 - `TK_BUILD_REF` — not set by users; baked at compile time by CI.
 
 **Optional env vars (task → review loop):**

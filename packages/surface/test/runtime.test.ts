@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { heartbeatRuntime, registerRuntime, readRuntimeRegistry, resolveWebBase, unregisterRuntime, WEB_DEFAULT_PORT, WEB_RUNTIME_ID, type WatchRuntimeRow } from "../src/runtime";
+import { heartbeatRuntime, isLoopbackHost, normalizeWebHost, registerRuntime, readRuntimeRegistry, resolveWebBase, resolveWebHost, unregisterRuntime, WEB_DEFAULT_HOST, WEB_DEFAULT_PORT, WEB_RUNTIME_ID, webBindWarning, webProbeUrl, webUrl, type WatchRuntimeRow } from "../src/runtime";
 
 const tasksDirs: string[] = [];
 const tasksDir = (): string => {
@@ -68,5 +68,56 @@ describe("resolveWebBase", () => {
     const dir = tasksDir();
     await registerRuntime(dir, { id: "watch-1", kind: "watch", label: null, pid: 1, startedAt: "t0", heartbeatAt: "t0", subscriptions: [] });
     expect(await resolveWebBase(dir)).toBe(fallback);
+  });
+});
+
+describe("tk web bind address (tasks-fug7)", () => {
+  it("defaults to IPv4 loopback", () => {
+    expect(WEB_DEFAULT_HOST).toBe("127.0.0.1");
+    expect(resolveWebHost(undefined, undefined, undefined)).toEqual({ host: "127.0.0.1", ignored: [] });
+  });
+
+  it("--host beats TK_WEB_HOST beats config webHost; unusable values are skipped and reported", () => {
+    expect(resolveWebHost("192.168.1.20", "10.0.0.1", "0.0.0.0").host).toBe("192.168.1.20");
+    expect(resolveWebHost(undefined, "10.0.0.1", "0.0.0.0").host).toBe("10.0.0.1");
+    expect(resolveWebHost(undefined, undefined, "0.0.0.0")).toEqual({ host: "0.0.0.0", ignored: [] });
+    expect(resolveWebHost("not a host", "", "http://x")).toEqual({ host: "127.0.0.1", ignored: ["not a host", "", "http://x"] });
+    expect(resolveWebHost("bad/host", "10.0.0.1", undefined)).toEqual({ host: "10.0.0.1", ignored: ["bad/host"] });
+  });
+
+  it("normalizes what the user wrote: case, brackets, and localhost as 127.0.0.1", () => {
+    expect(normalizeWebHost("localhost")).toBe("127.0.0.1");
+    expect(normalizeWebHost(" LocalHost ")).toBe("127.0.0.1");
+    expect(normalizeWebHost("[::1]")).toBe("::1");
+    expect(normalizeWebHost("::")).toBe("::");
+    expect(normalizeWebHost("Box.LAN")).toBe("box.lan");
+    for (const bad of ["", "a b", "host:8080", "http://host", "-x", "host/", "[::1"]) expect(normalizeWebHost(bad), bad).toBeNull();
+  });
+
+  it("prints localhost for the default and wildcard binds, the address itself otherwise", () => {
+    expect(webUrl("127.0.0.1", 21579)).toBe("http://localhost:21579");
+    expect(webUrl("0.0.0.0", 21579)).toBe("http://localhost:21579");
+    expect(webUrl("::", 21579)).toBe("http://localhost:21579");
+    expect(webUrl("192.168.1.20", 8080)).toBe("http://192.168.1.20:8080");
+    expect(webUrl("::1", 8080)).toBe("http://[::1]:8080");
+    expect(webUrl("box.lan", 8080)).toBe("http://box.lan:8080");
+  });
+
+  it("probes an IP literal on this machine, never a name", () => {
+    expect(webProbeUrl("127.0.0.1", 21579)).toBe("http://127.0.0.1:21579");
+    expect(webProbeUrl("0.0.0.0", 21579)).toBe("http://127.0.0.1:21579");
+    expect(webProbeUrl("::", 21579)).toBe("http://[::1]:21579");
+    expect(webProbeUrl("192.168.1.20", 8080)).toBe("http://192.168.1.20:8080");
+  });
+
+  it("warns in one line for any bind that leaves this machine, and only then", () => {
+    for (const host of ["127.0.0.1", "127.0.0.2", "::1"]) { expect(isLoopbackHost(host)).toBe(true); expect(webBindWarning(host, 21579)).toBeNull(); }
+    for (const host of ["0.0.0.0", "::", "192.168.1.20", "box.lan"]) {
+      expect(isLoopbackHost(host)).toBe(false);
+      const warning = webBindWarning(host, 21579)!;
+      expect(warning).toContain(host);
+      expect(warning).toContain("no login");
+      expect(warning.split("\n")).toHaveLength(1);
+    }
   });
 });
