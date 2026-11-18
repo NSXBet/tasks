@@ -123,12 +123,13 @@ describe("Phase 7 review record — spec verify 1, 6, 7", () => {
     expect(show).toContain(`tk review ${id}`);
     expect(show).toContain(`http://127.0.0.1:5999/tasks/${id}`);
     const wire = json<readonly Record<string, unknown>[]>(repo, ["show", id])[0]!;
-    expect(wire["review_doors"]).toEqual({ tui: `tk review ${id}`, web: `http://127.0.0.1:5999/tasks/${id}` });
+    // The web door carries the workspace it was printed in (`?ws=`), so opening it repoints tk web here.
+    expect(wire["review_doors"]).toEqual({ tui: `tk review ${id}`, web: `http://127.0.0.1:5999/tasks/${id}?ws=${repo}` });
 
     const commands: readonly (readonly string[])[] = [["list"], ["ready"], ["query", "status=open"], ["children", parent]];
     for (const args of commands) {
       const output = human(repo, args);
-      expect(output, args.join(" ")).toContain("http://127.0.0.1:5999/tasks/<id>");
+      expect(output, args.join(" ")).toContain(`http://127.0.0.1:5999/tasks/<id>?ws=${repo}`);
       expect(output, args.join(" ")).toContain("tk review <id>");
     }
   });

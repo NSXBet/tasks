@@ -5,7 +5,7 @@
  * IO, no ANSI, never a diff, a file path or file contents.
  */
 import type { Metadata } from './issue.js';
-import { reviewDoors, DEFAULT_WEB_BASE } from './review-record.js';
+import { reviewDoors, webLink, DEFAULT_WEB_BASE } from './review-record.js';
 
 export interface ChangesStat {
   readonly commits: number;
@@ -68,11 +68,11 @@ export const readReportStat = (metadata: Metadata): { readonly stat: ChangesStat
   return { stat: { commits, files, additions, deletions }, head, at };
 };
 
-/** The changes-view links: the TUI review door and the web diff route (`<base>/tasks/<id>/diff`). */
-export const changesLinks = (id: string, webBase: string = DEFAULT_WEB_BASE): ChangesLinks => {
-  const doors = reviewDoors(id, webBase);
-  return { tui: doors.tui, web: `${doors.web}/diff` };
-};
+/** The changes-view links: the TUI review door and the web diff route (`<base>/tasks/<id>/diff[?ws=<workspace>]`). */
+export const changesLinks = (id: string, webBase: string = DEFAULT_WEB_BASE, workspace?: string): ChangesLinks => ({
+  tui: reviewDoors(id, webBase).tui,
+  web: webLink(webBase, `/tasks/${id}/diff`, workspace),
+});
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 

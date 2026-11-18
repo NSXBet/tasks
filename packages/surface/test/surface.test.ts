@@ -122,7 +122,9 @@ describe("tasks surface", () => {
     const cached = await surface.changes(id);
     if (!cached.ok) throw new Error(cached.error.message);
     expect(cached.value).toMatchObject({ id, source: "report", stale: true, at: report.at, stat: report.changes });
-    expect(cached.value!.links.web).toMatch(new RegExp(`/tasks/${id}/diff$`));
+    // TasksSurface.changes carries the workspace root, so the link opens this workspace in tk web.
+    expect(cached.value!.links.web).toMatch(new RegExp(`/tasks/${id}/diff\\?ws=`));
+    expect(new URL(cached.value!.links.web).searchParams.get("ws")).toBe(surface.store.root);
     await surface.store.close();
   });
 });

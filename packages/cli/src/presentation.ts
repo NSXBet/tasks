@@ -127,13 +127,13 @@ export function formatError(message: string): string {
 }
 
 /** One issue per line: icon + id + priority + [type] + title, with summary + legend. */
-function formatIssueList(issues: readonly Issue[], summary: (issues: readonly Issue[]) => string, webBase?: string): string {
+function formatIssueList(issues: readonly Issue[], summary: (issues: readonly Issue[]) => string, webBase?: string, workspace?: string): string {
   const lines = issues.map((issue) => {
     const type = issue.type === "task" ? "" : ` ${typeBadge(issue.type)}`;
     const labels = issue.labels.length === 0 ? "" : dim(`  ${issue.labels.map((label) => `#${label}`).join(" ")}`);
     return `${statusColored(issue.status)} ${cyan(issue.id)} ${priorityBadge(issue.priority)}${type} ${issue.title}${labels}`;
   });
-  const doors = webBase === undefined ? [] : [formatDoors(reviewDoors("<id>", webBase)), ""];
+  const doors = webBase === undefined ? [] : [formatDoors(reviewDoors("<id>", webBase, workspace)), ""];
   return [...lines, "", RULE, summary(issues), "", ...doors, LEGEND].join("\n");
 }
 
@@ -141,22 +141,22 @@ function formatIssueList(issues: readonly Issue[], summary: (issues: readonly Is
 export const formatDoors = (doors: ReviewDoors): string => `${dim("review")} ${cyan(doors.tui)} ${dim("·")} ${cyan(doors.web)}`;
 
 /** Doors footer lines for a non-empty listing: a blank separator + the `<id>` doors template; nothing without a base. */
-const doorsFooter = (webBase: string | undefined): string[] => webBase === undefined ? [] : ["", formatDoors(reviewDoors("<id>", webBase))];
+const doorsFooter = (webBase: string | undefined, workspace?: string): string[] => webBase === undefined ? [] : ["", formatDoors(reviewDoors("<id>", webBase, workspace))];
 
-export function formatList(issues: readonly Issue[], webBase?: string): string {
+export function formatList(issues: readonly Issue[], webBase?: string, workspace?: string): string {
   return formatIssueList(issues, (items) => {
     const open = items.filter((issue) => issue.status === "open").length;
     const wip = items.filter((issue) => issue.status === "in_progress").length;
     return `Total: ${items.length} issues (${open} open, ${wip} in progress)`;
-  }, webBase);
+  }, webBase, workspace);
 }
 
-export function formatReady(issues: readonly Issue[], webBase?: string): string {
+export function formatReady(issues: readonly Issue[], webBase?: string, workspace?: string): string {
   if (issues.length === 0) return `${yellow("No ready issues")} — everything is blocked or in progress`;
-  return formatIssueList(issues, (items) => green(`Ready: ${items.length} issues with no active blockers`), webBase);
+  return formatIssueList(issues, (items) => green(`Ready: ${items.length} issues with no active blockers`), webBase, workspace);
 }
 
-export function formatBlocked(issues: readonly Issue[], all: readonly Issue[], webBase?: string): string {
+export function formatBlocked(issues: readonly Issue[], all: readonly Issue[], webBase?: string, workspace?: string): string {
   if (issues.length === 0) return green("No blocked issues 🎉");
   const lines = issues.map((issue) => {
     const blockers = issue.dependencies
@@ -166,7 +166,7 @@ export function formatBlocked(issues: readonly Issue[], all: readonly Issue[], w
     const head = `${statusColored("blocked")} ${priorityBadge(issue.priority)} ${cyan(issue.id)}: ${issue.title}`;
     return blockers.length === 0 ? head : `${head}\n${dim(`  Blocked by ${blockers.length} open dependencies: [${blockers.map((other) => other.id).join(", ")}]`)}`;
   });
-  return [`🚫 ${bold(red(`Blocked issues (${issues.length})`))}:`, "", ...lines, ...doorsFooter(webBase)].join("\n");
+  return [`🚫 ${bold(red(`Blocked issues (${issues.length})`))}:`, "", ...lines, ...doorsFooter(webBase, workspace)].join("\n");
 }
 
 function formatSection(title: string, body: string): string {
@@ -470,9 +470,9 @@ export function formatDepList(entries: readonly Record<string, unknown>[], id: s
   return [`${bold(direction === "up" ? "Dependents of" : "Dependencies of")} ${cyan(id)} ${dim(`(${entries.length})`)}:`, "", ...lines].join("\n");
 }
 
-export function formatSearch(issues: readonly Issue[], text: string, webBase?: string): string {
+export function formatSearch(issues: readonly Issue[], text: string, webBase?: string, workspace?: string): string {
   if (issues.length === 0) return `No issues found matching '${text}'`;
-  return [`${bold(`${issues.length} issues matching '${text}':`)}`, "", ...issues.map((issue) => `${statusColored(issue.status)} ${cyan(issue.id)} ${priorityBadge(issue.priority)} ${issue.title}`), ...doorsFooter(webBase)].join("\n");
+  return [`${bold(`${issues.length} issues matching '${text}':`)}`, "", ...issues.map((issue) => `${statusColored(issue.status)} ${cyan(issue.id)} ${priorityBadge(issue.priority)} ${issue.title}`), ...doorsFooter(webBase, workspace)].join("\n");
 }
 
 export function formatMigration(report: Record<string, unknown>): string {
@@ -591,9 +591,9 @@ export function formatMarkdown(value: unknown, verbose: boolean): string {
 
 /* ---------------- New bd-parity views ---------------- */
 
-export function formatStale(issues: readonly Issue[], days: number, webBase?: string): string {
+export function formatStale(issues: readonly Issue[], days: number, webBase?: string, workspace?: string): string {
   if (issues.length === 0) return green(`No issues stale for ${days}+ days`);
-  return [`🕰️  ${bold(`Stale issues (${issues.length})`)} — no updates in ${days}+ days`, "", ...issues.map((issue) => `${statusColored(issue.status)} ${priorityBadge(issue.priority)} ${cyan(issue.id)}: ${issue.title}  ${dim(`(updated ${date(issue.updatedAt)})`)}`), ...doorsFooter(webBase)].join("\n");
+  return [`🕰️  ${bold(`Stale issues (${issues.length})`)} — no updates in ${days}+ days`, "", ...issues.map((issue) => `${statusColored(issue.status)} ${priorityBadge(issue.priority)} ${cyan(issue.id)}: ${issue.title}  ${dim(`(updated ${date(issue.updatedAt)})`)}`), ...doorsFooter(webBase, workspace)].join("\n");
 }
 
 export function formatDuplicates(clusters: ReadonlyArray<readonly [Issue, Issue, number]>): string {

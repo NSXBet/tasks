@@ -318,6 +318,89 @@ describe("tk web server", () => {
       await server.close();
     }
   });
+
+  it("repoints by URL: a ?ws= link the user opened switches before the shell loads, then drops the parameter", async () => {
+    const first = workspace();
+    await init(first);
+    const second = workspace();
+    await init(second);
+    const server = await startWebServer({ root: first, port: 0 });
+    const served = async (): Promise<string> => ((await (await fetch(`${server.url}/api/status`)).json()) as { readonly workspace: string }).workspace;
+    try {
+      // A link opened from the terminal / address bar: Sec-Fetch-Site none. Extra query params ride through.
+      const link = `${server.url}/tasks/tk-1/diff?file=a.ts&ws=${encodeURIComponent(second)}&tasks=tk-1,tk-2`;
+      const opened = await fetch(link, { redirect: "manual", headers: { "sec-fetch-site": "none" } });
+      expect(opened.status).toBe(303);
+      expect(opened.headers.get("location")).toBe("/tasks/tk-1/diff?file=a.ts&tasks=tk-1%2Ctk-2");
+      expect(await served()).toBe(second);
+      // The bookkeeping /api/open does: known list and the registry row follow the switch.
+      expect(((await (await fetch(`${server.url}/api/status`)).json()) as { readonly workspaces: readonly string[] }).workspaces).toEqual([second, first]);
+      expect((await readRuntimeRegistry(join(second, ".tasks"))).find((row) => row.kind === "web")?.url).toBe(server.url);
+
+      // Same-origin navigation (the UI itself) switches too; the active workspace is a plain redirect.
+      const back = await fetch(`${server.url}/list?ws=${encodeURIComponent(first)}`, { redirect: "manual", headers: { "sec-fetch-site": "same-origin" } });
+      expect(back.status).toBe(303);
+      expect(back.headers.get("location")).toBe("/list");
+      expect(await served()).toBe(first);
+      const noop = await fetch(`${server.url}/tasks/tk-1?ws=${encodeURIComponent(first)}`, { redirect: "manual" });
+      expect(noop.status).toBe(303);
+      expect(noop.headers.get("location")).toBe("/tasks/tk-1");
+
+      // Links without the parameter work as before: the shell, no switch.
+      const plain = await fetch(`${server.url}/tasks/tk-1`, { redirect: "manual" });
+      expect(plain.status).toBe(200);
+      expect(await plain.text()).toContain("<!doctype html");
+      // /tasks/:id/file?path= is a file, never a workspace.
+      expect((await fetch(`${server.url}/tasks/tk-1/file?path=${encodeURIComponent(second)}`, { redirect: "manual", headers: { "sec-fetch-site": "none" } })).status).toBe(200);
+      expect(await served()).toBe(first);
+      // The legacy view deep link `/?path=<workspace>` goes through the same guarded path.
+      const legacy = await fetch(`${server.url}/board?path=${encodeURIComponent(second)}`, { redirect: "manual", headers: { "sec-fetch-site": "none" } });
+      expect(legacy.status).toBe(303);
+      expect(legacy.headers.get("location")).toBe("/board");
+      expect(await served()).toBe(second);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("guards repoint-by-URL: a non-workspace is a clear 400 page, a cross-site or unlabelled link only asks", async () => {
+    const first = workspace();
+    await init(first);
+    const second = workspace();
+    await init(second);
+    const plainDir = mkdtempSync(join(tmpdir(), "tk-web-plain-"));
+    workspaces.push(plainDir);
+    const server = await startWebServer({ root: first, port: 0 });
+    const served = async (): Promise<string> => ((await (await fetch(`${server.url}/api/status`)).json()) as { readonly workspace: string }).workspace;
+    try {
+      const rejected = await fetch(`${server.url}/tasks/tk-1?ws=${encodeURIComponent(plainDir)}`, { redirect: "manual", headers: { "sec-fetch-site": "none" } });
+      expect(rejected.status).toBe(400);
+      expect(rejected.headers.get("content-type")).toContain("text/html");
+      const page = await rejected.text();
+      expect(page).toContain("Not a tasks workspace");
+      expect(page).toContain("not a tasks workspace: no .tasks at or above");
+      expect(await served()).toBe(first);
+
+      // Hostile path text is escaped, never markup.
+      const hostile = await fetch(`${server.url}/tasks/tk-1?ws=${encodeURIComponent("/nope/<script>alert(1)</script>")}`, { redirect: "manual", headers: { "sec-fetch-site": "none" } });
+      expect(hostile.status).toBe(400);
+      expect(await hostile.text()).not.toContain("<script>alert(1)");
+
+      for (const site of ["cross-site", "same-site", null]) {
+        const headers: Record<string, string> = site === null ? {} : { "sec-fetch-site": site };
+        const asked = await fetch(`${server.url}/tasks/tk-1?ws=${encodeURIComponent(second)}`, { redirect: "manual", headers });
+        expect(asked.status).toBe(200);
+        expect(asked.headers.get("x-frame-options")).toBe("DENY");
+        const body = await asked.text();
+        expect(body).toContain("Switch tk web to another workspace?");
+        expect(body).toContain('href="/tasks/tk-1"');
+        // Nothing changed until the user clicks.
+        expect(await served()).toBe(first);
+      }
+    } finally {
+      await server.close();
+    }
+  });
 });
 
 describe("review comment lifecycle endpoints", () => {

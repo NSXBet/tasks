@@ -205,7 +205,7 @@ export class WatchManager {
     if (event.counts !== undefined) this.#counts = event.counts;
     const watch = this.#watches.get(id);
     if (watch !== undefined) watch.lastEvent = event;
-    this.#options.notify(formatEvent(event, this.#counts, this.#options.webBase));
+    this.#options.notify(formatEvent(event, this.#counts, this.#options.webBase, this.#options.root));
     this.#options.refreshWidget();
   }
 
@@ -250,7 +250,7 @@ const val = (value: unknown, empty = "∅"): string => (value === null || value 
  * Every user-authored field is sanitised (ANSI escapes, C0/C1 controls).
  * Kinds are the log types; legacy names stay for events relayed by older hosts.
  */
-export const formatEvent = (event: WatchEvent, counts?: WatchCounts | null, webBase?: string): string => {
+export const formatEvent = (event: WatchEvent, counts?: WatchCounts | null, webBase?: string, workspace?: string): string => {
   const at = event.at.slice(11, 19);
   const id = sanitize(event.issueId ?? "");
   const data = (event.data ?? {}) as Record<string, unknown>;
@@ -295,7 +295,7 @@ export const formatEvent = (event: WatchEvent, counts?: WatchCounts | null, webB
       // The stat card from the event data alone: counts + links, never a diff (D-02).
       const report = readReportStat({ report: data as never });
       if (report === null) return `📊 tasks: ${id} report (${at})${suffix}`;
-      const card = statCardLine({ id, source: "report", stale: false, at: report.at, stat: report.stat, links: changesLinks(id, webBase ?? DEFAULT_WEB_BASE) });
+      const card = statCardLine({ id, source: "report", stale: false, at: report.at, stat: report.stat, links: changesLinks(id, webBase ?? DEFAULT_WEB_BASE, workspace) });
       return `📊 tasks: ${card}${suffix}`;
     }
     case "task.deleted":

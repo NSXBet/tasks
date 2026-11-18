@@ -53,6 +53,14 @@ describe("resolveChanges — the fallback ladder (PR-03)", () => {
     expect(view!.links.web).toBe(`${WEB}/tasks/${issue.id}/diff`);
   });
 
+  it("carries the workspace folder in the web link when given (?ws=)", async () => {
+    const { root } = seededRepo();
+    const issue: Issue = { ...(await baseIssue(root)), status: "closed", closedAt: new Date(), branch: "task/x", metadata: { changeset: frozen } };
+    const view = await resolveChanges({ cwd: root, workspace: "/work/my repo" }, issue, WEB, throwingRunner);
+    expect(view!.links.web).toBe(`${WEB}/tasks/${issue.id}/diff?ws=/work/my%20repo`);
+    expect(view!.links.tui).toBe(`tk review ${issue.id}`);
+  });
+
   it("worked task with a live branch → live", async () => {
     const { root } = seededRepo();
     const issue: Issue = { ...(await baseIssue(root)), status: "in-progress", branch: "task/x", metadata: { changeset: { base: "main" } } };

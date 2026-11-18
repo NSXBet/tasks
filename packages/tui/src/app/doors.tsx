@@ -14,7 +14,7 @@ import { truncate } from "../format.js";
 export const DoorsLine = ({ id }: { readonly id: string }) => {
   const { state, actions } = useApp();
   const { width } = useTerminalDimensions();
-  const doors = reviewDoors(id, state.board.webBase);
+  const doors = reviewDoors(id, state.board.webBase, state.board.workspace);
   const buttons = " ❐ task t  ± diff v ";
   return (
     <box style={{ height: 1, flexShrink: 0, flexDirection: "row" }}>

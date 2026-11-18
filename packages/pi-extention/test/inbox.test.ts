@@ -291,7 +291,8 @@ describe("inbox PR cards and the trailing stat card (11-04)", () => {
     expect(lines[0]).toBe(`🔀 PR #7 on ${t} — merged (${URL})`);
     expect(lines[1]).toBe(`next: tk close ${t}`);
     expect(lines[2]).toContain(CARD(t));
-    expect(lines[2]).toContain(`/tasks/${t}/diff · tk review ${t}`);
+    // The card's web link carries the workspace (`?ws=`) so opening it repoints tk web there.
+    expect(lines[2]).toMatch(new RegExp(`/tasks/${t}/diff\\?ws=\\S+ · tk review ${t}`));
     expect(lines[2]).toContain("stale — from finish report 2026-11-10T00:00:00.000Z");
     expect(message).not.toContain("diff --git");
   }, 20_000);

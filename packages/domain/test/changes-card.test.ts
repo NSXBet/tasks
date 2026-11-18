@@ -33,6 +33,12 @@ describe('changes stat card', () => {
     expect(changesLinks('tk-9', 'http://h/').web).toBe('http://h/tasks/tk-9/diff');
   });
 
+  it('carries the workspace folder as ?ws= (slashes readable, the rest percent-encoded)', () => {
+    expect(changesLinks('tk-9', 'http://h', '/Users/me/my repo&x').web).toBe('http://h/tasks/tk-9/diff?ws=/Users/me/my%20repo%26x');
+    expect(new URL(changesLinks('tk-9', 'http://h', '/a b/c?d#e').web).searchParams.get('ws')).toBe('/a b/c?d#e');
+    expect(changesLinks('tk-9', 'http://h', '').web).toBe('http://h/tasks/tk-9/diff');
+  });
+
   it('statFromChangeset reduces a payload to counts', () => {
     expect(statFromChangeset({ commits: [1, 2], files: ['a'], counts: { additions: 4, deletions: 2 } })).toEqual({ commits: 2, files: 1, additions: 4, deletions: 2 });
   });
