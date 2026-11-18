@@ -16,6 +16,31 @@ matching section as its release notes — add a section for every new version
   `root` argument.
 - `tk mcp [--root <path>]`: stdio MCP server for Claude Code, Cursor and Codex,
   a thin bridge to the `tkd` daemon (spawned on demand).
+- Installed agent guidance says which tk wrote it. `tk skill install` stamps
+  the installed `SKILL.md` (`metadata.tk-version` and `metadata.tk-hash` in the
+  frontmatter), and the `AGENTS.md` block marker carries the tk version:
+  `v:<tk version> hash:<8hex>`.
+- `tk skill status`: every skill and instruction-file block install, with its
+  state (`current`, `stale`, `modified`, `missing`), the version that wrote it,
+  and the fix command. `tk doctor` gains an `Installs:` row, and `tk prime`
+  prints one warning line when an install is stale. All take `--json`.
+
+### Changed
+
+- `tk skill install` and `tk onboard install` report `installed X`,
+  `updated X → Y`, or `already current (X)`. Re-installing an untouched skill
+  no longer needs `--force`; a hand-edited or unstamped one still does.
+- `tk onboard check` judges the block by its content: a block whose body
+  matches the shipped one is `current` whatever its marker says, and a
+  hand-edited block is `modified`. Markers written by older tk (`v:1 hash:`)
+  stay valid.
+
+### Fixed
+
+- `tk onboard install` no longer says `Updated` and rewrites the file when the
+  block is already current.
+- `tk -C <dir> skill install` outside a workspace installs under `<dir>`, not
+  the shell's working directory.
 
 ## [0.7.1] - 2026-11-13
 

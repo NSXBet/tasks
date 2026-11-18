@@ -128,7 +128,7 @@ tk changes <id>               # Stat card: N commits · +A −D · F files + cha
 tk pr create|sync|close|merge <id>  # The task's one PR via gh (see Pull requests); tk pr <id> reads the record
 tk comments <id>              # Review comments: location, status, author, body (send|resolve|dismiss|reopen)
 tk worktree create|list|info|remove|clean  # Worktrees sharing this .tasks/ workspace (see Task worktrees)
-tk onboard [install|check|remove]  # Managed workflow block in AGENTS.md; tk prime prints the agent context
+tk onboard [install|check|remove]  # Managed workflow block in AGENTS.md (stamped with the tk version); tk prime prints the agent context
 tk export                     # Export all as JSONL
 tk update                     # Self-update the binary (--latest for nightlies, --check to inspect)
 tk agent create <name> [opts]  # Register an agent (see Agents and runs below)
@@ -605,7 +605,13 @@ tk skill --json              # { path, skill } for programmatic loading
 tk skill path                # installed skill file location only
 tk skill --install ~/.pi/agent/skills   # copy the skill into an agent skills dir
 tk skill install --tool claude          # copy into .claude/skills (--global: ~/.claude/skills)
+tk skill status              # every skill and AGENTS.md-block install: state, version, fix command
 ```
+
+An installed copy is stamped with the tk version that wrote it. `tk skill install`
+says `installed 0.7.1`, `updated 0.7.0 → 0.7.1`, or `already current (0.7.1)`;
+`tk doctor` and `tk prime` point out a stale install. See
+[Version stamp and staleness](#version-stamp-and-staleness).
 
 ### Storage backend
 
