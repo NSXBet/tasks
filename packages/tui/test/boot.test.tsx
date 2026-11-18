@@ -6,7 +6,7 @@ import { testRender } from "@opentui/react/test-utils";
 import { waitForFramePredicate, waitForFrameText, waitForFrameWithout } from "./wait.js";
 import { App } from "../src/app/App.js";
 import { openTuiStore } from "../src/store.js";
-import type { BootSlots } from "../src/app/routes.js";
+import { bootSink, resolveTarget, type BootSlots } from "../src/app/routes.js";
 
 const workspaces: string[] = [];
 const workspace = (): string => {
@@ -28,8 +28,10 @@ const slotsFor = (overrides: Partial<BootSlots>): BootSlots => ({
   helpOpen: false,
   modalId: null,
   diffOpen: false,
+  reviewId: null,
+  reviewFilter: null,
   graphId: null,
-  composer: { mode: "closed", forId: null, initial: "", confirm: null },
+  composer: { mode: "closed", forId: null, initial: "", confirm: null, review: null },
   targetId: null,
   ...overrides,
 });
@@ -80,6 +82,38 @@ describe("deep-link boot", () => {
     try {
       const frame = await waitForFramePredicate(setup, (value) => value.includes("unknown issue tasks-zzz"));
       expect(frame).toContain("tasks-zzz");
+    } finally {
+      setup.renderer.destroy();
+      await store.close();
+    }
+  });
+  test("tk://task?review=… boots the task view on the first task of the list", async () => {
+    const root = workspace();
+    const store = await openTuiStore(root);
+    const titles = ["alpha review", "bravo review", "charlie review"];
+    const ids: string[] = [];
+    for (const title of titles) {
+      const created = await store.surface.create({ title, priority: 1 });
+      if (!created.ok) throw created.error;
+      ids.push(created.value.id);
+    }
+    // The link `tk review <bravo> <alpha>` boots: second-created task first.
+    const resolved = resolveTarget(`tk://task?review=${ids[1]},${ids[0]}`);
+    if (!resolved.ok) throw new Error(resolved.error);
+    const { sink, slots } = bootSink();
+    resolved.target.apply(sink);
+    expect(slots.reviewFilter).toEqual([ids[1]!, ids[0]!]);
+    const setup = await testRender(
+      <App store={store} actor="tester" onQuit={() => {}} boot={slots} />,
+      { width: 140, height: 30, useThread: false },
+    );
+    try {
+      const frame = await waitForFramePredicate(setup, (value) => value.includes("TASKS") && value.includes("bravo review"));
+      // The TASKS cursor and the center column are both on the first id of the list.
+      expect(frame).toContain("▎● bravo review");
+      expect(frame).toContain(`${ids[1]!} · open`);
+      expect(frame).not.toContain(`${ids[0]!} · open`);
+      expect(frame).not.toContain("unknown issue");
     } finally {
       setup.renderer.destroy();
       await store.close();

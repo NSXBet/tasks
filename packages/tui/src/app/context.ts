@@ -154,6 +154,12 @@ export interface AppState {
   readonly diffOpen: boolean;
   /** Live review session for the diff/artifact/task views; null until opened. */
   readonly review: ReviewState | null;
+  /**
+   * Review bundle: the ordered task ids of `tk review a b c` (deep link
+   * `?review=a,b,c`), meant as the review filter on the task view's TASKS
+   * column (spec R79–R82). Null = no filter. Stored only — nothing reads it yet.
+   */
+  readonly reviewFilter: readonly string[] | null;
   /** The artifact view's target; null = the review's selected file. */
   readonly artifact: ArtifactTarget | null;
   readonly toast: string | null;
@@ -175,6 +181,8 @@ export interface AppActions {
   readonly openDetail: (id: string) => void;
   /** Retarget the task view (`5`) to `id` without leaving it; closes the diff modal (R34 TASKS column, `[` / `]`). */
   readonly openTask: (id: string) => void;
+  /** Set (or with null / an empty list, clear) the review bundle behind the TASKS column's review filter. */
+  readonly setReviewFilter: (ids: readonly string[] | null) => void;
   readonly openComposer: (mode: Exclude<ComposerMode, "closed">, forId?: string | null, initial?: string) => void;
   readonly closeComposer: () => void;
   /** WORKSPC `C` (11-05): `commitWorktree` — git commit --all in the task worktree, never pushed. */

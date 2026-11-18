@@ -102,6 +102,61 @@ export const reviewDoors = (id: string, webBase: string = DEFAULT_WEB_BASE, work
   web: webLink(webBase, `/tasks/${id}`, workspace),
 });
 
+/**
+ * Query parameter carrying a review bundle — an ordered, comma-separated list of
+ * task ids — on a link. A bundle is not a stored entity: the list IS the bundle
+ * (spec R78), and it rides as a filter on the TASKS column of the task view
+ * (R79). The same name and encoding are used by the web URL
+ * (`/tasks/<first>?review=a,b,c`) and the TUI deep link (`tk://task?review=a,b,c`).
+ */
+export const REVIEW_PARAM = 'review';
+
+/** The ordered id list of a review bundle: trimmed, blanks dropped, duplicates removed keeping the first occurrence. */
+export const reviewIds = (ids: readonly string[]): readonly string[] => {
+  const seen = new Set<string>();
+  for (const raw of ids) { const id = raw.trim(); if (id !== '') seen.add(id); }
+  return [...seen];
+};
+
+/** `a,b,c` — the value of {@link REVIEW_PARAM}: ids percent-encoded one by one, joined by a literal comma. */
+export const formatReviewParam = (ids: readonly string[]): string => reviewIds(ids).map((id) => encodeURIComponent(id)).join(',');
+
+/**
+ * Inverse of {@link formatReviewParam} for an already URL-decoded value (what
+ * `URLSearchParams.get` returns); also accepts a still-encoded one. Null or
+ * blank gives an empty list — "no review filter".
+ */
+export const parseReviewParam = (value: string | null | undefined): readonly string[] => {
+  if (value === null || value === undefined) return [];
+  return reviewIds(value.split(',').map((part) => { try { return decodeURIComponent(part); } catch { return part; } }));
+};
+
+/**
+ * Web URL of a review of `ids`, in order: the task view of the first task, with
+ * the whole list as `review=` when there is more than one (one id is exactly
+ * the task's own web door — a list of one filters nothing). Carries `workspace`
+ * like every web link tk emits. Null for an empty list.
+ */
+export const reviewLink = (ids: readonly string[], webBase: string = DEFAULT_WEB_BASE, workspace?: string): string | null => {
+  const list = reviewIds(ids);
+  const first = list[0];
+  if (first === undefined) return null;
+  const path = `/tasks/${first}`;
+  return webLink(webBase, list.length === 1 ? path : `${path}?${REVIEW_PARAM}=${formatReviewParam(list)}`, workspace);
+};
+
+/**
+ * TUI deep link for a review of `ids`: one id is the diff review as before
+ * (`tk://diff/<id>`); several open the task view on the first id with the list
+ * as its review filter (`tk://task?review=a,b,c`). Null for an empty list.
+ */
+export const reviewTarget = (ids: readonly string[]): string | null => {
+  const list = reviewIds(ids);
+  const first = list[0];
+  if (first === undefined) return null;
+  return list.length === 1 ? `tk://diff/${first}` : `tk://task?${REVIEW_PARAM}=${formatReviewParam(list)}`;
+};
+
 export interface CommentSummary {
   readonly total: number;
   /** open + sent: still needs an answer. */

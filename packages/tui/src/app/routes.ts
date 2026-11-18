@@ -1,3 +1,4 @@
+import { REVIEW_PARAM, parseReviewParam } from "@tasks/domain";
 import type { ComposerMode, ComposerState, ViewKind } from "./context.js";
 import type { AppActions, AppState } from "./context.js";
 import { composerRoute } from "./composer.js";
@@ -20,6 +21,12 @@ import { taskViewRoute } from "./task.js";
  * the component they open; the `RouteTable` below is exhaustive over
  * `AddressableKind`, so a new page without a route fails typecheck.
  *
+ * One query parameter is route-independent: `review=<id>,<id>,…` (the
+ * `REVIEW_PARAM` of `@tasks/domain`, same encoding as the web URL) carries a
+ * review bundle — an ordered id list. Any route may carry it; it lands in
+ * `reviewFilter`. On `tk://task` it also retargets the task view to the first
+ * id — `tk://task?review=a,b,c` is what `tk review a b c` boots.
+ *
  * Deep links address navigation/state only — mutations keep flowing through
  * `@tasks/surface` ops, never through this grammar.
  */
@@ -38,6 +45,10 @@ export interface RouteSink {
   /** Open the diff review page, targeting one issue when the route carries an id. */
   readonly openReview: (id: string | null) => void;
   readonly openModal: (id: string) => void;
+  /** Retarget the task view to one issue. */
+  readonly openTask: (id: string) => void;
+  /** Store the review bundle (ordered ids) as the TASKS column's review filter. */
+  readonly setReviewFilter: (ids: readonly string[]) => void;
   readonly openComposer: (mode: Exclude<ComposerMode, "closed">, forId?: string | null, initial?: string) => void;
   readonly openHelp: () => void;
 }
@@ -84,6 +95,8 @@ export interface RouteTarget {
   readonly kind: AddressableKind;
   /** Addressed issue id when the route carries one, else null. */
   readonly id: string | null;
+  /** Review bundle from `?review=a,b,c`, in order; empty when the link carries none. */
+  readonly review: readonly string[];
   readonly apply: (sink: RouteSink) => void;
 }
 
@@ -147,7 +160,22 @@ export function resolveTarget(query: string): ResolveResult {
     const matched = matchPath(entry.path, segments);
     if (matched === null) continue;
     if (entry.accepts !== undefined && !entry.accepts(matched)) continue;
-    return { ok: true, target: { kind: entry.kind, id: matched["id"] ?? null, apply: (sink) => entry.apply(sink, matched) } };
+    const review = parseReviewParam(params[REVIEW_PARAM]);
+    const first = review[0];
+    return {
+      ok: true,
+      target: {
+        kind: entry.kind,
+        id: matched["id"] ?? null,
+        review,
+        apply: (sink) => {
+          entry.apply(sink, matched);
+          if (first === undefined) return;
+          sink.setReviewFilter(review);
+          if (entry.kind === "task") sink.openTask(first);
+        },
+      },
+    };
   }
   return { ok: false, error: `unknown deep-link route "${SCHEME}${pathPart}"` };
 }
@@ -161,6 +189,8 @@ export interface BootSlots {
   diffOpen: boolean;
   /** Issue id for the diff review session; null = plain diff view. */
   reviewId: string | null;
+  /** Review bundle (ordered ids) for the TASKS column's review filter; null = no filter. */
+  reviewFilter: readonly string[] | null;
   graphId: string | null;
   composer: ComposerState;
   /** The issue id the link addressed — drives the lenient post-fetch existence check; null when no id. */
@@ -176,6 +206,7 @@ export const bootSink = (): { readonly sink: RouteSink; readonly slots: BootSlot
     modalId: null,
     diffOpen: false,
     reviewId: null,
+    reviewFilter: null,
     graphId: null,
     composer: { mode: "closed", forId: null, initial: "", confirm: null, review: null },
     targetId: null,
@@ -206,6 +237,14 @@ export const bootSink = (): { readonly sink: RouteSink; readonly slots: BootSlot
       slots.modalId = id;
       slots.targetId = id;
     },
+    openTask: (id) => {
+      slots.view = "task";
+      slots.detailId = id;
+      slots.targetId = id;
+    },
+    setReviewFilter: (ids) => {
+      slots.reviewFilter = ids.length === 0 ? null : ids;
+    },
     openComposer: (mode, forId = null, initial = "") => {
       slots.composer = { mode, forId, initial, confirm: null, review: null };
       slots.targetId = forId;
@@ -226,6 +265,8 @@ export const appSink = (state: AppState, actions: AppActions): RouteSink => {
   openGraph: actions.openGraph,
   openDiffModal: actions.openDiffModal,
   openModal: actions.openModal,
+  openTask: actions.openTask,
+  setReviewFilter: actions.setReviewFilter,
   openComposer: actions.openComposer,
   openHelp: () => {
     if (!state.helpOpen) actions.toggleHelp();

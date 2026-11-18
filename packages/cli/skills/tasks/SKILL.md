@@ -34,7 +34,7 @@ Work runs as one loop over the issue's status. Each action emits an event (`task
    `tk watch <id> --until "type=task.comment,task=<id>"` for review comments) as a blocking call and act on the line it prints;
    exit 124 means the `--timeout` (default 30m) passed with nothing new. At session start, `tk watch <id…> --drain` prints
    whatever happened on your tasks while you were away. Cursors are per subscriber (`TK_SESSION`, or `--as <name>`).
-6. **Review rides the record.** `tk review <id>` reviews the recorded worktree, branch, and derived diff; reviewer comments and verdicts land on the task (`tk comments <id>` lists review comments with location and status; `tk comments send <id>` hands the open ones to the agent as one batch). TUI and web show the same record.
+6. **Review rides the record.** `tk review <id>` reviews the recorded worktree, branch, and derived diff (`tk review <id> <id> …` reviews that ordered list as one bundle, no ids means every task in `ready-to-review`, `--web` opens it in the browser); reviewer comments and verdicts land on the task (`tk comments <id>` lists review comments with location and status; `tk comments send <id>` hands the open ones to the agent as one batch). TUI and web show the same record.
 7. **Report on close.** Approved → `tk close <id> --reason "<what changed, where, evidence ids>"`. Rejected → read the comments, `tk work <id>` again, fix, `tk finish`, re-hand over. "Done" is a report on the record, not a chat message.
 
 Lifecycle: `tk close` prunes the task's worktree and `tk/<id>` branch when merged and clean (a refusal is a note on the close line; the close still succeeds); `tk worktree clean` lists leftover worktrees of closed tasks, `--yes` removes them.

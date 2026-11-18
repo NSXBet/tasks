@@ -66,6 +66,31 @@ describe("deep-link grammar", () => {
     expect(target.kind).toBe("board");
   });
 
+  test("review=a,b,c on tk://task opens the task view on the first id with the list as the review filter", () => {
+    const { target, slots } = boot("tk://task?review=tasks-b,tasks-a,tasks-b,tasks-c");
+    expect(target.kind).toBe("task");
+    expect(target.review).toEqual(["tasks-b", "tasks-a", "tasks-c"]);
+    expect(slots.view).toBe("task");
+    expect(slots.reviewFilter).toEqual(["tasks-b", "tasks-a", "tasks-c"]);
+    expect(slots.detailId).toBe("tasks-b");
+    expect(slots.targetId).toBe("tasks-b");
+  });
+
+  test("review= rides any route without retargeting it; absent or blank means no filter", () => {
+    const diff = boot("tk://diff/tasks-x?review=tasks-x,tasks-y");
+    expect(diff.slots.view).toBe("diff");
+    expect(diff.slots.reviewId).toBe("tasks-x");
+    expect(diff.slots.detailId).toBeNull();
+    expect(diff.slots.reviewFilter).toEqual(["tasks-x", "tasks-y"]);
+    expect(boot("tk://board?review=a%20b,c").slots.reviewFilter).toEqual(["a b", "c"]);
+    for (const query of ["tk://task", "tk://task?review=", "tk://task?review=,,", "tk://diff/tasks-x"]) {
+      const plain = boot(query);
+      expect(plain.target.review).toEqual([]);
+      expect(plain.slots.reviewFilter).toBeNull();
+      expect(plain.slots.detailId).toBeNull();
+    }
+  });
+
   test("resolver never throws on hostile input", () => {
     for (const query of ["", "tk://", "tk://%zz", "tk://task/%zz", "tk://a/b/c/d/e"]) {
       expect(() => resolveTarget(query)).not.toThrow();

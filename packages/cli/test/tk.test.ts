@@ -459,7 +459,7 @@ describe("tk executable", () => {
     expect(JSON.parse(gone.stderr).error.message).toBe("unknown command: hunk");
     const help = run(directory, ["help"]);
     expect(help.stdout).not.toContain("hunk <id>");
-    expect(help.stdout).toContain("review <id>");
+    expect(help.stdout).toContain("review [id…] [--web]");
   });
   it("renders epics first with priority-ordered children and dependency fan-out", () => {
     const directory = workspace();

@@ -5,7 +5,7 @@ import { cwd, exit, stdin } from "node:process";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { findBeadsWorkspace, inferPrefix, migrateBeadsJsonl, resolveBeadsJsonl, searchPath, type MigrationSummary } from "@tasks/beads";
-import { AgentAccessSchema, AgentModeSchema, AgentSchema, RunSchema, RunStateSchema, agentId, agentName, agentSlug, dependencyTarget, isBlobAttachment, issueDescription, issueFromBdWire, issueId, issuePriority, issueTitle, issueToBdWire, runId, reviewDoors, readReportStat, readPrRecord, detectHarness, SprintSchema, type PrRecord, sprintSlug, sprintToBdWire, type Agent, type AgentAccess, type AgentMode, type Issue, type IssueAttachment, type IssueId, type IssuePathAttachment, type Metadata, type Run, type Sprint } from "@tasks/domain";
+import { AgentAccessSchema, AgentModeSchema, AgentSchema, RunSchema, RunStateSchema, agentId, agentName, agentSlug, dependencyTarget, isBlobAttachment, issueDescription, issueFromBdWire, issueId, issuePriority, issueTitle, issueToBdWire, runId, reviewDoors, reviewIds, reviewLink, reviewTarget, readReportStat, readPrRecord, detectHarness, SprintSchema, type PrRecord, sprintSlug, sprintToBdWire, type Agent, type AgentAccess, type AgentMode, type Issue, type IssueAttachment, type IssueId, type IssuePathAttachment, type Metadata, type Run, type Sprint } from "@tasks/domain";
 import { applyRunSideEffects, canonicalTimestampCodec, err, isActiveRunState, nextRunId, ok, type IssueUnitOfWork, type Result } from "@tasks/application";
 import { DEFAULT_STORAGE, describeStorage, openEphemeralScratch, openStorage, readWorkspaceConfig, resolveStorageConfig, writeWorkspaceConfig, type StorageAdapter, type StorageConfig, type WorkspaceConfig } from "@tasks/workspace";
 import { booleanFlag, directory, parseArgs, stringFlag, ArgumentParseError, type ParsedArgs } from "./args.js";
@@ -942,7 +942,8 @@ SETUP
   doctor                  Health check
   ping                    Liveness probe
   work <id>               Create or re-enter the task's worktree on branch tk/<id>
-  review <id>             Open the task's review (diff view over the tk-derived changeset)
+  review [id…] [--web]    Review tasks: one id opens its diff review; several open the task view filtered to that ordered list
+                          No ids = every task in ready-to-review (provisional default); --web opens the same review in the browser; --json prints the ids and links without opening anything
   changes <id>            Stat card for the task's changes (commits · +− · files) + changes-view link
   pr create <id>          Push the task's branch and open (or adopt) its one PR via gh (--title, --body)
   pr sync <id>            Pull the PR's state from gh into the record (explicit; never polled)
@@ -1068,6 +1069,35 @@ async function runTui(args: ParsedArgs, root: string | null, start: string): Pro
   const childArgs = link === null ? ["bun", entry, workspace!] : ["bun", entry, workspace!, link];
   const child = Bun.spawn(childArgs, { cwd: workspace!, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
   exit(await child.exited);
+}
+
+/**
+ * What `tk review` with no ids reviews: every task in this status (spec R91).
+ * A default taken until the user rules — change it here and in the help line.
+ */
+const REVIEW_DEFAULT_STATUS = "ready-to-review";
+
+/** The resolved review: its ordered ids, where they came from, and the two doors into it (null when there is nothing to review). */
+interface ResolvedReview { readonly ids: readonly string[]; readonly source: "ids" | typeof REVIEW_DEFAULT_STATUS; readonly web: string | null; readonly tui: string | null }
+
+/**
+ * `tk review [id…]` — a review bundle is just the ordered list of ids given
+ * (duplicates dropped, first occurrence kept); nothing is stored. Unknown ids
+ * fail naming every one of them.
+ */
+async function resolveReview(service: CommandService, args: ParsedArgs, base: string, root: string): Promise<ResolvedReview> {
+  const given = reviewIds(args.positionals.slice(1));
+  const all = await service.all();
+  const known = new Set<string>(all.map((issue) => issue.id as string));
+  const unknown = given.filter((id) => !known.has(id));
+  if (unknown.length > 0) fail(`unknown task id${unknown.length === 1 ? "" : "s"}: ${unknown.join(", ")}`);
+  const ids = given.length > 0 ? given : all.filter((issue) => issue.status === REVIEW_DEFAULT_STATUS).map((issue) => issue.id as string);
+  return { ids, source: given.length === 0 ? REVIEW_DEFAULT_STATUS : "ids", web: reviewLink(ids, base, root), tui: reviewTarget(ids) };
+}
+
+/** Hand a URL to the system browser (`open` on macOS, `xdg-open` elsewhere); a missing opener is not an error — the URL is printed either way. */
+function openBrowser(url: string): void {
+  try { Bun.spawn([process.platform === "darwin" ? "open" : "xdg-open", url], { stdout: "ignore", stderr: "ignore" }); } catch { /* no opener on this machine */ }
 }
 
 /**
@@ -1624,7 +1654,12 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
       value = outcome.op === "show" ? { id: outcome.id, pr: outcome.pr } : { id: outcome.id, op: outcome.op, pr: outcome.pr };
       human = () => formatPr(outcome.op, outcome.id, outcome.pr);
     }
-    else if (command === "review") { const issue = await service.show(args); await runTui({ ...args, positionals: ["tui", `tk://diff/${issue.id}`] }, root, start); return; }
+    else if (command === "review") {
+      const review = await resolveReview(service, args, await webBase(root!), root!);
+      if (json || review.tui === null) { value = review; human = () => `No tasks in ${REVIEW_DEFAULT_STATUS} — nothing to review.`; }
+      else if (booleanFlag(args, "web")) { openBrowser(review.web!); value = review; human = () => `tk review → ${review.web!}`; }
+      else { await runTui({ ...args, positionals: ["tui", review.tui] }, root, start); return; }
+    }
     else if (command === "list" || command === "ready") { const issues = await service.list(args, command === "ready"); value = issues.map(issueWire); const base = await webBase(root!); human = () => (command === "ready" ? formatReady(issues, base, root!) : formatList(issues, base, root!)); }
     else if (command === "blocked") { const all = await service.all(); const blocked = all.filter((issue) => issue.dependencies.some((edge) => edge.type === "blocks" && all.some((other) => other.id === edge.target && other.status !== "closed"))); value = blocked.map(issueWire); const base = await webBase(root!); human = () => formatBlocked(blocked, all, base, root!); }
     else if (command === "count") { const all = await service.all(); value = { total: all.length, by_status: Object.fromEntries([...new Set(all.map((issue) => issue.status))].sort().map((status) => [status, all.filter((issue) => issue.status === status).length])), by_type: Object.fromEntries([...new Set(all.map((issue) => issue.type))].sort().map((type) => [type, all.filter((issue) => issue.type === type).length])) }; human = () => formatCount(value as { total: number; by_status: Record<string, number>; by_type: Record<string, number> }); }
