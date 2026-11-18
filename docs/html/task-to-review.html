@@ -154,7 +154,7 @@
         <span class="text-[#41505f]">/</span><span>TK-142</span>
         <span class="pill pill-open ml-2">● ready-to-review</span>
         <span class="pill">c comment · q quit</span>
-        <span class="pill">tab main tabs · h/l image · [ ] task</span>
+        <span class="pill">tab (web: t) main tabs · h/l image · [ ] task</span>
         <span class="pill ml-auto">TUI ⇄ WEB</span>
       </div>
       <div class="grid grid-cols-[210px_1fr_248px] min-h-[340px]">
@@ -192,7 +192,7 @@
               <button data-tab="evidence" class="main-tab px-2.5 py-1.5 text-[#3ddc97] border-b-2 border-[#3ddc97] -mb-px">EVIDENCE · 3</button>
               <button data-tab="diff" class="main-tab px-2.5 py-1.5 text-[#7c8b99] border-b-2 border-transparent -mb-px">DIFF · 2 files</button>
               <button data-tab="comments" class="main-tab px-2.5 py-1.5 text-[#7c8b99] border-b-2 border-transparent -mb-px">COMMENTS · 7</button>
-              <span class="ml-auto text-[9px] tracking-normal text-[#41505f]"><span class="kbd">tab</span> cycles</span>
+              <span class="ml-auto text-[9px] tracking-normal text-[#41505f]"><span class="kbd">tab</span> cycles · web <span class="kbd">t</span></span>
             </div>
             <!-- EVIDENCE — one large image, a strip of the others -->
             <div data-panel="evidence" class="main-panel mt-3">
@@ -355,19 +355,20 @@
       <ul class="space-y-1.5">
         <li class="flex gap-2 text-[11px] leading-5 text-[#c3d0dc]"><span class="text-[#3ddc97] shrink-0">▸</span><span>A review bundle is a list of task ids — the handoff line's ids. No bundle entity, no review page: “review” is a filter on the TASKS column (R34). Verdicts stay per task.</span></li>
         <li class="flex gap-2 text-[11px] leading-5 text-[#c3d0dc]"><span class="text-[#3ddc97] shrink-0">▸</span><span>The link opens the task view filtered to the bundle, tallies approved / rejected / left while on; all shows every working task with the bundle still marked; <span class="kbd">[</span> <span class="kbd">]</span> step the filtered list; approve advances.</span></li>
-        <li class="flex gap-2 text-[11px] leading-5 text-[#c3d0dc]"><span class="text-[#3ddc97] shrink-0">▸</span><span>Two tab rows, never merged: the main column's Evidence | Diff | Comments (opening on Evidence, <span class="kbd">tab</span> cycles, <span class="kbd">h</span> <span class="kbd">l</span> switch images) and the rail's sessions / changes / workspace / minimap.</span></li>
+        <li class="flex gap-2 text-[11px] leading-5 text-[#c3d0dc]"><span class="text-[#3ddc97] shrink-0">▸</span><span>Two tab rows, never merged: the main column's Evidence | Diff | Comments (opening on Evidence, <span class="kbd">tab</span> cycles — <span class="kbd">t</span> on the web, <span class="kbd">h</span> <span class="kbd">l</span> switch images) and the rail's sessions / changes / workspace / minimap.</span></li>
         <li class="flex gap-2 text-[11px] leading-5 text-[#c3d0dc]"><span class="text-[#3ddc97] shrink-0">▸</span><span>The diff has two homes, one module: the modal over the task view (changes or a changed file; ⤢ to the full view) and the Diff tab in the main column. Evidence images live only in the Evidence tab.</span></li>
         <li class="flex gap-2 text-[11px] leading-5 text-[#c3d0dc]"><span class="text-[#3ddc97] shrink-0">▸</span><span><code class="text-[#3ddc97]">tk review [&lt;id&gt;…] [--web]</code> — one id or many; zero ids = every ready-to-review task <span class="pill pill-amber text-[9px]">unconfirmed default</span>.</span></li>
       </ul>
     </div>
     <div class="panel rounded-lg p-4">
-      <div class="text-[9.5px] tracking-[.2em] text-[#d29922] mb-2">OPEN — KEY COLLISIONS</div>
+      <div class="text-[9.5px] tracking-[.2em] text-[#3ddc97] mb-2">DECIDED · 2026-11-18, DELEGATED — KEY COLLISIONS</div>
       <ul class="space-y-1.5">
-        <li class="flex gap-2 text-[11px] leading-5 text-[#9fb0bf]"><span class="text-[#d29922] shrink-0">▸</span><span><span class="kbd">l</span> is hunk's line-numbers toggle in the diff view (§3). <span class="kbd">h</span> / <span class="kbd">l</span> for images is scoped to the Evidence tab — does the Diff tab keep <span class="kbd">l</span> = line numbers?</span></li>
-        <li class="flex gap-2 text-[11px] leading-5 text-[#9fb0bf]"><span class="text-[#d29922] shrink-0">▸</span><span><span class="kbd">]</span> / <span class="kbd">[</span> are hunk's next / previous hunk in the diff view (§3) and task stepping in the task view (R82). With the Diff tab inside the task view, which wins there?</span></li>
-        <li class="flex gap-2 text-[11px] leading-5 text-[#9fb0bf]"><span class="text-[#d29922] shrink-0">▸</span><span>The shipped TUI task view already uses <span class="kbd">tab</span> to cycle the rail's tabs; <span class="kbd">tab</span> now cycles the main column's. On the web, <span class="kbd">tab</span> is also browser focus order.</span></li>
-        <li class="flex gap-2 text-[11px] leading-5 text-[#9fb0bf]"><span class="text-[#d29922] shrink-0">▸</span><span>The modal's ⤢ full-view button: full diff page as today, or the Diff tab?</span></li>
+        <li class="flex gap-2 text-[11px] leading-5 text-[#c3d0dc]"><span class="text-[#3ddc97] shrink-0">▸</span><span>Inside the Diff tab the diff's own keys win: <span class="kbd">l</span> stays hunk's line-numbers toggle (§3). <span class="kbd">h</span> / <span class="kbd">l</span> switch images on the Evidence tab only.</span></li>
+        <li class="flex gap-2 text-[11px] leading-5 text-[#c3d0dc]"><span class="text-[#3ddc97] shrink-0">▸</span><span>Inside the Diff tab <span class="kbd">]</span> / <span class="kbd">[</span> are next / previous hunk (§3); on the Evidence and Comments tabs they step tasks through the filtered list (R82).</span></li>
+        <li class="flex gap-2 text-[11px] leading-5 text-[#c3d0dc]"><span class="text-[#3ddc97] shrink-0">▸</span><span>TUI: <span class="kbd">tab</span> cycles the main column's tabs and the rail's tabs move to <span class="kbd">shift+tab</span>. Web: the browser keeps <span class="kbd">tab</span> for focus order, so <span class="kbd">t</span> cycles the main column's tabs there; the tabs are also clickable (R88).</span></li>
+        <li class="flex gap-2 text-[11px] leading-5 text-[#c3d0dc]"><span class="text-[#3ddc97] shrink-0">▸</span><span>The modal's ⤢ full-view button keeps opening the full diff page — not the Diff tab.</span></li>
       </ul>
+      <p class="mt-2 text-[10px] leading-5 text-[#41505f]">decided 2026-11-18, delegated — ruled by Claude on Yuri's delegation; reversible.</p>
     </div>
   </section>
 

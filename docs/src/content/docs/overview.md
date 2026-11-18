@@ -310,9 +310,8 @@ event log with `tk watch` (below).
 center column leads with the work: the title and status, the `worktree <path>` and `<branch> → <base>` chips
 (the worktree chip and the WORKSPC `worktree` row show the short label, e.g. `.worktrees/<repo>-<id>`, with the
 full absolute path on hover),
-`◧ open diff`, the description, then `ARTIFACTS — evidence on the task` (typed `src · edit · new · other` counts,
-`IN CHANGES` / `UNREFERENCED` groups, a `● N` or `—` comment pill per row) before `COMMENTS · N`
-(`author first line → location`) and the review doors. The right rail is tabbed `SESSIONS · CHANGES · WORKSPC ·
+`◧ open diff`, the description, then the main column's own tabs `EVIDENCE · N | DIFF · N files | COMMENTS · N`
+(opening on Evidence), the verdict buttons, and the review doors. The right rail is tabbed `SESSIONS · CHANGES · WORKSPC ·
 MINIMAP` (CHANGES by default) and refreshes live from the worktree. WORKSPC adds a `pr` row when the task has a PR
 (`PR #<n> · <state>`, a link opening in a new tab) and two buttons: `commit` and `open pr`. `commit`
 reveals an inline message field (Enter commits, Esc cancels; no browser dialog) and runs `git commit --all
@@ -329,7 +328,42 @@ column sits between the app sidebar (List/Board/Graph/Insights/Review) and the w
 tasks as the TUI (not `closed`, `archived` or `deferred`, board order, plus the shown task), a status dot and
 title per row, the shown task highlighted. A click on a row, or `[` / `]` outside a text field (previous / next,
 wrapping), switches the task view to that task in place, with no page load; switching closes an open diff
-modal. The column is hidden at 1100px and narrower.
+modal. The column is hidden at 1100px and narrower (unless a review filter is on, see below).
+
+**Main-column tabs.** Each tab has its own URL, so reload, back and forward keep it: `/tasks/<id>` is Evidence,
+`?tab=diff` and `?tab=comments` the other two; `t` cycles them (the browser keeps Tab for focus) and they are
+plain links. These tabs belong to the main column; the rail keeps its own row.
+
+- **Evidence:** one large image with a strip of the others under it (`h` / `l` or a click switch, wrapping; the
+  shown image is `?evidence=<ev id>` in the URL). The caption carries the kind pill (`mock`, `before`, `after`)
+  when the evidence was attached with `--kind`, the file name, `⤢ zoom` (the image viewer) and a `💬 N` count.
+  Clicking the image focuses the comment box under it; Enter or `Comment` stores the comment in the task's one
+  comment store at `evidence:<id>`, and the image's comments are listed above the box (a row opens the thread
+  to reply, resolve or dismiss). Images, SVG included, are shown through `<img>` only. Evidence that is not an
+  image shows as a `📎 name · mime` chip. A task with no evidence shows `⚠ no evidence on this task` in place
+  of the image, and the tab label carries the `⚠`.
+- **Diff:** the full diff in place, the same view as `/tasks/<id>/diff` (file list, line and file comments,
+  `send to agent`, `edit`). Inside this tab the diff's own keys apply: `[` / `]` previous / next hunk (moving on
+  to the previous / next file at the ends) and `l` toggles line numbers. The diff modal still opens over any
+  tab, and its `⤢ full view` still opens the full diff page.
+- **Comments:** the task's one comment store, every comment with where it was made (`path:line`, `path (file)`,
+  `evidence:<id>`). A file row opens the file's artifact view; an evidence row shows that image in the Evidence
+  tab.
+
+**Verdict.** A task in `ready-to-review`, `approved` or `rejected` shows `✓ approve` and `✕ reject` under the
+tabs. Each sets the task's status (`approved` / `rejected`) through the same status write as every other move,
+on that task only.
+
+**Review filter (`?review=<id>,<id>,…`).** A review link (`tk review a b c --web`) opens the task view with the
+bundle as a filter on the `TASKS` column. The column head reads `REVIEW · N | ALL · M`, on Review by default:
+only the bundle's tasks, in the link's order, with `X approved · Y rejected · Z left` under the head. `ALL`
+shows every working task and hides the tallies. In both positions a bundle task carries `◆`, plus `✓` or `✕`
+once it has a verdict and `⚠` when it has no evidence. `[` / `]` walk the list as shown. With a bundle, the
+button reads `✓ approve → next` and approving moves to the next bundle task still without a verdict (wrapping
+past the end; it stays put when none is left); rejecting stays on the task. A `closed` task counts as approved.
+In-app links keep the `review` parameter, so the filter survives opening the full diff, a file or another task;
+the sidebar views drop it. With a bundle the column stays visible at 1100px and narrower, as a strip above the
+task. Without `?review=` the column and `[` / `]` behave as before.
 
 **Web navigation.** Every screen has a URL: `/list`, `/board`, `/graph`, `/insights` (keys `1`–`4`; `/` is the
 board), `/review` (`5`) lands on the selected — else first — reviewable task's `/tasks/<id>/diff`, and the task
@@ -347,11 +381,10 @@ and the top bar drops the workspace path and the button labels so a half-screen 
   bar (at its hunk) opens that file's diff in a modal over the task view, with the URL unchanged. Click a line
   to comment on it, or use `＋ comment on this file`. `⤢ full view` opens `/tasks/<id>/diff?file=<path>`, and
   `esc close` (or Esc) returns to the task view as it was.
-- **Evidence in the diff:** the full diff view lists `EVIDENCE` under the files and renders each image after
-  the file diff, with its comment cards and a `comment on the evidence…` box; those comments are stored at
-  `evidence:<id>`.
-- **Artifact view** (`/tasks/<id>/file`): every ARTIFACTS row opens its artifact as its own commentable view
-  (the thumbnail still opens the image viewer). The header reads `<id> / <path>` with a mode tag and
+- **Evidence is not in the diff:** the full diff view and the modal render no evidence; images live in the task
+  view's Evidence tab, and their comments are stored at `evidence:<id>`.
+- **Artifact view** (`/tasks/<id>/file`): a changed file (`view file` in the diff, or a file row in the Comments
+  tab) opens as its own commentable view. The header reads `<id> / <path>` with a mode tag and
   `N open · K ✓`; the right panel lists the artifact's comments with `＋ comment on file` for a whole-file
   comment. Three modes, as in the TUI:
   - `CODE` (`?path=<file>`): the file as highlighted code; click a line to comment at `path:line`.
@@ -399,8 +432,10 @@ Both are built in `packages/domain/src/review-record.ts` (`reviewTarget`, `revie
 the value back). `--web` hands the web URL to the system browser (`open` on macOS, `xdg-open` elsewhere) and
 prints it; it does not start `tk web`. `--json` prints
 `{ "ids": […], "source": "ids" | "ready-to-review", "web": <url|null>, "tui": <tk:// link|null> }` and opens
-nothing, with or without `--web`. Today both surfaces only carry the list — the TUI in its `reviewFilter` state,
-the web page in `state.reviewFilter` — and open on the first task; filtering the `TASKS` column by it is not built yet.
+nothing, with or without `--web`. The web page applies the list as the review filter on the task view's `TASKS` column (see
+"Review filter" under the web task view); the TUI carries it in its `reviewFilter` state and opens on the first task.
+The filter's pure rules — `reviewQueue`, `reviewTally`, `reviewTallyLine`, `reviewVerdictOf`, `nextToReview` — live
+beside the link builders in `packages/domain/src/review-record.ts` for both surfaces.
 
 `tk review <id>` opens tk's own diff component (`packages/review`, vendored from Hunk and rendered with
 OpenTUI) over the task's tk-derived diff — the task worktree's working tree against the pinned base, resolved

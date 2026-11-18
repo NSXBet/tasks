@@ -157,6 +157,67 @@ export const reviewTarget = (ids: readonly string[]): string | null => {
   return list.length === 1 ? `tk://diff/${first}` : `tk://task?${REVIEW_PARAM}=${formatReviewParam(list)}`;
 };
 
+/**
+ * Where a bundle task stands in a review: `approved`, `rejected`, or still `left`.
+ * Verdicts are per task and live in the task's status (spec R78). `closed` counts
+ * as approved — closing is what follows an approval (`tk close` after the verdict),
+ * so a bundle's tally does not fall back to "left" once its tasks are closed.
+ */
+export type ReviewVerdict = 'approved' | 'rejected' | 'left';
+
+export const reviewVerdictOf = (status: string): ReviewVerdict =>
+  status === 'approved' || status === 'closed' ? 'approved' : status === 'rejected' ? 'rejected' : 'left';
+
+/**
+ * The review filter's rows (spec R79, R80): the tasks of `ids`, in the list's
+ * order, picked from `issues`. Ids naming no task are skipped; duplicates keep
+ * their first place (as {@link reviewIds}).
+ */
+export const reviewQueue = <T extends { readonly id: string }>(ids: readonly string[], issues: readonly T[]): T[] => {
+  const byId = new Map<string, T>();
+  for (const issue of issues) if (!byId.has(issue.id)) byId.set(issue.id, issue);
+  const rows: T[] = [];
+  for (const id of reviewIds(ids)) { const issue = byId.get(id); if (issue !== undefined) rows.push(issue); }
+  return rows;
+};
+
+export interface ReviewTally {
+  readonly total: number;
+  readonly approved: number;
+  readonly rejected: number;
+  readonly left: number;
+}
+
+/** approved / rejected / left over a review's rows — the tallies shown while the review filter is on (spec R80). */
+export const reviewTally = (rows: readonly { readonly status: string }[]): ReviewTally => {
+  let approved = 0;
+  let rejected = 0;
+  for (const row of rows) {
+    const verdict = reviewVerdictOf(row.status);
+    if (verdict === 'approved') approved += 1;
+    else if (verdict === 'rejected') rejected += 1;
+  }
+  return { total: rows.length, approved, rejected, left: rows.length - approved - rejected };
+};
+
+/** `1 approved · 0 rejected · 2 left` — the tally line both surfaces print. */
+export const reviewTallyLine = (tally: ReviewTally): string => `${tally.approved} approved · ${tally.rejected} rejected · ${tally.left} left`;
+
+/**
+ * Where "approve" lands next (spec R92): the first row after `currentId` that is
+ * still left, wrapping to the top of `rows`; the current row itself never counts.
+ * Null when nothing else is left, or when `currentId` is not in `rows`.
+ */
+export const nextToReview = <T extends { readonly id: string; readonly status: string }>(rows: readonly T[], currentId: string): T | null => {
+  const at = rows.findIndex((row) => row.id === currentId);
+  if (at < 0) return null;
+  for (let step = 1; step < rows.length; step += 1) {
+    const row = rows[(at + step) % rows.length]!;
+    if (row.id !== currentId && reviewVerdictOf(row.status) === 'left') return row;
+  }
+  return null;
+};
+
 export interface CommentSummary {
   readonly total: number;
   /** open + sent: still needs an answer. */

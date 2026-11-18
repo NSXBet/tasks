@@ -342,7 +342,7 @@ window.DATA.taskAsPr = {
     { id: "R85", text: "The Diff tab renders the task's full diff in the main column — the same full diff view the modal expands to (R72)." },
     { id: "R86", text: "The Comments tab lists the task's one comment store — file, line and evidence comments, each with its location (R73)." },
     { id: "R87", text: "A task with no evidence shows a warning — on its row in the TASKS column and in place of the image in the Evidence tab." },
-    { id: "R88", text: "tab cycles the main-column tabs; h / l switch images in the Evidence tab." },
+    { id: "R88", amended: "2026-11-18", was: "tab cycles the main-column tabs; h / l switch images in the Evidence tab.", text: "tab cycles the main-column tabs in the TUI (the rail's tabs move to shift+tab); on the web the browser keeps tab for focus, so t cycles them there. h / l switch images in the Evidence tab. Inside the Diff tab the diff's own keys win — l line numbers, [ / ] hunks." },
     { id: "R89", text: "tk review takes zero, one or many ids; with more than one it opens the task view with the review filter on those ids." },
     { id: "R90", text: "tk review --web opens the same review in the web instead of the TUI." },
     { id: "R91", text: "tk review with no ids means every task in ready-to-review — unconfirmed default, taken until the user rules." },

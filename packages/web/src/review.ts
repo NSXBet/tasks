@@ -68,11 +68,11 @@ export interface ReviewPayload {
   /** Unified patch: worktree working tree vs base (live worktree) or base...branch; null when there is nothing to diff. */
   readonly patch: string | null;
   readonly patchError: string | null;
-  /** Blob evidence on the task (`tk attach --evidence`), rendered in the diff flow as comment targets (09-07, D-06). */
+  /** Blob evidence on the task (`tk attach --evidence`): the Evidence tab's images, each an `evidence:<id>` comment target (R74, R84). */
   readonly evidence: readonly ReviewEvidence[];
 }
 
-/** One blob attachment the diff flow shows as an `evidence:<id>` comment target. */
+/** One blob attachment shown as an `evidence:<id>` comment target (task view Evidence tab, artifact view). */
 export interface ReviewEvidence {
   readonly id: string;
   readonly name: string;
@@ -242,6 +242,8 @@ export interface TaskViewPayload {
   readonly changes: readonly ChangesRow[];
   readonly minimap: readonly MinimapBar[];
   readonly artifacts: ArtifactGroups;
+  /** The Evidence tab's items (R84): blob evidence in attachment order, each with its kind (mock | before | after | null). */
+  readonly evidence: readonly ReviewEvidence[];
   readonly sessions: readonly SessionRow[];
   readonly workspace: TaskViewWorkspace;
   readonly comments: { readonly counts: ReviewThreadCounts; readonly rows: readonly TaskViewCommentRow[] };
@@ -296,6 +298,7 @@ export const taskViewFor = async (
     changes: changesTree(stats, threads),
     minimap: minimapBars(stats),
     artifacts: artifactGroups(Array.isArray(issue.attachments) ? issue.attachments : [], stats, threads),
+    evidence: payload.evidence,
     sessions,
     workspace: { branch: payload.branch, base: payload.base, worktree, worktreeLabel: worktreeLabel(root, worktree), host: hostname(), dirty, pr: readPrRecord(metadataOf(issue)) },
     comments: { counts: reviewThreadCounts(threads), rows: threads.map(commentRow) },
