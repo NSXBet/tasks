@@ -88,7 +88,7 @@ Side actors:
 | `@tasks/review` | tk's review component (vendored Hunk slice): headless changeset/patch model, watch controller, OpenTUI diff view, comment lifecycle (`/lifecycle`) and task-view model (`/taskview`), task-store comment adapter | `packages/review/src/headless.ts`, `packages/review/src/watch.ts`, `packages/review/src/core/taskview/model.ts` |
 | `@tasks/rpc` | Wire protocol (`PROTOCOL_VERSION`, `VERBS_VERSION`), the verb table and the transport-agnostic dispatcher | `packages/rpc/src/protocol.ts`, `packages/rpc/src/verbs.ts`, `packages/rpc/src/dispatch.ts` |
 | `@tasks/daemon` | `tkd` per-workspace unix-socket daemon: RPC, `events.subscribe`, hosted web | `packages/daemon/src/server.ts`, `packages/daemon/src/client.ts` |
-| `@tasks/terminal-image` | Terminal image helper: CLI escapes (`terminalImageEscape`) and the TUI paint decision (`inlineImageMode` → `kitty` / `blocks` / `null` = `evidence:<id>` row; the TUI's `EvidenceImage` gates every evidence paint on it — detail pane, diff-view EVIDENCE entries and the artifact view's EVIDENCE mode) | `packages/terminal-image/src/index.ts`, `packages/tui/src/app/evidence-image.tsx` |
+| `@tasks/terminal-image` | Terminal image helper: CLI escapes (`terminalImageEscape`) and the TUI paint decision (`inlineImageMode` → `kitty` / `blocks` / `null` = `evidence:<id>` row; the TUI's `EvidenceImage` gates every evidence paint on it — detail pane, diff-view EVIDENCE entries and the artifact view's EVIDENCE mode). SVG evidence has no terminal encoding, so `rasterizeSvg` (`src/svg.ts`) turns it into PNG with a system rasterizer — `rsvg-convert`, else macOS `sips`; no npm dependency — before either path paints it: `tk show` via `rasterizeSvgImages`, the TUI via `paintableEvidence`. No rasterizer → the name plus `SVG_RASTER_HINT` | `packages/terminal-image/src/index.ts`, `packages/terminal-image/src/svg.ts`, `packages/tui/src/app/evidence-image.tsx` |
 
 ## Pattern Overview
 
@@ -206,7 +206,7 @@ The event wire has one writer path and one reader path; there is no daemon broke
 | `POST /api/rpc`, `GET /api/events?after=&kinds=` | RPC dispatcher and paged event-log reads — see [RPC API](#web-http-endpoints) |
 | `GET /api/board`, `GET /api/status`, `POST /api/open`, `POST /api/stop` | board payload, instance status, repoint to a workspace, stop |
 | `POST /api/issue`, `POST /api/issue/:id[/comment\|/claim\|/archive\|/unarchive\|/sprint-add\|/sprint-remove\|/detach-blob]`, `POST /api/sprint/start\|close` | board mutations (all through the verb table) |
-| `GET /api/issue/:id/blob/:ref` | evidence bytes |
+| `GET /api/issue/:id/blob/:ref` | evidence bytes with the stored mime, plus `BLOB_SECURITY_HEADERS` (`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` and `X-Content-Type-Options: nosniff`): the UI shows image evidence — SVG included — only through `<img>`, where script never runs, and the headers keep an SVG/HTML blob inert when its URL is opened directly |
 | `GET /api/review/:id` | branch-scoped review payload (patch, files, evidence) — live, or from the frozen snapshot |
 | `GET /api/review/:id/taskview` | the task view's one payload (changes, minimap, artifacts, sessions, workspace, comments) |
 | `GET\|PUT /api/review/:id/file?path=<p>[&side=base][&render=doc]` | read a worktree / base file (DOC blocks with `render=doc`); write a worktree file |

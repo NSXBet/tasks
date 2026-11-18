@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { IssueBlobAttachment } from "@tasks/domain";
-import { formatAttachments } from "../src/presentation.js";
+import { formatAttachments, rasterizeSvgImages } from "../src/presentation.js";
 import type { BlobContent } from "@tasks/surface";
 
 const pngBlob = (): BlobContent => ({ meta: { id: "ev-a90101", name: "dot.png", mime: "image/png", size: 4096, sha256: "a".repeat(64) }, bytes: Uint8Array.from([1, 2, 3, 4]) });
@@ -26,6 +26,51 @@ describe("formatAttachments", () => {
   it("shows the plain-list note only when image bytes were fetched", () => {
     const output = formatAttachments([evidence()]);
     expect(output).not.toContain("terminal lacks inline-image support");
+  });
+});
+
+describe("SVG evidence in tk show", () => {
+  const SVG = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><script>alert(1)</script></svg>');
+  const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 9, 9]);
+  const svgBlob = (): BlobContent => ({ meta: { id: "ev-c30303", name: "mock.svg", mime: "image/svg+xml", size: SVG.length, sha256: "c".repeat(64) }, bytes: SVG });
+  const svgEvidence = (): IssueBlobAttachment => ({ kind: "evidence", id: "ev-c30303", name: "mock.svg", mime: "image/svg+xml", size: SVG.length, sha256: "c".repeat(64), metadata: {}, wireUnknown: {} });
+  const kitty = { env: { KITTY_WINDOW_ID: "1" }, isTTY: true };
+  const iterm = { env: { TERM_PROGRAM: "iTerm.app" }, isTTY: true };
+  const plain = { env: {}, isTTY: true };
+  const b64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64");
+
+  it("rasterizes SVG blobs to PNG on an inline-image terminal and paints them through the kitty path", async () => {
+    const seen: Uint8Array[] = [];
+    const images = await rasterizeSvgImages(new Map([["ev-c30303", svgBlob()], ["ev-a90101", pngBlob()]]), { io: kitty, rasterize: async (bytes) => { seen.push(bytes); return PNG; } });
+    expect(seen).toEqual([SVG]); // only the SVG is rasterized
+    expect(images.get("ev-c30303")).toEqual({ meta: { ...svgBlob().meta, mime: "image/png" }, bytes: PNG });
+    expect(images.get("ev-a90101")).toEqual(pngBlob());
+    const output = formatAttachments([svgEvidence()], images, kitty);
+    expect(output).toContain("mock.svg (ev-c30303");
+    expect(output).toContain(`\x1b_Ga=T,f=100,t=d,q=1,m=0;${b64(PNG)}\x1b\\`);
+    expect(output).not.toContain("image/svg+xml");
+  });
+
+  it("does not rasterize when the terminal cannot show images; the fallback names the file and the reason", async () => {
+    const rasterize = async (): Promise<Uint8Array | null> => { throw new Error("must not rasterize"); };
+    for (const io of [plain, { ...kitty, isTTY: false }]) {
+      const images = await rasterizeSvgImages(new Map([["ev-c30303", svgBlob()]]), { io, rasterize });
+      const output = formatAttachments([svgEvidence()], images, io);
+      expect(output).toContain("mock.svg (ev-c30303");
+      expect(output).toContain("(image/svg+xml; terminal lacks inline-image support)");
+    }
+  });
+
+  it("an inline-image terminal with no rasterizer gets a hint, and never the raw SVG bytes", async () => {
+    for (const io of [kitty, iterm]) {
+      const images = await rasterizeSvgImages(new Map([["ev-c30303", svgBlob()]]), { io, rasterize: async () => null });
+      const output = formatAttachments([svgEvidence()], images, io);
+      expect(output).toContain("mock.svg (ev-c30303");
+      expect(output).toContain("(image/svg+xml; no SVG rasterizer — install librsvg (rsvg-convert), or open it in tk web)");
+      expect(output).not.toContain("\x1b]1337");
+      expect(output).not.toContain("\x1b_G");
+      expect(output).not.toContain(b64(SVG));
+    }
   });
 });
 

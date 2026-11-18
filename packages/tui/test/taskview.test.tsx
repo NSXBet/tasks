@@ -5,6 +5,8 @@ import { taskStoreCommentStore } from "@tasks/review";
 import { App } from "../src/app/App.js";
 import { openTuiStore } from "../src/store.js";
 import { inlineImageMode } from "@tasks/terminal-image";
+import { NativeImage } from "@opentui/core";
+import { paintableEvidence, svgFallbackLine } from "../src/app/evidence-image.js";
 import { LIVE_LINE, RAIL_TAB_ROW } from "../src/app/task.js";
 import { MODAL_EXPAND_HINT } from "../src/app/diff.js";
 import { cleanupFixtures, gitIn, scratchDir, slotsFor, tk, tkPlain, write, repoWithWork, repoWithIssue } from "./fixtures.js";
@@ -254,6 +256,32 @@ describe("tui diff modal and evidence (09-04)", () => {
       await store.close();
     }
   }, 40000);
+
+  test("EvidenceImage: SVG evidence is rasterized to PNG before paint; no rasterizer → hint row; off a TTY → untouched", async () => {
+    const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 120"><script>throw 1</script><rect width="320" height="120" fill="#2f6fed"/></svg>');
+    const svg = { meta: { id: "ev-c30303", name: "mock.svg", mime: "image/svg+xml", size: svgBytes.length, sha256: "c".repeat(64) }, bytes: svgBytes };
+    const png = { meta: { ...svg.meta, id: "ev-a90101", name: "shot.png", mime: "image/png" }, bytes: PNG_1X1 };
+    const never = async (): Promise<Uint8Array | null> => { throw new Error("must not rasterize"); };
+
+    // Rasterized: the PNG bytes ride under the stored meta, and stay an inline image.
+    const painted = await paintableEvidence(svg, { isTTY: true, rasterize: async (bytes) => { expect(bytes).toBe(svgBytes); return PNG_1X1; } });
+    expect(painted).toEqual({ content: { meta: svg.meta, bytes: PNG_1X1 }, svgUnrendered: false });
+    expect(inlineImageMode({ mime: painted.content.meta.mime, isTTY: true, kittyGraphics: false })).toBe("blocks");
+    // No rasterizer: flagged, so the component shows the hint row instead of decoding markup.
+    expect(await paintableEvidence(svg, { isTTY: true, rasterize: async () => null })).toEqual({ content: svg, svgUnrendered: true });
+    expect(svgFallbackLine("mock.svg", "image/svg+xml")).toBe("   ▣ mock.svg (image/svg+xml; no SVG rasterizer — install librsvg (rsvg-convert), or open it in tk web)");
+    // Nothing paints off a TTY, and bitmaps never go near the rasterizer.
+    expect(await paintableEvidence(svg, { isTTY: false, rasterize: never })).toEqual({ content: svg, svgUnrendered: false });
+    expect(await paintableEvidence(png, { isTTY: true, rasterize: never })).toEqual({ content: png, svgUnrendered: false });
+
+    // End to end with this machine's rasterizer: the result is a bitmap OpenTUI's decoder accepts.
+    const real = await paintableEvidence(svg, { isTTY: true });
+    if (real.svgUnrendered) { console.warn("skipped: no SVG rasterizer on this machine"); return; }
+    const decoded = NativeImage.decode(real.content.bytes);
+    expect([decoded.width, decoded.height]).toEqual([320, 120]);
+    decoded.dispose();
+    expect(() => NativeImage.decode(svgBytes)).toThrow(); // why the rasterization is needed at all
+  });
 
   test("EvidenceImage: the detail pane keeps its attachment rows; no inline mode off a TTY", async () => {
     expect(inlineImageMode({ mime: "image/png", isTTY: false, kittyGraphics: false })).toBeNull();
