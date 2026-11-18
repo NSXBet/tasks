@@ -103,6 +103,20 @@ export class PortBusyError extends Error {
   }
 }
 
+/**
+ * Evidence blobs are agent-written bytes served from the app's own origin, and
+ * an SVG (or HTML) blob is an active document when its URL is opened directly.
+ * The UI only ever shows them through `<img>` (where browsers never run SVG
+ * script); these headers close the direct-navigation hole: `sandbox` gives the
+ * document an opaque origin with scripts disabled, `default-src 'none'` blocks
+ * every subresource and script (inline styles stay, SVG mocks need them), and
+ * `nosniff` stops the stored mime from being second-guessed.
+ */
+export const BLOB_SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  "x-content-type-options": "nosniff",
+};
+
 export const startWebServer = async (options: WebServerOptions): Promise<WebServer> => {
   // The served workspace is mutable: POST /api/open repoints the whole
   // surface (dispatch root, review threads, worktree watchers) at another
@@ -486,7 +500,7 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
         if (!outcome.ok) return json({ error: outcome.error }, 500);
         const content = outcome.value;
         if (content === null) return json({ error: { kind: "runtime", message: `no stored blob for ${ref}` } }, 404);
-        return new Response(content.bytes as unknown as BodyInit, { headers: { "content-type": content.meta.mime, "cache-control": "no-store" } });
+        return new Response(content.bytes as unknown as BodyInit, { headers: { "content-type": content.meta.mime, "cache-control": "no-store", ...BLOB_SECURITY_HEADERS } });
       }
       const issueMatch = /^\/api\/issue\/([^/]+)(\/[a-z-]+)?$/.exec(url.pathname);
       if (request.method === "POST" && issueMatch !== null) {
