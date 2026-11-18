@@ -78,6 +78,7 @@ order: 4
 
 **Production:**
 - Self-contained single-binary `tk` (no Bun required at runtime) for linux/darwin on arm64/x64, published as GitHub Release assets with `checksums.txt` (sha256). Consumers install via `install.sh` (curl/wget + shasum) or Homebrew (`nsxbet/tap/tasks`); `tk update` (in `packages/cli/src/update.ts`) self-updates from GitHub Releases or shells out to `brew upgrade`.
+- Optional: an SVG rasterizer for SVG evidence in `tk show` and the TUI — `rsvg-convert` (librsvg: `brew install librsvg`, `apt-get install -y librsvg2-bin`), or `sips`, which ships with macOS. It is spawned as a system tool (`packages/terminal-image/src/svg.ts`), not bundled; without one, SVG evidence shows its name and a hint instead of an image. The web review needs none.
 - The web UI (`tk web`) runs wherever Bun runs; it binds a local port (default via `WEB_DEFAULT_PORT` in `packages/surface/src/runtime.ts`) and coordinates single-instance/port-busy behavior through a runtime registry on disk (`packages/surface/src/runtime.ts`).
 
 ---

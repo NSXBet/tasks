@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NativeImage } from "@opentui/core";
 import { useRenderer } from "@opentui/react";
-import { inlineImageMode } from "@tasks/terminal-image";
+import { inlineImageMode, isSvgMime, rasterizeSvg, SVG_RASTER_HINT } from "@tasks/terminal-image";
 import type { BlobContent } from "@tasks/surface";
 import { useApp } from "./context.js";
 import { colors } from "../theme.js";
@@ -16,6 +16,30 @@ const CaptionRow = ({ refId, name, comments }: { readonly refId: string; readonl
     <span fg={comments > 0 ? colors.accent : colors.dim}>{`💬 ${comments}`}</span>
   </text>
 );
+
+/** Evidence bytes as they will paint: SVG is swapped for its PNG rasterization (the meta keeps the stored mime). */
+export interface PaintableEvidence {
+  readonly content: BlobContent;
+  /** An SVG no rasterizer on this machine could turn into a bitmap: show the hint row, never hand the markup to the decoder. */
+  readonly svgUnrendered: boolean;
+}
+
+/**
+ * OpenTUI's decoder takes bitmaps only, so SVG evidence is rasterized
+ * (`@tasks/terminal-image` `rasterizeSvg`) before it reaches `<image>`. Off a
+ * TTY nothing paints, so nothing is rasterized.
+ */
+export const paintableEvidence = async (
+  content: BlobContent,
+  deps: { readonly isTTY: boolean; readonly rasterize?: (bytes: Uint8Array) => Promise<Uint8Array | null> },
+): Promise<PaintableEvidence> => {
+  if (!deps.isTTY || !isSvgMime(content.meta.mime)) return { content, svgUnrendered: false };
+  const png = await (deps.rasterize ?? ((bytes: Uint8Array) => rasterizeSvg(bytes)))(content.bytes);
+  return png === null ? { content, svgUnrendered: true } : { content: { meta: content.meta, bytes: png }, svgUnrendered: false };
+};
+
+/** `▣ <name> (image/svg+xml; <hint>)` — the row an SVG gets when it cannot be rasterized here. */
+export const svgFallbackLine = (name: string, mime: string): string => `   ▣ ${name} (${mime}; ${SVG_RASTER_HINT})`;
 
 /**
  * One evidence image, fetched through the surface. Loading → pending mark;
@@ -41,6 +65,9 @@ const CaptionRow = ({ refId, name, comments }: { readonly refId: string; readonl
  * silently dropped), the original bytes go to `protocol="auto"` so the native
  * kitty path down- or upscales into the fitted box itself — the blocks
  * prescale (2 vertical px per cell) would waste that resolution.
+ *
+ * SVG evidence goes through `paintableEvidence` first and then paints like any
+ * PNG; without a rasterizer it shows `svgFallbackLine` above the caption row.
  */
 export const EvidenceImage = ({ issueId, refId, maxCellWidth, caption }: {
   readonly issueId: string;
@@ -56,6 +83,7 @@ export const EvidenceImage = ({ issueId, refId, maxCellWidth, caption }: {
   const [content, setContent] = useState<BlobContent | null | "loading">("loading");
   const [scaled, setScaled] = useState<NativeImage | null>(null);
   const [decodeFailed, setDecodeFailed] = useState(false);
+  const [svgUnrendered, setSvgUnrendered] = useState(false);
   // Holds the image handed to <image>; the renderable retains it independently,
   // so our dispose only drops the component's reference.
   const owned = useRef<NativeImage | null>(null);
@@ -64,7 +92,13 @@ export const EvidenceImage = ({ issueId, refId, maxCellWidth, caption }: {
     let alive = true;
     void state.store.surface
       .evidenceRead(issueId, `evidence:${refId}`)
-      .then((outcome) => { if (alive) setContent(outcome.ok ? outcome.value : null); });
+      .then(async (outcome) => {
+        const loaded = outcome.ok ? outcome.value : null;
+        const paintable = loaded === null ? null : await paintableEvidence(loaded, { isTTY: Boolean(process.stdout.isTTY) });
+        if (!alive) return;
+        setSvgUnrendered(paintable?.svgUnrendered ?? false);
+        setContent(paintable?.content ?? null);
+      });
     return () => { alive = false; };
   }, [state.store.surface, issueId, refId]);
 
@@ -76,7 +110,7 @@ export const EvidenceImage = ({ issueId, refId, maxCellWidth, caption }: {
     owned.current?.dispose();
     owned.current = null;
     // T-09-07: decode only what will paint; a null mode never touches the decoder.
-    if (content === "loading" || content === null || mode === null) { setScaled(null); return; }
+    if (content === "loading" || content === null || mode === null || svgUnrendered) { setScaled(null); return; }
     setDecodeFailed(false);
     try {
       const source = NativeImage.decode(content.bytes);
@@ -89,7 +123,7 @@ export const EvidenceImage = ({ issueId, refId, maxCellWidth, caption }: {
       setDecodeFailed(true);
       setScaled(null);
     }
-  }, [content, mode, state.imageSize.width, state.imageSize.height, maxCellWidth]);
+  }, [content, mode, svgUnrendered, state.imageSize.width, state.imageSize.height, maxCellWidth]);
   useEffect(() => () => { owned.current?.dispose(); owned.current = null; }, []);
 
   const withCaption = (node: ReactNode, name: string) => caption === undefined ? node : (
@@ -103,6 +137,7 @@ export const EvidenceImage = ({ issueId, refId, maxCellWidth, caption }: {
   if (content === null) return <text fg={colors.red} content={`   ▣ ${refId} (missing bytes)`} />;
   const { name } = content.meta;
   if (!content.meta.mime.startsWith("image/")) return withCaption(<text fg={colors.dim} content={`   ▣ ${name} (${content.meta.mime})`} />, name);
+  if (mode !== null && svgUnrendered) return withCaption(<text fg={colors.dim} content={svgFallbackLine(name, content.meta.mime)} />, name);
   // fill + the exact fitted cell size keeps the pre-scaled source 1:1 (fill uses
   // the box size directly; fit would re-derive the grid from a cellAspectRatio).
   if (mode !== null && scaled !== null) {

@@ -1,6 +1,6 @@
 import { writeSync } from "node:fs";
 import { exit } from "node:process";
-import { terminalImageEscape } from "@tasks/terminal-image";
+import { isSvgMime, rasterizeSvg, SVG_RASTER_HINT, terminalImageEscape, terminalImageKind, type TerminalImageIO } from "@tasks/terminal-image";
 import type { Agent, Issue, IssueAttachment, IssuePathAttachment, Metadata, Run } from "@tasks/domain";
 import { agentLine, commentSummary, commentsLine, isBlobAttachment, prLine, readPrRecord, reviewDoors, statCardLine, type ChangesView, type PrRecord, type ReviewDoors } from "@tasks/domain";
 import type { ActivityRow, BlobContent, ChangesetPayload, InboxEntry, LeaseRow, ReviewCommentCard, ReviewCommentCounts, RuntimeRow } from "@tasks/surface";
@@ -176,7 +176,28 @@ function formatSection(title: string, body: string): string {
 const kB = (bytes: number): string => `${(bytes / 1024).toFixed(1)} kB`;
 
 /** ATTACHMENTS lists path refs; EVIDENCES lists ingested blobs (evidence kind first), images inlined when bytes were provided. */
-export function formatAttachments(attachments: readonly IssueAttachment[], images: ReadonlyMap<string, BlobContent> = new Map()): string {
+/**
+ * SVG evidence has no terminal encoding, so on an inline-image terminal each
+ * SVG blob is swapped for its PNG rasterization (mime `image/png`) before
+ * `formatAttachments` paints it. Blobs that cannot be rasterized keep their
+ * SVG bytes and render as the name-plus-hint fallback. Elsewhere (pipes, plain
+ * terminals) nothing is rasterized: there is nothing to paint.
+ */
+export const rasterizeSvgImages = async (
+  images: ReadonlyMap<string, BlobContent>,
+  deps: { readonly io?: TerminalImageIO; readonly rasterize?: (bytes: Uint8Array) => Promise<Uint8Array | null> } = {},
+): Promise<ReadonlyMap<string, BlobContent>> => {
+  if (terminalImageKind(deps.io ?? { env: process.env, isTTY: Boolean(process.stdout.isTTY) }) === null) return images;
+  const rasterize = deps.rasterize ?? ((bytes: Uint8Array) => rasterizeSvg(bytes));
+  const out = new Map<string, BlobContent>();
+  for (const [id, content] of images) {
+    const png = isSvgMime(content.meta.mime) ? await rasterize(content.bytes) : null;
+    out.set(id, png === null ? content : { meta: { ...content.meta, mime: "image/png" }, bytes: png });
+  }
+  return out;
+};
+
+export function formatAttachments(attachments: readonly IssueAttachment[], images: ReadonlyMap<string, BlobContent> = new Map(), io?: TerminalImageIO): string {
   const paths = attachments.filter((attachment): attachment is IssuePathAttachment => !isBlobAttachment(attachment));
   const blobs = attachments.filter(isBlobAttachment);
   const evidences = blobs.filter((blob) => blob.kind === "evidence");
@@ -189,8 +210,12 @@ export function formatAttachments(attachments: readonly IssueAttachment[], image
     evidenceLines.push(blobLine(blob));
     const content = images.get(blob.id);
     if (content !== undefined && content.meta.mime.startsWith("image/")) {
-      const escape = terminalImageEscape({ bytes: content.bytes, name: content.meta.name, mime: content.meta.mime });
-      if (escape === null) evidenceLines.push(dim(`  (${content.meta.mime}; terminal lacks inline-image support)`));
+      // Raw SVG never reaches the terminal: it is either rasterized upstream
+      // (`rasterizeSvgImages`) or shown as a hint.
+      const svg = isSvgMime(content.meta.mime);
+      const escape = svg ? null : terminalImageEscape({ bytes: content.bytes, name: content.meta.name, mime: content.meta.mime }, io);
+      const capable = terminalImageKind(io ?? { env: process.env, isTTY: Boolean(process.stdout.isTTY) }) !== null;
+      if (escape === null) evidenceLines.push(dim(`  (${content.meta.mime}; ${svg && capable ? SVG_RASTER_HINT : "terminal lacks inline-image support"})`));
       else evidenceLines.push(escape);
     }
   }

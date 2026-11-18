@@ -61,11 +61,11 @@ No `TODO`/`FIXME`/`HACK`/`XXX` markers exist in `packages/` (verified by grep), 
 - Current mitigation: Instance model checks and `PortBusyError` prevent port confusion, not access control; `unregisterRuntime` cleanup only tidies registry state.
 - Recommendations: Bind `127.0.0.1` explicitly (add a `--host` escape hatch for the rare LAN-share case); reject requests whose `Host`/`Origin` is not the bound host for state-changing methods.
 
-**Blob responses served with stored mime, no hardening headers:**
-- Risk: Blob bytes are served back with the stored `mime` from metadata and no `X-Content-Type-Options: nosniff`/CSP. A stored `text/html` blob navigated directly executes script in the board's origin.
-- Files: `packages/web/src/server.ts` (blob endpoint), `packages/web/src/main.ts`
-- Current mitigation: Inline rendering in `app.html` restricts to image mimes, and HTML interpolation escapes via `esc()`.
-- Recommendations: Add `nosniff`, `Content-Security-Policy` and `Content-Disposition: inline; filename=...` (or `attachment` for non-image mimes) on blob routes.
+**Blob responses served with stored mime (hardened, tasks-dqir):**
+- Risk: Blob bytes are served back with the stored `mime` from metadata. Without hardening, a stored `image/svg+xml` or `text/html` blob navigated directly executes script in the board's origin.
+- Files: `packages/web/src/server.ts` (blob endpoint, `BLOB_SECURITY_HEADERS`)
+- Current mitigation: the blob route sends `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` and `X-Content-Type-Options: nosniff`, so a directly opened blob runs no script and has an opaque origin; the UI renders image evidence (SVG included) only through `<img>`, and HTML interpolation escapes via `esc()`. Covered by `packages/web/test/taskview.test.ts`.
+- Recommendations: Consider `Content-Disposition: attachment` for non-image mimes.
 
 **Positive notes (do not regress):**
 - Hook installers refuse to follow symlinks and check managed content before rewriting (`packages/cli/src/hooks.ts:351+`).

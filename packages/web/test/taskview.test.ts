@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { renderDocBlocks, worktreeLabel } from "../src/review";
-import { startWebServer } from "../src/server";
+import { BLOB_SECURITY_HEADERS, startWebServer } from "../src/server";
 
 const executable = join(import.meta.dir, "../../cli/src/tk.ts");
 const dirs: string[] = [];
@@ -168,6 +168,49 @@ describe("diff modal + evidence in the diff flow (09-07)", () => {
       const html = await (await fetch(`${server.url}/tasks/abc`)).text();
       expect(html).toContain('id="diffModal"');
       expect(html).toContain('mode: "modal"');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("SVG evidence is an <img> target, never inlined markup; the blob URL is sandboxed against script execution", async () => {
+    const { repo, id } = fixture();
+    const mock = join(repo, "mock.svg");
+    const marker = "SVG_SCRIPT_MARKER";
+    writeFileSync(mock, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" onload="window.${marker}=1"><script>window.${marker}=2</script><rect width="10" height="10"/></svg>`);
+    tk(repo, ["attach", id, "--evidence", mock]);
+    const evidenceId = tk<{ attachments: { id?: string; kind?: string }[] }[]>(repo, ["show", id])[0]!.attachments.find((a) => a.kind === "evidence")!.id!;
+    const server = await startWebServer({ root: repo, port: 0 });
+    try {
+      // The review and task-view payloads carry id + name + mime only: the client has no markup to inline.
+      const reviewText = await (await fetch(`${server.url}/api/review/${id}`)).text();
+      expect((JSON.parse(reviewText) as { evidence: unknown }).evidence).toEqual([{ id: evidenceId, name: "mock.svg", mime: "image/svg+xml" }]);
+      expect(reviewText).not.toContain(marker);
+      expect(reviewText).not.toContain("<script");
+      const viewText = await (await fetch(`${server.url}/api/review/${id}/taskview`)).text();
+      expect(viewText).not.toContain(marker);
+
+      // The bytes themselves: stored mime, nosniff, and a CSP that disables script even on direct navigation.
+      const blob = await fetch(`${server.url}/api/issue/${id}/blob/${evidenceId}`);
+      expect(blob.status).toBe(200);
+      expect(blob.headers.get("content-type")).toBe("image/svg+xml");
+      expect(blob.headers.get("x-content-type-options")).toBe("nosniff");
+      const csp = blob.headers.get("content-security-policy") ?? "";
+      expect(csp).toBe(BLOB_SECURITY_HEADERS["content-security-policy"]!);
+      const directives = csp.split(";").map((part) => part.trim());
+      expect(directives).toContain("default-src 'none'");
+      expect(directives).toContain("sandbox"); // bare sandbox: no allow-scripts, opaque origin
+      expect(csp).not.toContain("script-src");
+      expect(csp).not.toContain("allow-scripts");
+      expect(await blob.text()).toContain(marker); // served verbatim — safety is the headers + <img>, not rewriting
+
+      // The island paints image evidence through <img src=blob URL> and has no raw-HTML sink for it.
+      const island = readFileSync(join(import.meta.dir, "../src/client/review-island.tsx"), "utf8");
+      expect(island.match(/src=\{`\/api\/issue\/\$\{enc\}\/blob\/\$\{encodeURIComponent\(item\.id\)\}`\}/g)?.length).toBe(2);
+      // The one raw-HTML sink is the rendered worktree doc (`block.html`), which evidence never feeds.
+      expect(island.match(/dangerouslySetInnerHTML=\{\{ __html: ([^}]*) \}\}/g)).toEqual(["dangerouslySetInnerHTML={{ __html: block.html }}"]);
+      expect(island).not.toContain("<object");
+      expect(island).not.toContain("<embed");
     } finally {
       await server.close();
     }

@@ -68,3 +68,6 @@ export const inlineImageMode = (input: { mime: string; isTTY: boolean; kittyGrap
 	if (!input.isTTY || !input.mime.trim().toLowerCase().startsWith("image/")) return null;
 	return input.kittyGraphics ? "kitty" : "blocks";
 };
+
+export { isSvgMime, rasterizeSvg, svgRasterWidth, SVG_RASTER_HINT } from "./svg.js";
+export type { SvgCommandResult, SvgCommandRunner, SvgRasterIO } from "./svg.js";
