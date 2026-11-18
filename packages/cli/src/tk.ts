@@ -5,7 +5,7 @@ import { cwd, exit, stdin } from "node:process";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { findBeadsWorkspace, inferPrefix, migrateBeadsJsonl, resolveBeadsJsonl, searchPath, type MigrationSummary } from "@tasks/beads";
-import { AgentAccessSchema, AgentModeSchema, AgentSchema, RunSchema, RunStateSchema, agentId, agentName, agentSlug, dependencyTarget, isBlobAttachment, issueDescription, issueFromBdWire, issueId, issuePriority, issueTitle, issueToBdWire, runId, parseEvidenceKind, evidenceKindProblem, reviewDoors, readReportStat, readPrRecord, detectHarness, SprintSchema, type PrRecord, sprintSlug, sprintToBdWire, type Agent, type AgentAccess, type AgentMode, type Issue, type IssueAttachment, type IssueId, type IssuePathAttachment, type Metadata, type Run, type Sprint } from "@tasks/domain";
+import { AgentAccessSchema, AgentModeSchema, AgentSchema, RunSchema, RunStateSchema, agentId, agentName, agentSlug, dependencyTarget, isBlobAttachment, issueDescription, issueFromBdWire, issueId, issuePriority, issueTitle, issueToBdWire, runId, reviewDoors, readReportStat, readPrRecord, detectHarness, SprintSchema, type PrRecord, sprintSlug, sprintToBdWire, type Agent, type AgentAccess, type AgentMode, type Issue, type IssueAttachment, type IssueId, type IssuePathAttachment, type Metadata, type Run, type Sprint } from "@tasks/domain";
 import { applyRunSideEffects, canonicalTimestampCodec, err, isActiveRunState, nextRunId, ok, type IssueUnitOfWork, type Result } from "@tasks/application";
 import { DEFAULT_STORAGE, describeStorage, openEphemeralScratch, openStorage, readWorkspaceConfig, resolveStorageConfig, writeWorkspaceConfig, type StorageAdapter, type StorageConfig, type WorkspaceConfig } from "@tasks/workspace";
 import { booleanFlag, directory, parseArgs, stringFlag, ArgumentParseError, type ParsedArgs } from "./args.js";
@@ -27,6 +27,7 @@ import { runCodexHook, runCursorHook } from "./agent-hooks.js";
 import { runSelfUpdate, UPDATER_HELP } from "./update.js";
 import { runSkill } from "./skill.js";
 import { runOnboard } from "./onboard.js";
+import { evidenceKindProblem, parseEvidenceKind } from "@tasks/domain";
 
 /** bd-style collision-resistant issue IDs: <prefix>-<base36 hash>, short like bd (bd-0t0, bd-45g). */
 const generateId = (): string => randomBytes(6).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "x");
