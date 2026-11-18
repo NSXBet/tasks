@@ -107,7 +107,27 @@
       two doors into review. The agent line renders from the harness registry — omp first, codex and cursor
       next; adding a harness type is an entry, not a patch. Every surface that shows a task carries the same
       two doors. The agent supplies nothing — there is no file list to hand over.
-      <span class="text-[#41505f]">R02 · R04 · R05 · R07 · R08 · R09 · R10 · R16 · R50 · R51</span>
+      tk web is assumed always running and serves one workspace at a time, so the web door — like every web link tk emits —
+      carries the workspace folder; opening it switches the web to that workspace (tasks-8ccf — the URL shape is not decided).
+      <span class="text-[#41505f]">R02 · R04 · R05 · R07 · R08 · R09 · R10 · R16 · R50 · R51 · R93 · R94</span>
+    </p>
+
+    <h3 class="mt-8 text-[13.5px] font-bold">The handoff line — how an agent says “done”</h3>
+    <div class="term mt-3 max-w-[720px]">
+      <div class="bar"><span class="dot bg-[#f85149]"></span><span class="dot bg-[#d29922]"></span><span class="dot bg-[#3fb950]"></span><span class="ml-3 text-[10px] text-[#7c8b99]">platform-api — zsh · session a1b2c3d4</span></div>
+      <div class="px-5 py-4 text-[12.5px] leading-[1.7] whitespace-pre"><span class="text-[#7c8b99]">$</span> tk finish TK-142 --session a1b2c3d4
+
+  <span class="text-[#3ddc97]">● ready-to-review</span>  TK-142  3 commits · <span class="text-[#3fb950]">+38</span> <span class="text-[#f85149]">−12</span> · 3 files   <span class="text-[#58a6ff]">changes ↗</span>
+
+  <span class="text-[#58a6ff] underline">done, tasks to review → tk review TK-140 TK-141 TK-142</span>
+  <span class="text-[#41505f]">[done, tasks to review → tk review TK-140 TK-141 TK-142](&lt;web link · carries the workspace&gt;)</span></div>
+    </div>
+    <p class="mt-3 text-[12px] leading-6 text-[#7c8b99] max-w-[720px]">
+      The agent ends with one line and relays it unchanged — <code class="text-[#3ddc97]">tk finish</code> prints it as a markdown link,
+      so the text is a click into the web. It is cumulative per session: TK-140 and TK-141 finished earlier in the same session, so the line names all three —
+      every task this session has in ready-to-review. The ids are the bundle: no bundle entity, verdicts stay per task.
+      The link opens the task view with the TASKS column filtered to those ids (§2). The stat card above it is unchanged (§12).
+      <span class="text-[#41505f]">R75 · R76 · R77 · R78 · R80 · R93 · R94</span>
     </p>
   </section>
 
@@ -117,15 +137,16 @@
     <h2 class="mt-2 text-xl font-bold">Designed on the record, built twice</h2>
     <p class="mt-2 text-[12px] leading-6 text-[#7c8b99] max-w-[760px]">
       Around the record: three views, each rendered below as it lands in the web and the TUI.
-      Left: the working tasks. Middle: the task, front and center — artifacts as the main column, sessions in the side rail.
-      The worktree stays visible even on narrow views; changes opens the diff modal; the full diff view adds evidence images.
+      Left: the working tasks — filterable, and “review” is one of its filters. Middle: the task, front and center —
+      the main column tabbed Evidence | Diff | Comments, opening on Evidence; sessions in the side rail, which keeps its own tabs.
+      The worktree stays visible even on narrow views; changes opens the diff modal; evidence images live in the Evidence tab.
       Every file commentable, line by line or whole file, like GitHub.
     </p>
   </section>
 
   <!-- ========== VIEW 1: TASK VIEW ========== -->
   <figure class="mb-14">
-    <figcaption class="mb-3 text-[11px] tracking-widest text-[#7c8b99]">VIEW 1 · TASK VIEW — description front and center · artifacts in the main column · sessions in the side rail · changes opens the diff modal · narrow view keeps the worktree <span class="text-[#41505f]">R33 R34 R35 R36 R67 R68 R69 R70</span></figcaption>
+    <figcaption class="mb-3 text-[11px] tracking-widest text-[#7c8b99]">VIEW 1 · TASK VIEW — opened from the handoff link · TASKS column under the review filter · description front and center · main column tabbed Evidence | Diff | Comments, opening on Evidence · sessions in the side rail · changes opens the diff modal · narrow view keeps the worktree <span class="text-[#41505f]">R33 R34 R35 R36 R67 R68 R69 R70 R79–R88 R92</span></figcaption>
     <div class="panel rounded-xl overflow-hidden relative">
       <!-- titlebar -->
       <div class="flex items-center gap-3 px-4 h-10 border-b border-[#1d2833] text-[11px]">
@@ -133,19 +154,26 @@
         <span class="text-[#41505f]">/</span><span>TK-142</span>
         <span class="pill pill-open ml-2">● ready-to-review</span>
         <span class="pill">c comment · q quit</span>
+        <span class="pill">tab main tabs · h/l image · [ ] task</span>
         <span class="pill ml-auto">TUI ⇄ WEB</span>
       </div>
       <div class="grid grid-cols-[210px_1fr_248px] min-h-[340px]">
         <!-- left: working tasks -->
         <div class="border-r border-[#1d2833] py-3 text-[11.5px]">
-          <div class="px-4 pb-2 text-[10px] tracking-widest text-[#7c8b99]">TASKS</div>
-          <div class="px-4 py-1.5 text-[#9fb0bf] flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-[#3fb950]"></span>auth refactor</div>
-          <div class="px-4 py-1.5 text-[#9fb0bf] flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-[#d29922]"></span>api limiting</div>
-          <div class="px-4 py-1.5 text-[#9fb0bf] flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-[#7c8b99]"></span>dashboard</div>
-          <div class="px-4 py-1.5 bg-[#141b24] text-[#d7e1ea] font-bold border-l-2 border-[#3ddc97] flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-[#58a6ff]"></span>uploader retries</div>
-          <div class="px-4 py-1.5 text-[#9fb0bf] flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-[#7c8b99]"></span>flaky tests triage</div>
-          <div class="px-4 py-1.5 text-[#9fb0bf] flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-[#7c8b99]"></span>docs pass</div>
-          <div class="px-4 pt-3 text-[10px] text-[#41505f]">…the task list tk already has (kanban)</div>
+          <div class="px-4 pb-2 flex items-center gap-1.5 text-[10px] tracking-widest text-[#7c8b99]">TASKS
+            <span id="tasks-filter" class="ml-auto flex gap-1 text-[9px] tracking-normal">
+              <button data-filter="review" class="tasks-filter pill pill-open">REVIEW · 3</button>
+              <button data-filter="all" class="tasks-filter pill">ALL</button>
+            </span>
+          </div>
+          <div class="tasks-tally px-4 pb-2 text-[9.5px] text-[#7c8b99]"><span class="text-[#3fb950]">1 approved</span> · <span class="text-[#f85149]">0 rejected</span> · <span class="text-[#d7e1ea]">2 left</span></div>
+          <div class="px-4 py-1.5 text-[#9fb0bf] flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-[#3fb950]"></span>auth refactor<span class="ml-auto text-[9.5px] text-[#3fb950]" title="in the bundle · approved">◆ ✓</span></div>
+          <div class="tasks-all-only hidden px-4 py-1.5 text-[#9fb0bf] flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-[#d29922]"></span>api limiting</div>
+          <div class="tasks-all-only hidden px-4 py-1.5 text-[#9fb0bf] flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-[#7c8b99]"></span>dashboard</div>
+          <div class="px-4 py-1.5 bg-[#141b24] text-[#d7e1ea] font-bold border-l-2 border-[#3ddc97] flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-[#58a6ff]"></span>uploader retries<span class="ml-auto text-[9.5px] font-normal text-[#3ddc97]" title="in the bundle">◆</span></div>
+          <div class="tasks-all-only hidden px-4 py-1.5 text-[#9fb0bf] flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-[#7c8b99]"></span>flaky tests triage</div>
+          <div class="px-4 py-1.5 text-[#9fb0bf] flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-[#7c8b99]"></span>docs pass<span class="ml-auto text-[9.5px] text-[#d29922]" title="in the bundle · no evidence">◆ ⚠</span></div>
+          <div class="px-4 pt-3 text-[10px] leading-5 text-[#41505f]">…the task list tk already has (kanban) · review is one filter on it: only the bundle's ids, tallies while on · all keeps the bundle marked ◆ · <span class="text-[#d29922]">⚠</span> no evidence · [ ] steps the filtered list · approve → next</div>
         </div>
         <!-- center: task front and center -->
         <div class="py-5 px-6">
@@ -158,27 +186,65 @@
             <button class="px-3 h-7 rounded-md bg-[#12332a] border border-[#1f6b52] text-[10.5px] text-[#3ddc97]">◧ open diff</button>
             <span class="text-[9.5px] text-[#41505f] self-center ml-1">ready-to-review — work already begun, no start-work button · opens the diff modal</span>
           </div>
-          <!-- artifacts: the main column -->
+          <!-- main column: tabbed Evidence | Diff | Comments — the main column's tabs, not the rail's (R67 R83) -->
           <div class="mt-6 max-w-[620px]">
-            <div class="text-[10px] tracking-widest text-[#7c8b99] pb-1.5 border-b border-[#1d2833]">ARTIFACTS — evidence on the task</div>
-            <div class="mt-2 flex flex-wrap items-center gap-1 text-[9.5px]"><span class="pill">0 src</span><span class="pill pill-amber">2 edit</span><span class="pill pill-open">1 new</span><span class="pill">3 other</span><span class="ml-auto pill pill-idle">GROUPED</span></div>
-            <div class="mt-3 text-[9px] tracking-widest text-[#41505f]">UNREFERENCED (3)</div>
-            <div class="space-y-0.5 mt-1">
-              <div class="flex items-center gap-1.5 py-1 text-[11px]"><span class="text-[#9fb0bf] truncate">uploads/01a145d8…</span><span class="ml-auto pill pill-open">● 2</span></div>
-              <div class="flex items-center gap-1.5 py-1 text-[11px]"><span class="text-[#9fb0bf] truncate">uploads/7f2c99e1…</span><span class="ml-auto pill">—</span></div>
-              <div class="flex items-center gap-1.5 py-1 text-[11px] bg-[#141b24] -mx-2 px-2 rounded"><span class="text-[#3ddc97]">▸ task.md</span><span class="ml-auto pill pill-open">● 5</span></div>
+            <div id="main-tabs" class="flex items-center text-[10px] tracking-widest border-b border-[#1d2833]">
+              <button data-tab="evidence" class="main-tab px-2.5 py-1.5 text-[#3ddc97] border-b-2 border-[#3ddc97] -mb-px">EVIDENCE · 3</button>
+              <button data-tab="diff" class="main-tab px-2.5 py-1.5 text-[#7c8b99] border-b-2 border-transparent -mb-px">DIFF · 2 files</button>
+              <button data-tab="comments" class="main-tab px-2.5 py-1.5 text-[#7c8b99] border-b-2 border-transparent -mb-px">COMMENTS · 7</button>
+              <span class="ml-auto text-[9px] tracking-normal text-[#41505f]"><span class="kbd">tab</span> cycles</span>
             </div>
-            <p class="pt-3 text-[10px] leading-5 text-[#41505f]">evidence on the task — <code>tk evidence</code> uploads + task.md; typed counts read before anything opens; images are commentable right here (R74)</p>
-          </div>
-          <!-- comments preview -->
-          <div class="mt-5">
-            <div class="text-[10px] tracking-widest text-[#7c8b99] pb-1.5 border-b border-[#1d2833]">COMMENTS · 7</div>
-            <div class="mt-2 space-y-2">
-              <div class="flex items-start gap-2 text-[11px]"><span class="avatar bg-[#a78bfa]">K</span><span class="text-[#9fb0bf]">will the mutex deadlock under load? <span class="ln-ref text-[#41505f]">→ retry.ts:43–45</span></span></div>
-              <div class="flex items-start gap-2 text-[11px]"><span class="avatar bg-[#3ddc97]">A</span><span class="text-[#9fb0bf]">bounded at MAX=5, timeout surfaces as <code>RetryError</code>. <span class="ln-ref text-[#41505f]">→ retry.ts (file)</span></span></div>
-              <div class="flex items-start gap-2 text-[11px]"><span class="avatar bg-[#a78bfa]">K</span><span class="text-[#9fb0bf]">this screenshot is the 500 the spike fixed <span class="ln-ref text-[#41505f]">→ evidence:01a145d8</span></span></div>
+            <!-- EVIDENCE — one large image, a strip of the others -->
+            <div data-panel="evidence" class="main-panel mt-3">
+              <div class="panel rounded-lg border-[#273445] overflow-hidden cursor-pointer">
+                <div class="bg-[#1a0f0f] px-4 py-9 text-center">
+                  <div class="text-[22px] font-bold text-[#f85149]">500</div>
+                  <div class="mt-1 text-[10px] text-[#7c8b99]">Internal Server Error — refresh endpoint</div>
+                </div>
+                <div class="px-3 py-2 text-[9.5px] text-[#41505f] flex items-center gap-2"><span class="pill pill-amber">before</span>uploads/01a145d8….png · click the image to comment<span class="ml-auto pill pill-open">💬 1</span></div>
+              </div>
+              <div class="mt-2 flex items-stretch gap-1.5 text-[9px]">
+                <span class="text-[#41505f] self-center pr-1"><span class="kbd">h</span></span>
+                <div class="w-20 rounded border-2 border-[#3ddc97] bg-[#1a0f0f] flex flex-col items-center justify-center py-1.5"><span class="text-[#f85149] font-bold">500</span><span class="text-[#7c8b99]">before</span></div>
+                <div class="w-20 rounded border border-[#273445] bg-[#0f1a12] flex flex-col items-center justify-center py-1.5"><span class="text-[#3fb950] font-bold">200</span><span class="text-[#7c8b99]">after</span></div>
+                <div class="w-20 rounded border border-[#273445] bg-[#0d1117] flex flex-col items-center justify-center py-1.5"><span class="text-[#a78bfa] font-bold">svg</span><span class="text-[#7c8b99]">mock</span></div>
+                <span class="text-[#41505f] self-center pl-1"><span class="kbd">l</span></span>
+                <span class="ml-auto self-center text-[#41505f]">1 / 3</span>
+              </div>
+              <div class="mt-2 panel rounded-lg p-2.5 border-[#273445]">
+                <div class="flex items-center gap-2 text-[10px] text-[#7c8b99]"><span class="avatar bg-[#a78bfa]">K</span><span class="text-[#d7e1ea]">kyle</span><span>just now</span><span class="ml-auto pill pill-open">evidence:01a145d8</span></div>
+                <p class="mt-1.5 text-[11px] leading-5 text-[#c3d0dc]">this is the 500 the spike fixed — pinned to the corner it came from</p>
+              </div>
+              <p class="pt-3 text-[10px] leading-5 text-[#41505f]">evidence on the task — kind mock | before | after; SVG renders on both surfaces; images live only here, commentable with their own location tag (R74 R84 R96 R97) · no evidence → <span class="text-[#d29922]">⚠ no evidence on this task</span> in place of the image (R87)</p>
             </div>
-            <p class="mt-2.5 text-[10px] leading-5 text-[#41505f]">one comments store — file, line, or evidence; each comment carries where it was made (R73)</p>
+            <!-- DIFF — the full diff in place; the modal stays for the quick look -->
+            <div data-panel="diff" class="main-panel mt-3 hidden">
+              <div class="flex items-center gap-2 text-[10px] text-[#7c8b99]"><span class="pill pill-amber">M</span><span class="text-[#d7e1ea]">src/uploader/retry.ts</span><span class="ml-auto"><span class="text-[#3fb950]">+3</span> <span class="text-[#f85149]">−2</span></span></div>
+              <div class="term mt-2 overflow-hidden text-[11px] leading-[1.75]">
+                <div class="px-3 py-1 text-[10px] text-[#a78bfa] border-b border-[#1d2833]">@@ −40,7 +40,9 @@ withRetry</div>
+                <div class="del hover-line"><span class="ln">43</span><span class="pl-1">-  const res = await fetch(REFRESH_URL, { token })</span></div>
+                <div class="add relative hover-line"><span class="anchor-dot"></span><span class="ln">43</span><span class="pl-1">+  const res = await refreshMutex.run(token, async () =&gt; {</span></div>
+                <div class="add hover-line"><span class="ln">44</span><span class="pl-1">+    return fetch(REFRESH_URL, { token })</span></div>
+                <div class="add hover-line"><span class="ln">45</span><span class="pl-1">+  })</span></div>
+              </div>
+              <div class="mt-2 flex items-center gap-2 text-[10px] text-[#7c8b99]"><span class="pill pill-amber">M</span><span class="text-[#d7e1ea]">src/middleware/auth.ts</span><span class="ml-auto"><span class="text-[#3fb950]">+3</span> <span class="text-[#f85149]">−0</span></span></div>
+              <p class="pt-3 text-[10px] leading-5 text-[#41505f]">the full diff view (§3) rendered in the main column — every file, line and file comments; the diff modal stays for the quick look from the rail (R71 R72 R85)</p>
+            </div>
+            <!-- COMMENTS — the one store -->
+            <div data-panel="comments" class="main-panel mt-3 hidden">
+              <div class="space-y-2">
+                <div class="flex items-start gap-2 text-[11px]"><span class="avatar bg-[#a78bfa]">K</span><span class="text-[#9fb0bf]">will the mutex deadlock under load? <span class="ln-ref text-[#41505f]">→ retry.ts:43–45</span></span></div>
+                <div class="flex items-start gap-2 text-[11px]"><span class="avatar bg-[#3ddc97]">A</span><span class="text-[#9fb0bf]">bounded at MAX=5, timeout surfaces as <code>RetryError</code>. <span class="ln-ref text-[#41505f]">→ retry.ts (file)</span></span></div>
+                <div class="flex items-start gap-2 text-[11px]"><span class="avatar bg-[#a78bfa]">K</span><span class="text-[#9fb0bf]">this screenshot is the 500 the spike fixed <span class="ln-ref text-[#41505f]">→ evidence:01a145d8</span></span></div>
+              </div>
+              <p class="mt-2.5 text-[10px] leading-5 text-[#41505f]">one comments store — file, line, or evidence; each comment carries where it was made (R73 R86)</p>
+            </div>
+            <!-- verdict — per task; approve advances the filtered list -->
+            <div class="mt-4 flex items-center gap-2 border-t border-[#1d2833] pt-3">
+              <button class="px-3 h-7 rounded-md bg-[#12332a] border border-[#1f6b52] text-[10.5px] text-[#3ddc97] whitespace-nowrap shrink-0">✓ approve → next</button>
+              <button class="px-3 h-7 rounded-md bg-[#2a1214] border border-[#6b1f26] text-[10.5px] text-[#f85149] whitespace-nowrap shrink-0">✕ reject</button>
+              <span class="text-[9.5px] text-[#41505f] ml-1">verdict lands on this task only · approve moves to docs pass, next in the filtered list (R78 R92)</span>
+            </div>
           </div>
         </div>
         <!-- right: tabbed side rail -->
@@ -275,12 +341,35 @@
             <span><span class="kbd">c</span> comment on a line</span>
             <span><span class="kbd">C</span> comment on the file</span>
             <span><span class="kbd">esc</span> close</span>
-            <span class="ml-auto text-[#58a6ff]">⤢ full view — file · line · evidence</span>
+            <span class="ml-auto text-[#58a6ff]">⤢ full view — file · line</span>
           </div>
         </div>
       </div>
     </div>
   </figure>
+
+  <!-- ========== VIEW 1 · THE REVIEW FILTER — decided / open ========== -->
+  <section class="mb-14 -mt-8 grid lg:grid-cols-2 gap-4 items-start">
+    <div class="panel rounded-lg p-4">
+      <div class="text-[9.5px] tracking-[.2em] text-[#3ddc97] mb-2">DECIDED · 2026-11-17 — THE REVIEW FILTER</div>
+      <ul class="space-y-1.5">
+        <li class="flex gap-2 text-[11px] leading-5 text-[#c3d0dc]"><span class="text-[#3ddc97] shrink-0">▸</span><span>A review bundle is a list of task ids — the handoff line's ids. No bundle entity, no review page: “review” is a filter on the TASKS column (R34). Verdicts stay per task.</span></li>
+        <li class="flex gap-2 text-[11px] leading-5 text-[#c3d0dc]"><span class="text-[#3ddc97] shrink-0">▸</span><span>The link opens the task view filtered to the bundle, tallies approved / rejected / left while on; all shows every working task with the bundle still marked; <span class="kbd">[</span> <span class="kbd">]</span> step the filtered list; approve advances.</span></li>
+        <li class="flex gap-2 text-[11px] leading-5 text-[#c3d0dc]"><span class="text-[#3ddc97] shrink-0">▸</span><span>Two tab rows, never merged: the main column's Evidence | Diff | Comments (opening on Evidence, <span class="kbd">tab</span> cycles, <span class="kbd">h</span> <span class="kbd">l</span> switch images) and the rail's sessions / changes / workspace / minimap.</span></li>
+        <li class="flex gap-2 text-[11px] leading-5 text-[#c3d0dc]"><span class="text-[#3ddc97] shrink-0">▸</span><span>The diff has two homes, one module: the modal over the task view (changes or a changed file; ⤢ to the full view) and the Diff tab in the main column. Evidence images live only in the Evidence tab.</span></li>
+        <li class="flex gap-2 text-[11px] leading-5 text-[#c3d0dc]"><span class="text-[#3ddc97] shrink-0">▸</span><span><code class="text-[#3ddc97]">tk review [&lt;id&gt;…] [--web]</code> — one id or many; zero ids = every ready-to-review task <span class="pill pill-amber text-[9px]">unconfirmed default</span>.</span></li>
+      </ul>
+    </div>
+    <div class="panel rounded-lg p-4">
+      <div class="text-[9.5px] tracking-[.2em] text-[#d29922] mb-2">OPEN — KEY COLLISIONS</div>
+      <ul class="space-y-1.5">
+        <li class="flex gap-2 text-[11px] leading-5 text-[#9fb0bf]"><span class="text-[#d29922] shrink-0">▸</span><span><span class="kbd">l</span> is hunk's line-numbers toggle in the diff view (§3). <span class="kbd">h</span> / <span class="kbd">l</span> for images is scoped to the Evidence tab — does the Diff tab keep <span class="kbd">l</span> = line numbers?</span></li>
+        <li class="flex gap-2 text-[11px] leading-5 text-[#9fb0bf]"><span class="text-[#d29922] shrink-0">▸</span><span><span class="kbd">]</span> / <span class="kbd">[</span> are hunk's next / previous hunk in the diff view (§3) and task stepping in the task view (R82). With the Diff tab inside the task view, which wins there?</span></li>
+        <li class="flex gap-2 text-[11px] leading-5 text-[#9fb0bf]"><span class="text-[#d29922] shrink-0">▸</span><span>The shipped TUI task view already uses <span class="kbd">tab</span> to cycle the rail's tabs; <span class="kbd">tab</span> now cycles the main column's. On the web, <span class="kbd">tab</span> is also browser focus order.</span></li>
+        <li class="flex gap-2 text-[11px] leading-5 text-[#9fb0bf]"><span class="text-[#d29922] shrink-0">▸</span><span>The modal's ⤢ full-view button: full diff page as today, or the Diff tab?</span></li>
+      </ul>
+    </div>
+  </section>
 
   <!-- ========== VIEW 2: ARTIFACT VIEW ========== -->
   <figure class="mb-14">
@@ -458,7 +547,7 @@
 
   <!-- ========== DIFF MODAL ========== -->
   <figure class="mb-14">
-    <figcaption class="mb-3 text-[11px] tracking-widest text-[#7c8b99]">DIFF · MODAL — opens from the task's changes rail or the ⧧ open diff button; comment on lines or the file; esc closes, ⤢ expands to the full diff view <span class="text-[#41505f]">R71 R72</span></figcaption>
+    <figcaption class="mb-3 text-[11px] tracking-widest text-[#7c8b99]">DIFF · MODAL — opens from the task's changes rail or the ⧧ open diff button; comment on lines or the file; esc closes, ⤢ expands to the full diff view · stays alongside the task view's Diff tab — the modal is the quick look, the tab the full diff in place <span class="text-[#41505f]">R71 R72 R85</span></figcaption>
     <div class="panel rounded-xl overflow-hidden relative">
       <!-- dimmed task view behind -->
       <div class="grid grid-cols-[160px_1fr] min-h-[300px] opacity-30 blur-[1px] select-none" aria-hidden="true">
@@ -507,7 +596,7 @@
 
   <!-- ========== DIFF FULL PAGE (WEB) ========== -->
   <figure class="mb-14">
-    <figcaption class="mb-3 text-[11px] tracking-widest text-[#7c8b99]">DIFF · FULL VIEW (WEB) — ⤢ from the modal: every file, line comments, file comments, evidence images — all commentable, one global comments store with location tags <span class="text-[#41505f]">R72 R73 R74</span></figcaption>
+    <figcaption class="mb-3 text-[11px] tracking-widest text-[#7c8b99]">DIFF · FULL VIEW (WEB) — ⤢ from the modal, and the same render as the task view's Diff tab: every file, line comments, file comments — all commentable, one global comments store with location tags · evidence images moved to the Evidence tab <span class="text-[#41505f]">R72 R73 R74 R85</span></figcaption>
     <div class="panel rounded-xl overflow-hidden" id="diff-full-web">
       <!-- titlebar -->
       <div class="flex items-center gap-3 px-4 h-10 border-b border-[#1d2833] text-[11px]">
@@ -523,11 +612,7 @@
           <div class="px-4 py-1 pl-6 flex items-center gap-1.5 bg-[#141b24]"><span class="text-[#d7e1ea]">auth.ts</span><span class="pill pill-amber">M</span><span class="ml-auto pill pill-done">✓ 1</span></div>
           <div class="px-4 py-1 flex items-center gap-1.5 cursor-pointer"><span class="text-[#9fb0bf]">▸ uploader/</span><span class="ml-auto text-[#58a6ff]">●</span></div>
           <div class="px-4 py-1 pl-6 flex items-center gap-1.5"><span class="text-[#9fb0bf]">retry.ts</span><span class="pill pill-amber">M</span><span class="ml-auto pill pill-open">💬 2</span></div>
-          <div class="px-4 pt-4 pb-2 text-[10px] tracking-widest text-[#7c8b99]">EVIDENCE</div>
-          <div class="px-4 py-1 flex items-center gap-1.5"><span class="text-[#9fb0bf] truncate">01a145d8…png</span><span class="ml-auto pill pill-open">💬 1</span></div>
-          <div class="px-4 py-1 flex items-center gap-1.5"><span class="text-[#9fb0bf] truncate">7f2c99e1…png</span><span class="ml-auto text-[#41505f]">—</span></div>
-          <div class="px-4 py-1 flex items-center gap-1.5"><span class="text-[#9fb0bf]">task.md</span><span class="ml-auto pill pill-open">💬 5</span></div>
-          <p class="px-4 pt-3 text-[10px] leading-5 text-[#41505f]">evidence renders in the flow — click a thumbnail to open it where the diff shows it</p>
+          <p class="px-4 pt-4 text-[10px] leading-5 text-[#41505f]">no evidence here — images live in the task view's Evidence tab (R74, amended 2026-11-17); comments on them still show in the global list →</p>
         </div>
         <!-- center: the diff -->
         <div class="text-[11.5px] leading-[1.75]">
@@ -558,22 +643,6 @@
               <div class="flex items-center gap-2 text-[10px] text-[#7c8b99]"><span class="avatar bg-[#3ddc97]">A</span><span class="text-[#d7e1ea]">ada</span><span>1h</span><span class="ml-auto pill pill-done">auth.ts (file)</span></div>
               <p class="mt-1.5 leading-5 text-[#c3d0dc]">covered by the middleware test — ✓ resolved</p>
             </div>
-          </div>
-          <!-- evidence images in the flow, commentable like lines -->
-          <div class="px-4 py-2 text-[10.5px] text-[#a78bfa] border-y border-[#1d2833] mt-2">evidence · uploads/01a145d8…png</div>
-          <div class="px-4 py-3">
-            <div class="panel rounded-lg border-[#273445] overflow-hidden max-w-[420px] cursor-pointer">
-              <div class="bg-[#1a0f0f] px-4 py-7 text-center">
-                <div class="text-[17px] font-bold text-[#f85149]">500</div>
-                <div class="mt-1 text-[10px] text-[#7c8b99]">Internal Server Error — refresh endpoint</div>
-              </div>
-              <div class="px-3 py-2 text-[9.5px] text-[#41505f] flex items-center gap-2">uploaded by the agent · click the image to comment<span class="ml-auto pill pill-open">💬 1</span></div>
-            </div>
-            <div class="mt-2 max-w-[420px] panel rounded-lg p-2.5 border-[#273445]">
-              <div class="flex items-center gap-2 text-[10px] text-[#7c8b99]"><span class="avatar bg-[#a78bfa]">K</span><span class="text-[#d7e1ea]">kyle</span><span>just now</span><span class="ml-auto pill pill-open">evidence:01a145d8</span></div>
-              <p class="mt-1.5 leading-5 text-[#c3d0dc]">this is the 500 the spike fixed — pinned to the corner it came from</p>
-            </div>
-            <div class="mt-2 flex items-center gap-2 rounded-md border border-[#273445] bg-[#0b0f14] px-2.5 h-7 text-[10px] text-[#41505f] max-w-[420px]">comment on the evidence… <span class="ml-auto text-[#58a6ff]">⌘⏎</span></div>
           </div>
         </div>
         <!-- right: global comments -->
@@ -608,7 +677,7 @@
     <div class="grid md:grid-cols-3 gap-3 text-[11px]">
       <div class="panel rounded-xl p-3.5">
         <div class="text-[10px] tracking-widest text-[#7c8b99] pb-1.5">CLI</div>
-        <p class="leading-5 text-[#c3d0dc]"><code class="text-[#3ddc97]">tk diff TK-142</code> opens the diff view on the task's diff. <code class="text-[#3ddc97]">tk review TK-142</code> opens the full review surface.</p>
+        <p class="leading-5 text-[#c3d0dc]"><code class="text-[#3ddc97]">tk diff TK-142</code> opens the diff view on the task's diff. <code class="text-[#3ddc97]">tk review TK-142</code> opens the full review surface. <code class="text-[#3ddc97]">tk review TK-141 TK-142</code> opens it with the TASKS column filtered to those ids; no ids = all ready-to-review <span class="text-[#d29922]">(unconfirmed default)</span>; <code class="text-[#3ddc97]">--web</code> opens the same in the browser.</p>
       </div>
       <div class="panel rounded-xl p-3.5">
         <div class="text-[10px] tracking-widest text-[#7c8b99] pb-1.5">TUI</div>
@@ -616,7 +685,7 @@
       </div>
       <div class="panel rounded-xl p-3.5">
         <div class="text-[10px] tracking-widest text-[#7c8b99] pb-1.5">WEB</div>
-        <p class="leading-5 text-[#c3d0dc]">click any diff surface → the diff view as a modal; ⤢ expands to the full page. Same store the TUI writes.</p>
+        <p class="leading-5 text-[#c3d0dc]">click any diff surface → the diff view as a modal; ⤢ expands to the full page; the Diff tab holds it in place. The handoff link opens the task view under the review filter, switching tk web to the link's workspace. Same store the TUI writes.</p>
       </div>
     </div>
   </section>
@@ -684,6 +753,7 @@
     <p class="mt-2 text-[12px] leading-6 text-[#7c8b99] max-w-[780px]">
       All requirements gathered so far, each one its own request — so nothing gets lost.
       These are not tasks; they are the standing list of what was asked.
+      A request that changes keeps its id: the text is updated, an <span class="pill pill-amber text-[9px]">amended</span> pill carries the date, and the prior text stays below it, struck through.
     </p>
     <ul id="request-list" class="mt-4 space-y-1"></ul>
   </section>
@@ -891,7 +961,9 @@
     <p class="mt-2 text-[12px] leading-6 text-[#7c8b99] max-w-[760px]">
       Seven root pages, hubbed by the sidebar — from any page, any page. Three direct doors:
       task → artifact (changed files rows), task → diff (open diff), artifact → diff (Open diff).
-      Subpages and modals are not pages — greyed in the node lists, excluded from the graph. <span class="text-[#41505f]">R47</span>
+      Subpages and modals are not pages — greyed in the node lists, excluded from the graph.
+      The handoff link lands on Task with the TASKS column's review filter on — a filter and the main column's tabs are in-page states, not new pages.
+      <span class="text-[#41505f]">R47 · R79 · R80 · R83</span>
     </p>
     <div class="panel rounded-xl overflow-hidden p-4 border-[#1d2833] mt-4">
       <svg viewBox="0 0 960 704" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">
@@ -956,6 +1028,8 @@
           <text x="38" y="410" font-size="10" fill="#3ddc97">▸ changed files rows → Artifact</text>
           <text x="38" y="427" font-size="10" fill="#3ddc97">▸ open diff → Diff</text>
           <text x="38" y="444" font-size="10" fill="#7c8b99">tasks rail → pick issue <tspan fill="#41505f">· in page</tspan></text>
+          <text x="38" y="461" font-size="10" fill="#7c8b99">filter review · all <tspan fill="#41505f">· in page</tspan></text>
+          <text x="38" y="478" font-size="10" fill="#7c8b99">evidence · diff · comments <tspan fill="#41505f">· tabs</tspan></text>
         </g>
         <g>
           <rect x="340" y="348" width="280" height="148" rx="10" fill="#0d1117" stroke="#273445"/>
@@ -986,14 +1060,14 @@
         <!-- ===== excluded ===== -->
         <rect x="24" y="612" width="912" height="76" rx="10" fill="none" stroke="#1d2833" stroke-dasharray="4 4"/>
         <text x="40" y="636" font-size="9" letter-spacing="2" fill="#41505f">NOT PAGES — MODALS AND IN-PAGE STATES, EXCLUDED FROM THE GRAPH</text>
-        <text x="40" y="658" font-size="9.5" fill="#7c8b99">task modal ← list · board · insights rows&#160;&#160;&#160;·&#160;&#160;&#160;diff modal ← diff ⛶ modal (⛶ full page returns)</text>
+        <text x="40" y="658" font-size="9.5" fill="#7c8b99">task modal ← list · board · insights rows&#160;&#160;&#160;·&#160;&#160;&#160;diff modal ← diff ⛶ modal (⛶ full page returns)&#160;&#160;&#160;·&#160;&#160;&#160;review filter · main tabs ← task</text>
         <text x="40" y="676" font-size="9.5" fill="#7c8b99">evidence viewer ← artifact images&#160;&#160;&#160;·&#160;&#160;&#160;command palette · new issue ← topbar&#160;&#160;&#160;·&#160;&#160;&#160;web only — the TUI mirrors the three review screens</text>
       </svg>
     </div>
   </section>
 
   <footer class="mt-20 pt-6 border-t border-[#1d2833] text-[10px] text-[#41505f] flex gap-4">
-    <span>generated 2026-10-16 · docs/html/task-to-review.html</span>
+    <span>generated 2026-10-16 · review filter + main-column tabs 2026-11-17 · docs/html/task-to-review.html</span>
     <span class="ml-auto">source: .agents/plans/2026-10-08-task-to-review.md</span>
   </footer>
 </main>
@@ -1059,7 +1133,10 @@
   document.getElementById("request-list").innerHTML = D.requests.map(r => `
     <li class="panel rounded-lg px-3 py-1.5 flex items-start gap-3 text-[11.5px]">
       <span class="pill pill-open mt-0.5 shrink-0">${r.id}</span>
-      <span class="text-[#c3d0dc] leading-5">${esc(r.text)}</span>
+      <span class="leading-5">
+        <span class="text-[#c3d0dc]">${esc(r.text)}</span>${r.amended ? ` <span class="pill pill-amber text-[9px] whitespace-nowrap">amended ${esc(r.amended)}</span>
+        <span class="block mt-0.5 text-[10.5px] text-[#7c8b99]">was: <span class="line-through decoration-[#41505f]">${esc(r.was)}</span></span>` : ""}
+      </span>
     </li>`).join("");
 
   // inventory — the full surface, one group = one tier-b issue
@@ -1255,6 +1332,28 @@
       b.classList.toggle("border-transparent", !on);
     });
     document.querySelectorAll(".rail-panel").forEach(p => p.classList.toggle("hidden", p.dataset.panel !== btn.dataset.tab));
+  }));
+
+  // §2 main column — Evidence | Diff | Comments; its own tab row, separate from the rail's
+  const mainTabs = [...document.querySelectorAll("#main-tabs .main-tab")];
+  mainTabs.forEach(btn => btn.addEventListener("click", () => {
+    mainTabs.forEach(b => {
+      const on = b === btn;
+      b.classList.toggle("text-[#3ddc97]", on);
+      b.classList.toggle("border-[#3ddc97]", on);
+      b.classList.toggle("text-[#7c8b99]", !on);
+      b.classList.toggle("border-transparent", !on);
+    });
+    document.querySelectorAll(".main-panel").forEach(p => p.classList.toggle("hidden", p.dataset.panel !== btn.dataset.tab));
+  }));
+
+  // §2 TASKS column — review filter vs all; the bundle stays marked, tallies only while review is on
+  const filters = [...document.querySelectorAll("#tasks-filter .tasks-filter")];
+  filters.forEach(btn => btn.addEventListener("click", () => {
+    const all = btn.dataset.filter === "all";
+    filters.forEach(b => b.classList.toggle("pill-open", b === btn));
+    document.querySelectorAll(".tasks-all-only").forEach(r => r.classList.toggle("hidden", !all));
+    document.querySelectorAll(".tasks-tally").forEach(t => t.classList.toggle("hidden", all));
   }));
 
   // §2 modal — CHANGES tab or a changed file opens the diff modal; esc / backdrop closes; ⤢ jumps to the full view
