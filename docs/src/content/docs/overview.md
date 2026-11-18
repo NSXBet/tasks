@@ -547,6 +547,21 @@ existing path replaces its metadata.
 system — it attaches the file with `kind: "plan"` metadata and replaces any
 prior plan attachment, leaving other attachments untouched.
 
+#### Evidence blobs
+
+`tk attach <id> --evidence <path>...` copies file bytes into the workspace
+(`.tasks/attachments/` or the configured `attachments.store`) instead of
+recording a path: each entry becomes `{ kind: "evidence", id: "ev-…", name,
+mime, size, sha256 }`, with the mime sniffed from the file name. Every path
+after `--evidence` is ingested — `--evidence a.svg b.svg c.svg` and repeated
+`--evidence a.svg --evidence b.svg` both attach all of them — and the
+confirmation counts them (`✓ Attached 3 evidence files to <id> — …`). The batch
+is all-or-nothing: if any path is not a readable file, or two paths share a file
+name, nothing is stored and the error names the offending paths. Re-attaching a
+name already on the task replaces that entry in place (same `ev-` id, new
+bytes). Comments reference evidence as `evidence:<id>`; `tk detach <id>
+<name|id>` removes the entry and its bytes.
+
 ### Agent skill
 
 tk ships an LLM-facing skill — the authoritative machine docs for every op and
