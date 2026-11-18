@@ -2,7 +2,7 @@ import { writeSync } from "node:fs";
 import { exit } from "node:process";
 import { isSvgMime, rasterizeSvg, SVG_RASTER_HINT, terminalImageEscape, terminalImageKind, type TerminalImageIO } from "@tasks/terminal-image";
 import type { Agent, Issue, IssueAttachment, IssuePathAttachment, Metadata, Run } from "@tasks/domain";
-import { agentLine, commentSummary, commentsLine, evidenceKindOf, isBlobAttachment, prLine, readPrRecord, reviewDoors, statCardLine, type ChangesView, type PrRecord, type ReviewDoors } from "@tasks/domain";
+import { HANDOFF_LEAD, agentLine, commentSummary, commentsLine, evidenceKindOf, isBlobAttachment, prLine, readPrRecord, reviewDoors, statCardLine, type ChangesView, type Handoff, type PrRecord, type ReviewDoors } from "@tasks/domain";
 import type { ActivityRow, BlobContent, ChangesetPayload, InboxEntry, LeaseRow, ReviewCommentCard, ReviewCommentCounts, RuntimeRow } from "@tasks/surface";
 import { reviewComments } from "@tasks/surface";
 import type { IssueTree, TreeNode } from "./tree.js";
@@ -308,10 +308,43 @@ export function formatReviewStatus(op: "resolve" | "dismiss" | "reopen", cid: st
  * then the recorded PR (`PR #7 · open · <url>`) or the `next: tk pr create <id>` hint (11-03). Reads the local
  * mirror only; never runs gh.
  */
-export const formatFinish = (issue: Issue, view: ChangesView | null = null): string => {
+export const formatFinish = (issue: Issue, view: ChangesView | null = null, handoff: Handoff | null = null, io?: HyperlinkIO): string => {
   const pr = readPrRecord(issue.metadata);
-  return confirmation("Finished", issue) + (view === null ? "" : `\n${dim(statCardLine(view))}`) + `\n${pr !== null ? prLine(pr) : dim(`next: tk pr create ${issue.id}`)}`;
+  return confirmation("Finished", issue) + (view === null ? "" : `\n${dim(statCardLine(view))}`) + `\n${pr !== null ? prLine(pr) : dim(`next: tk pr create ${issue.id}`)}`
+    + (handoff === null ? "" : `\n${formatHandoff(handoff, io)}`);
 };
+
+/** What decides whether the terminal renders OSC 8 hyperlinks; injectable for tests. */
+export interface HyperlinkIO { readonly env: Readonly<Record<string, string | undefined>>; readonly isTTY: boolean }
+
+/**
+ * Whether stdout is a terminal known to render OSC 8 hyperlinks. `FORCE_HYPERLINK`
+ * (`0`/`1`, the convention of the `supports-hyperlinks` ecosystem) overrides
+ * everything; otherwise it takes a TTY and an allowlisted terminal — an
+ * unknown one gets the markdown line, whose URL is at least visible. Inside
+ * tmux/screen the outer terminal is unknown, so no hyperlink.
+ */
+export const supportsHyperlinks = (io: HyperlinkIO = { env: process.env, isTTY: Boolean(process.stdout.isTTY) }): boolean => {
+  const { env } = io;
+  const force = env["FORCE_HYPERLINK"];
+  if (force !== undefined && force !== "") return force !== "0" && force.toLowerCase() !== "false";
+  if (!io.isTTY || env["TERM"] === "dumb") return false;
+  if (env["TMUX"] !== undefined || (env["TERM"] ?? "").startsWith("screen")) return false;
+  if (["iTerm.app", "WezTerm", "vscode", "ghostty", "Hyper", "Tabby", "rio"].includes(env["TERM_PROGRAM"] ?? "")) return true;
+  if (/^xterm-(kitty|ghostty)$|^(alacritty|foot|contour)/.test(env["TERM"] ?? "")) return true;
+  if (env["KITTY_WINDOW_ID"] !== undefined || env["WT_SESSION"] !== undefined || env["KONSOLE_VERSION"] !== undefined || env["DOMTERM"] !== undefined) return true;
+  return Number.parseInt(env["VTE_VERSION"] ?? "", 10) >= 5000;
+};
+
+/**
+ * The handoff line that ends `tk finish` (spec R75–R77). Default — pipes, agents'
+ * shells, unknown terminals — is the markdown line, the one an agent relays
+ * unchanged and a markdown renderer turns into a link. On a terminal that
+ * renders OSC 8 the same text is a real hyperlink instead: the visible text is
+ * `done, tasks to review → tk review <ids>` and the command itself is clickable.
+ */
+export const formatHandoff = (handoff: Handoff, io?: HyperlinkIO): string =>
+  supportsHyperlinks(io) ? `${HANDOFF_LEAD}\u001b]8;;${handoff.web}\u001b\\${handoff.command}\u001b]8;;\u001b\\` : handoff.markdown;
 
 /** `tk changes <id>`: the stat card (or a dim note when nothing is recorded), plus the recorded PR line when present — no hint (read-only, not a handoff). */
 export const formatChanges = (view: ChangesView | null, pr: PrRecord | null = null): string =>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_WEB_BASE, HARNESS_REGISTRY, agentLine, commentSummary, commentsLine, detectHarness, harnessEntry, reviewDoors, webLink, WORKSPACE_PARAM, REVIEW_PARAM, reviewIds, formatReviewParam, parseReviewParam, reviewLink, reviewTarget } from '../src/index.js';
+import { handoffFor, sessionReviewIds, DEFAULT_WEB_BASE, HARNESS_REGISTRY, agentLine, commentSummary, commentsLine, detectHarness, harnessEntry, reviewDoors, webLink, WORKSPACE_PARAM, REVIEW_PARAM, reviewIds, formatReviewParam, parseReviewParam, reviewLink, reviewTarget } from '../src/index.js';
 
 describe('review record', () => {
   it('registry is data with omp first, codex and cursor present', () => {
@@ -89,5 +89,28 @@ describe('review record', () => {
     const summary = commentSummary({ comments: [], commentCount: 2, metadata });
     expect(summary.allResolved).toBe(true);
     expect(commentsLine(summary)).toBe('comments 2 · All resolved · 1 ✓');
+  });
+  it('the handoff is the command as a markdown link to the web review; null for nothing to review', () => {
+    expect(handoffFor([])).toBeNull();
+    expect(handoffFor(['tk-1'], 'http://x:1', '/w')).toEqual({ ids: ['tk-1'], command: 'tk review tk-1', web: 'http://x:1/tasks/tk-1?ws=/w', markdown: 'done, tasks to review → [tk review tk-1](http://x:1/tasks/tk-1?ws=/w)' });
+    const many = handoffFor(['tk-2', 'tk-1', 'tk-2'], 'http://x:1', '/w/a (b)');
+    expect(many?.command).toBe('tk review tk-2 tk-1');
+    expect(many?.web).toBe('http://x:1/tasks/tk-2?review=tk-2,tk-1&ws=/w/a%20(b)');
+    // parentheses would close the markdown link target early
+    expect(many?.markdown).toBe('done, tasks to review → [tk review tk-2 tk-1](http://x:1/tasks/tk-2?review=tk-2,tk-1&ws=/w/a%20%28b%29)');
+  });
+  it("a session's review ids: its ready-to-review tasks in finish order, nobody else's, nothing decided", () => {
+    const task = (id: string, status: string, session: string | null, at: string) => ({ id, status, metadata: session === null ? {} : { agent_session: session, finished_at: at } }) as never;
+    const issues = [
+      task('tk-c', 'ready-to-review', 's1', '2026-11-18T10:03:00.000Z'),
+      task('tk-a', 'ready-to-review', 's1', '2026-11-18T10:01:00.000Z'),
+      task('tk-x', 'ready-to-review', 's2', '2026-11-18T10:00:00.000Z'),
+      task('tk-b', 'approved', 's1', '2026-11-18T10:02:00.000Z'),
+      task('tk-d', 'closed', 's1', '2026-11-18T09:00:00.000Z'),
+      task('tk-e', 'ready-to-review', null, ''),
+    ];
+    expect(sessionReviewIds(issues, 's1')).toEqual(['tk-a', 'tk-c']);
+    expect(sessionReviewIds(issues, 's2')).toEqual(['tk-x']);
+    expect(sessionReviewIds(issues, 'nobody')).toEqual([]);
   });
 });

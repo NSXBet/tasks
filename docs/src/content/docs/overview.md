@@ -58,7 +58,7 @@ Every task is a PR-shaped record: it gets its own worktree on branch `tk/<id>`, 
 ID=$(tk q "Change bg to blue")                    # 1. create — the title seeds the branch name
 tk work $ID                                       # 2. claim + worktree .worktrees/<repo>-<id> on tk/<id>, base pinned
 cd .worktrees/<repo>-$ID && git commit -am "…"    # 3. commit in the worktree — commits are the evidence
-tk finish $ID --session $TK_SESSION               # 4. hand over → ready-to-review; prints the stat card
+tk finish $ID --session $TK_SESSION               # 4. hand over → ready-to-review; prints the stat card, then the handoff line
 tk watch $ID --until "status=approved|rejected"   # 5. agent waits for the verdict (exit 124 on --timeout)
 tk review $ID                                     # 6. reviewer: TUI diff review (web: <web base>/tasks/<id>)
 tk comments send $ID                              #    send open review comments to the agent as one batch
@@ -221,9 +221,39 @@ never set `closed` (the transition is refused in code). It requires a session id
 `TK_SESSION`) and a `tk work` record (branch + pinned base) — otherwise it fails with
 `run tk work <id> first`. It records `agent_session`, `finished_at` and `agent_harness`, stamps the
 counts-only `metadata.report`, prints the [stat card](#changes-and-the-stat-card) plus the PR line
-(or `next: tk pr create <id>`), and seeds the session's `tk watch` cursor so no verdict is missed.
+(or `next: tk pr create <id>`), ends with the [handoff line](#the-handoff-line), and seeds the
+session's `tk watch` cursor so no verdict is missed.
 Finishing an already `ready-to-review` task only re-records the metadata. The changeset is frozen
 only at close, never at finish.
+
+#### The handoff line
+
+The last line `tk finish` prints is ready to relay — an agent ends its message with it, unchanged:
+
+```
+done, tasks to review → [tk review tk-abc tk-def](http://localhost:21579/tasks/tk-abc?review=tk-abc,tk-def&ws=/path/to/workspace)
+```
+
+- **Cumulative per session.** It names every task the finishing session (`--session` / `TK_SESSION`,
+  the stamped `agent_session`) has in `ready-to-review`, in finish order (`finished_at`), the one
+  just finished included. A task approved, rejected or closed since drops out; so does one another
+  session re-finished. Re-finishing a task moves it to the end.
+- **The link** is `reviewLink` from `@tasks/domain`: one id → that task's web door
+  (`/tasks/<id>`), several → the first task's view with the list as its review filter
+  (`/tasks/<first>?review=a,b,c`). It carries `ws=` like every web link. `tk web` is assumed
+  running — the link is always printed, there is no plain-command fallback.
+- **The link text is the command** (`tk review <id> [<id>…]`), so the line still works copied as
+  plain text.
+- **Rendering.** The default — a pipe, an agent's shell, an unknown terminal — is the markdown line
+  above, which chat UIs render as a link. When stdout is a terminal known to render OSC 8
+  hyperlinks (iTerm2, WezTerm, kitty, Ghostty, VS Code, Windows Terminal, Konsole, VTE ≥ 0.50, …;
+  not inside tmux/screen) the same text is printed as a real hyperlink instead:
+  `done, tasks to review → tk review <ids>` with the command clickable. `FORCE_HYPERLINK=1` /
+  `FORCE_HYPERLINK=0` forces either form.
+- **`--json`** carries `handoff: { ids, command, web, markdown }` (absent only when the session has
+  nothing in `ready-to-review`, which a successful finish never produces).
+
+`tk changes <id>` does not print it — the line is a finish-time handoff, not part of the stat card.
 
 ### The review record
 

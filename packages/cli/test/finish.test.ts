@@ -224,3 +224,80 @@ describe("tk finish carries the PR (11-03, D-01/D-02)", () => {
     expect(logLines(log)).toHaveLength(before);
   });
 });
+
+describe("tk finish prints the handoff line (R75–R77)", () => {
+  /** One more worked task in `repo`: created, entered via `tk work`, with one commit on its branch. */
+  function another(repo: string, title: string): string {
+    const issue = json<{ id: string }>(repo, ["create", title]);
+    const worked = json<{ path: string }>(repo, ["work", issue.id]);
+    writeFileSync(join(worked.path, `${issue.id}.txt`), "x\n");
+    commit(worked.path, title, `${issue.id}.txt`);
+    return issue.id;
+  }
+  const lastLine = (stdout: string): string => stdout.trimEnd().split("\n").at(-1) ?? "";
+  const web = (repo: string, path: string): string => `http://localhost:21579${path}${path.includes("?") ? "&" : "?"}ws=${repo}`;
+
+  it("one finished task: the last line is the markdown link to that task's web door, after the stat card", () => {
+    const { repo, id } = workedWorkspace();
+    const result = run(repo, ["finish", id, "--session", "s1"], { NO_COLOR: "1" });
+    expect(result.status, result.stderr).toBe(0);
+    const lines = result.stdout.trimEnd().split("\n");
+    expect(lines.at(-1)).toBe(`done, tasks to review → [tk review ${id}](${web(repo, `/tasks/${id}`)})`);
+    expect(lines.findIndex((line) => line.startsWith("Changes · "))).toBeLessThan(lines.length - 1);
+    expect(lines.findIndex((line) => line.startsWith("Changes · "))).toBeGreaterThan(-1);
+  });
+
+  it("is cumulative per session: the second finish names both tasks, in finish order", () => {
+    const { repo, id: first } = workedWorkspace();
+    const second = another(repo, "second task");
+    run(repo, ["finish", first, "--session", "s1"]);
+    const result = run(repo, ["finish", second, "--session", "s1"], { NO_COLOR: "1" });
+    const url = web(repo, `/tasks/${first}?review=${first},${second}`);
+    expect(lastLine(result.stdout)).toBe(`done, tasks to review → [tk review ${first} ${second}](${url})`);
+    // --json carries the same data; a repeat finish (D-11) re-stamps finished_at, so the re-finished task moves last.
+    const wire = json<{ handoff: Record<string, unknown> }>(repo, ["finish", first, "--session", "s1"]);
+    const swapped = web(repo, `/tasks/${second}?review=${second},${first}`);
+    expect(wire.handoff).toEqual({ ids: [second, first], command: `tk review ${second} ${first}`, web: swapped, markdown: `done, tasks to review → [tk review ${second} ${first}](${swapped})` });
+  });
+
+  it("TK_SESSION names the session the same way --session does", () => {
+    const { repo, id: first } = workedWorkspace();
+    const second = another(repo, "second task");
+    run(repo, ["finish", first], { TK_SESSION: "env-s" });
+    const wire = json<{ handoff: { ids: string[] } }>(repo, ["finish", second], { TK_SESSION: "env-s" });
+    expect(wire.handoff.ids).toEqual([first, second]);
+  });
+
+  it("another session's ready-to-review task is not in the line", () => {
+    const { repo, id: mine } = workedWorkspace();
+    const theirs = another(repo, "their task");
+    run(repo, ["finish", theirs, "--session", "other"]);
+    const wire = json<{ handoff: { ids: string[]; command: string } }>(repo, ["finish", mine, "--session", "s1"]);
+    expect(wire.handoff.ids).toEqual([mine]);
+    expect(wire.handoff.command).toBe(`tk review ${mine}`);
+  });
+
+  it("a task approved since its finish drops out", () => {
+    const { repo, id: first } = workedWorkspace();
+    const second = another(repo, "second task");
+    const third = another(repo, "third task");
+    run(repo, ["finish", first, "--session", "s1"]);
+    run(repo, ["finish", second, "--session", "s1"]);
+    json(repo, ["update", first, "--status", "approved"]);
+    const result = run(repo, ["finish", third, "--session", "s1"], { NO_COLOR: "1" });
+    expect(lastLine(result.stdout)).toBe(`done, tasks to review → [tk review ${second} ${third}](${web(repo, `/tasks/${second}?review=${second},${third}`)})`);
+  });
+
+  it("tk changes does not grow the line — it is a finish-time handoff", () => {
+    const { repo, id } = workedWorkspace();
+    run(repo, ["finish", id, "--session", "s1"]);
+    expect(run(repo, ["changes", id]).stdout).not.toContain("tasks to review");
+    expect(json<Record<string, unknown>>(repo, ["changes", id])["handoff"]).toBeUndefined();
+  });
+
+  it("FORCE_HYPERLINK=1 swaps the markdown for an OSC 8 hyperlink on the command", () => {
+    const { repo, id } = workedWorkspace();
+    const result = run(repo, ["finish", id, "--session", "s1"], { NO_COLOR: "1", FORCE_HYPERLINK: "1" });
+    expect(lastLine(result.stdout)).toBe(`done, tasks to review → \u001b]8;;${web(repo, `/tasks/${id}`)}\u001b\\tk review ${id}\u001b]8;;\u001b\\`);
+  });
+});

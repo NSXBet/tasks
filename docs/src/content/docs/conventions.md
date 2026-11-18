@@ -84,6 +84,7 @@ order: 5
 
 - Never spawn `git` outside `@tasks/git`: add an enumerated command to `packages/git/src/commands.ts` (or `sync.ts` for hook context) that takes an injectable runner and an argv array — never a shell string. `gh` calls live only in `packages/surface/src/gh.ts`.
 - Chat-facing output (`tk finish`, `tk changes`, pi messages) carries counts only — the stat card — never a diff or file list.
+- `tk finish` ends with the handoff line (`done, tasks to review → [tk review <ids>](<web url>)`); agents relay it unchanged as the last line of their message. It is built in one place — `handoffFor` + `sessionReviewIds` in `packages/domain/src/review-record.ts` — and only `tk finish` prints it.
 
 ## Logging
 

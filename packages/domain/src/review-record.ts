@@ -157,6 +157,45 @@ export const reviewTarget = (ids: readonly string[]): string | null => {
   return list.length === 1 ? `tk://diff/${first}` : `tk://task?${REVIEW_PARAM}=${formatReviewParam(list)}`;
 };
 
+/** The handoff line `tk finish` prints (spec R75–R77): the ids to review, the runnable command, the web link, and the two as one markdown link. */
+export interface Handoff {
+  readonly ids: readonly string[];
+  /** `tk review <id> [<id>…]` — the link text, so the line still works copied as plain text. */
+  readonly command: string;
+  /** Web review of the ids ({@link reviewLink}); tk web is assumed running (R93), so there is no plain fallback. */
+  readonly web: string;
+  /** The line an agent relays unchanged: `done, tasks to review → [tk review a b](<web>)`. */
+  readonly markdown: string;
+}
+
+/** Lead-in of the handoff line, shared by the markdown and the terminal-hyperlink renderings. */
+export const HANDOFF_LEAD = 'done, tasks to review → ';
+
+/**
+ * Ids `session` has in `ready-to-review`, in finish order (`finished_at`
+ * ascending; ties by id) — R77's "cumulative per session". The session is the
+ * `agent_session` `tk finish` stamps; a task later approved, rejected or
+ * closed is no longer `ready-to-review` and drops out, as does one a different
+ * session re-finished.
+ */
+export const sessionReviewIds = (issues: readonly Issue[], session: string): readonly string[] =>
+  issues
+    .filter((issue) => issue.status === 'ready-to-review' && issue.metadata['agent_session'] === session)
+    .map((issue) => ({ id: issue.id as string, at: str(issue.metadata['finished_at']) ?? '' }))
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((entry) => entry.id);
+
+/** The handoff for an ordered id list; null when the list is empty (nothing to review). */
+export const handoffFor = (ids: readonly string[], webBase: string = DEFAULT_WEB_BASE, workspace?: string): Handoff | null => {
+  const list = reviewIds(ids);
+  const web = reviewLink(list, webBase, workspace);
+  if (web === null) return null;
+  const command = `tk review ${list.join(' ')}`;
+  // Parentheses would end a markdown link target early; webLink percent-encodes the query, the path is ours.
+  const target = web.replace(/\(/g, '%28').replace(/\)/g, '%29');
+  return { ids: list, command, web, markdown: `${HANDOFF_LEAD}[${command}](${target})` };
+};
+
 export interface CommentSummary {
   readonly total: number;
   /** open + sent: still needs an answer. */

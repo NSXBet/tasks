@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { IssueBlobAttachment } from "@tasks/domain";
-import { formatAttachments, rasterizeSvgImages } from "../src/presentation.js";
+import { formatAttachments, formatHandoff, rasterizeSvgImages, supportsHyperlinks } from "../src/presentation.js";
 import type { BlobContent } from "@tasks/surface";
 
 const pngBlob = (): BlobContent => ({ meta: { id: "ev-a90101", name: "dot.png", mime: "image/png", size: 4096, sha256: "a".repeat(64) }, bytes: Uint8Array.from([1, 2, 3, 4]) });
@@ -208,5 +208,29 @@ describe("list-family doors footer (D-02)", () => {
     expect(formatSearch([], "x", "http://h:1")).not.toContain("tk review");
     expect(formatBlocked([], [], "http://h:1")).not.toContain("tk review");
     expect(formatStale([], 14, "http://h:1")).not.toContain("tk review");
+  });
+});
+
+describe("handoff line rendering (R75–R76)", () => {
+  const handoff = { ids: ["tk-a", "tk-b"], command: "tk review tk-a tk-b", web: "http://x:1/tasks/tk-a?review=tk-a,tk-b&ws=/w", markdown: "done, tasks to review → [tk review tk-a tk-b](http://x:1/tasks/tk-a?review=tk-a,tk-b&ws=/w)" };
+  const tty = (env: Record<string, string>) => ({ env, isTTY: true });
+
+  it("is the markdown line off a terminal, in an unknown terminal, and inside tmux", () => {
+    expect(formatHandoff(handoff, { env: { TERM_PROGRAM: "iTerm.app" }, isTTY: false })).toBe(handoff.markdown);
+    expect(formatHandoff(handoff, tty({ TERM_PROGRAM: "Apple_Terminal", TERM: "xterm-256color" }))).toBe(handoff.markdown);
+    expect(formatHandoff(handoff, tty({ TERM_PROGRAM: "ghostty", TMUX: "/tmp/tmux-1/default,1,0" }))).toBe(handoff.markdown);
+    expect(formatHandoff(handoff, tty({ TERM: "dumb", KITTY_WINDOW_ID: "1" }))).toBe(handoff.markdown);
+  });
+
+  it("is an OSC 8 hyperlink on the command in a terminal known to render one", () => {
+    const linked = "done, tasks to review → \u001b]8;;http://x:1/tasks/tk-a?review=tk-a,tk-b&ws=/w\u001b\\tk review tk-a tk-b\u001b]8;;\u001b\\";
+    for (const env of [{ TERM_PROGRAM: "iTerm.app" }, { TERM_PROGRAM: "ghostty" }, { TERM_PROGRAM: "vscode" }, { TERM: "xterm-kitty" }, { WT_SESSION: "1" }, { VTE_VERSION: "7600" }])
+      expect(formatHandoff(handoff, tty(env)), JSON.stringify(env)).toBe(linked);
+    expect(supportsHyperlinks(tty({ VTE_VERSION: "4800" }))).toBe(false);
+  });
+
+  it("FORCE_HYPERLINK overrides detection both ways", () => {
+    expect(supportsHyperlinks({ env: { FORCE_HYPERLINK: "1" }, isTTY: false })).toBe(true);
+    expect(supportsHyperlinks(tty({ FORCE_HYPERLINK: "0", TERM_PROGRAM: "iTerm.app" }))).toBe(false);
   });
 });

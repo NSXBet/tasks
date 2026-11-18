@@ -5,7 +5,7 @@ import { cwd, exit, stdin } from "node:process";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { findBeadsWorkspace, inferPrefix, migrateBeadsJsonl, resolveBeadsJsonl, searchPath, type MigrationSummary } from "@tasks/beads";
-import { AgentAccessSchema, AgentModeSchema, AgentSchema, RunSchema, RunStateSchema, agentId, agentName, agentSlug, dependencyTarget, isBlobAttachment, issueDescription, issueFromBdWire, issueId, issuePriority, issueTitle, issueToBdWire, runId, reviewDoors, reviewIds, reviewLink, reviewTarget, readReportStat, readPrRecord, detectHarness, SprintSchema, type PrRecord, sprintSlug, sprintToBdWire, type Agent, type AgentAccess, type AgentMode, type Issue, type IssueAttachment, type IssueId, type IssuePathAttachment, type Metadata, type Run, type Sprint } from "@tasks/domain";
+import { AgentAccessSchema, AgentModeSchema, AgentSchema, RunSchema, RunStateSchema, agentId, agentName, agentSlug, dependencyTarget, isBlobAttachment, issueDescription, issueFromBdWire, issueId, issuePriority, issueTitle, issueToBdWire, runId, reviewDoors, reviewIds, reviewLink, handoffFor, sessionReviewIds, reviewTarget, readReportStat, readPrRecord, detectHarness, SprintSchema, type PrRecord, sprintSlug, sprintToBdWire, type Agent, type AgentAccess, type AgentMode, type Issue, type IssueAttachment, type IssueId, type IssuePathAttachment, type Metadata, type Run, type Sprint } from "@tasks/domain";
 import { applyRunSideEffects, canonicalTimestampCodec, err, isActiveRunState, nextRunId, ok, type IssueUnitOfWork, type Result } from "@tasks/application";
 import { DEFAULT_STORAGE, describeStorage, openEphemeralScratch, openStorage, readWorkspaceConfig, resolveStorageConfig, writeWorkspaceConfig, type StorageAdapter, type StorageConfig, type WorkspaceConfig } from "@tasks/workspace";
 import { booleanFlag, directory, parseArgs, stringFlag, ArgumentParseError, type ParsedArgs } from "./args.js";
@@ -1003,6 +1003,7 @@ ENVIRONMENT
   NO_COLOR                Disable colored output
   TK_WEB_PORT             Port for tk web when --port is absent (beats config webPort; default 21579)
   TK_SESSION              Agent session id (tk finish); also names the default tk watch subscriber
+  FORCE_HYPERLINK         1 = tk finish prints its handoff line as a terminal hyperlink, 0 = as a markdown link
 `;
 /** Fuller usage for commands whose one-line HELP entry omits real flags (`tk <cmd> -h`). */
 const CREATE_USAGE = `  create <title> [opts]   Create issue
@@ -1726,7 +1727,12 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
       // PR-02: one stat card (counts + changes-view links, never a diff) on both the human and JSON paths.
       const view = await resolveChanges({ cwd: workspace, workspace }, issue, await webBase(root!)); wire["changes"] = changesWire(view);
       // 11-03: the handoff card links the recorded PR (local mirror only — finish never runs gh).
-      wire["pr"] = readPrRecord(issue.metadata); value = wire; human = () => formatFinish(issue, view); }
+      wire["pr"] = readPrRecord(issue.metadata);
+      // R75–R77: the handoff line — every task this session has in ready-to-review, in finish order, as one link to the web review.
+      const stamped = issue.metadata["agent_session"];
+      const handoff = typeof stamped === "string" ? handoffFor(sessionReviewIds(await service.all(), stamped), await webBase(root!), root!) : null;
+      if (handoff !== null) wire["handoff"] = handoff;
+      value = wire; human = () => formatFinish(issue, view, handoff); }
     else if (["update", "close", "reopen", "defer", "undefer", "label", "set-state"].includes(command)) { const issue = await service.mutate(args, command); warnUnfrozenChangeset(issue); value = issueWire(issue); const verbs: Readonly<Record<string, string>> = { update: "Updated issue", close: "Closed", reopen: "Reopened", defer: "Deferred", undefer: "Restored", label: "Labels updated on", "set-state": "State changed on" }; human = () => confirmation(verbs[command] ?? "Updated", issue, command === "close" && stringFlag(args, "reason") !== undefined ? `: ${stringFlag(args, "reason")}` : "") + (command === "close" ? pruneSuffix(issue) : ""); }
     else if (command === "sprint") {
       const sub = args.positionals[1] ?? "list";

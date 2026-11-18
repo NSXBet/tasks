@@ -105,7 +105,7 @@ Side actors:
 **Domain (innermost):**
 - Purpose: entity schemas, branded ID types, wire codecs, status-transition policy.
 - Location: `packages/domain/src/`
-- Contains: `issue.ts` (the entity model), `review-record.ts` (harness registry, review doors, agent/comments lines), `changes-card.ts` (stat card), `pr-record.ts` (PR mirror), barrel `index.ts`.
+- Contains: `issue.ts` (the entity model), `review-record.ts` (harness registry, review doors, review-bundle links, the `tk finish` handoff line, agent/comments lines), `changes-card.ts` (stat card), `pr-record.ts` (PR mirror), barrel `index.ts`.
 - Depends on: `zod` only.
 - Used by: `application`, all adapters, `surface`.
 
@@ -172,6 +172,10 @@ Every committed write appends its events to one append-only log per workspace, `
 ### Changes stat card path
 
 Chat-facing surfaces (`tk finish`, `tk changes`, `tk show`'s fallback) print a counts-only stat card built by `statCardLine` (`packages/domain/src/changes-card.ts`), never a patch. `resolveChanges` (`packages/surface/src/operations/changes.ts`) picks the counts by a fallback ladder: closed + frozen `metadata.changeset` snapshot (no git) → live `deriveChangeset` from the branch and pinned base → the `metadata.report` cache (stale) → a frozen snapshot on a reopened task (stale) → none. `metadata.report = { changes: { commits, files, additions, deletions }, head, at }` is a counts-only stamp written by `finishIssueUow` in the same save as `agent_session`/`finished_at` (via `reportStampFor`; non-fatal, never writes `changeset.head`, so finish still never freezes) and restamped by the PR verbs `tk pr create` / `tk pr sync` in their one save. On the event wire `report` is a covered metadata key: a changed stamp appends one `task.report` (the stat card data) and never a `task.update`.
+
+### Handoff line path
+
+`tk finish` ends with one line built in `packages/domain/src/review-record.ts`: `sessionReviewIds(issues, session)` picks the ids whose `metadata.agent_session` is the finishing session and whose status is `ready-to-review`, ordered by `metadata.finished_at`; `handoffFor(ids, webBase, workspace)` turns them into `{ ids, command, web, markdown }` using `reviewLink`. The CLI (`packages/cli/src/tk.ts`, the `finish` branch) reads the issue list after the finish transaction, puts the object on `--json` as `handoff`, and `formatHandoff` (`packages/cli/src/presentation.ts`) prints the markdown line — or an OSC 8 hyperlink when `supportsHyperlinks` recognises the terminal. Nothing is stored: the line is derived from the session stamps every time. The agent extension has no finish operation — agents in pi/omp run `tk finish` through their shell, so the line reaches them as command output.
 
 ### PR sidecar path
 
