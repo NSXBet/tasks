@@ -277,7 +277,13 @@ describe("tui app", () => {
       expect(frame).toContain("COMMENTS · 0");
       expect(frame).toContain(`tk review ${id}`);
       expect(frame).toContain(`/tasks/${id}`);
-      expect(frame).toContain("comments 0 · 0 open 0 ✓");
+      // The main column opens on its Evidence tab; this task has none (R83, R87).
+      expect(frame).toContain("EVIDENCE · 0 │ DIFF");
+      expect(frame).toContain("⚠ no evidence on this task");
+      // The comments summary line sits on the Comments tab (tab, tab).
+      await setup.mockInput.pressTab();
+      await setup.mockInput.pressTab();
+      await waitForFramePredicate(setup, (value) => value.includes("comments 0 · 0 open 0 ✓"));
     } finally {
       setup.renderer.destroy();
       await store.close();

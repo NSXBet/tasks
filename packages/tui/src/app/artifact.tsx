@@ -8,7 +8,7 @@ import type { RouteEntry } from "./routes.js";
 import { colors } from "../theme.js";
 import { truncate } from "../format.js";
 import { readGuardedFile, type GuardedRead } from "../review/edit.js";
-import { ReviewKeybar, reviewEvidence, reviewTarget } from "./diff.js";
+import { ReviewKeybar, reviewTarget } from "./diff.js";
 import { EvidenceImage } from "./evidence-image.js";
 import { mdLines } from "./markdown.js";
 import { MdLineView } from "./markdown-view.js";
@@ -43,13 +43,12 @@ const targetKey = (target: ArtifactTarget): string => (target.kind === "file" ? 
 /** The comment location every view keys threads by. */
 const targetLocation = (target: ArtifactTarget): string => (target.kind === "file" ? target.path : `evidence:${target.id}`);
 
-/** The explicit target, else the review session's selected file or evidence entry. */
-const effectiveTarget = (explicit: ArtifactTarget | null, review: ReviewState | null, evidence: Parameters<typeof reviewTarget>[1]): ArtifactTarget | null => {
+/** The explicit target, else the review session's selected file. */
+const effectiveTarget = (explicit: ArtifactTarget | null, review: ReviewState | null): ArtifactTarget | null => {
   if (explicit !== null) return explicit;
   if (review === null) return null;
-  const selected = reviewTarget(review, evidence);
+  const selected = reviewTarget(review);
   if (selected === null) return null;
-  if (selected.kind === "evidence") return { kind: "evidence", id: selected.entry.id, name: selected.entry.name };
   return selected.file.path === undefined || selected.file.path === "" ? null : { kind: "file", path: selected.file.path };
 };
 
@@ -321,8 +320,7 @@ export const ArtifactView = () => {
     if (state.review === null && issueId !== null) actions.ensureReview(issueId);
   }, [state.review === null, issueId, actions.ensureReview]);
   const review = state.review;
-  const evidence = reviewEvidence(state.board.issues.find((candidate) => candidate.id === review?.issueId));
-  const target = effectiveTarget(state.artifact, review, evidence);
+  const target = effectiveTarget(state.artifact, review);
   if (review === null || target === null) return <ArtifactEmpty loading={review?.loading ?? true} />;
   return <ArtifactPage key={targetKey(target)} target={target} review={review} />;
 };

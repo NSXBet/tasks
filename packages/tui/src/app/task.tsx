@@ -2,12 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { hostname } from "node:os";
 import { isAbsolute, relative } from "node:path";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
-import { commentSummary, commentsLine, readPrRecord, reviewDoors } from "@tasks/domain";
+import { commentSummary, commentsLine, evidenceKindOf, readPrRecord, reviewDoors, type IssueBlobAttachment } from "@tasks/domain";
 import type { SessionRow } from "@tasks/surface";
 import { artifactGroups, changesTree, minimapBars, threadLocation, type ArtifactRow, type ChangesRow, type MinimapBar } from "@tasks/review/taskview";
 import { navWidth, useApp, type ReviewState } from "./context.js";
 import type { RouteEntry } from "./routes.js";
-import { TASKS_MIN_WIDTH, TASKS_WIDTH, TaskList, workingTasks } from "./tasklist.js";
+import { TASKS_MIN_WIDTH, TASKS_WIDTH, TaskList } from "./tasklist.js";
+import { DIFF_TAB_KEYS, DiffTab, liveCount, locationThreads, reviewEvidence, wrapKeyLine } from "./diff.js";
+import { EvidenceImage } from "./evidence-image.js";
+import { MAIN_TABS, bundleTasks, filteredTasks, nextToReview, reviewTally, stepTask, tallyLine, type MainTab } from "./review-filter.js";
+import { commentStatusBadge } from "@tasks/review/lifecycle";
 import { colors, priorityLabel, statusColor } from "../theme.js";
 import { relativeAge, truncate } from "../format.js";
 
@@ -15,14 +19,27 @@ import { relativeAge, truncate } from "../format.js";
  * The task view (`5`, `tk://task`) — spec VIEW 1. The center column leads
  * with the work: title, a meta line, the chips row (`worktree <path>`,
  * `<branch> → <base>`), the primary action `◧ v open diff`, the description,
- * the ARTIFACTS evidence list and the COMMENTS preview, then the review doors.
- * Sessions, changes, workspace and minimap live in a tabbed right rail
- * (`tab` / `shift+tab`, `j`/`k`, `↵` opens the diff modal). There is no
- * start-work key here. Below 100 columns the rail is hidden and the chips row
+ * then the main column's own tab row — `EVIDENCE │ DIFF │ COMMENTS`, opening
+ * on Evidence (R83; `tab` cycles) — the verdict row (`A` approve → next, `X`
+ * reject; R92) and the review doors.
+ *   Evidence: one large image with a strip of the others (`h` / `l`), kind
+ *     labels where set, `c` comments on the image at `evidence:<id>`; no
+ *     evidence → `NO_EVIDENCE_LINE` in place of the image (R84, R87). The
+ *     ARTIFACTS list (`J`/`K`, `o`) sits under it.
+ *   Diff: the full diff in place — diff.tsx's `DiffTab`, the same workbench
+ *     and keys as the full diff view (R72, R85). Its keys win on this tab.
+ *   Comments: the task's one comment store, each comment with where it was
+ *     made (R73, R86).
+ * Sessions, changes, workspace and minimap live in a tabbed right rail — a
+ * second tab row, never merged with the main one (R67; `shift+tab`, `j`/`k`,
+ * `↵` opens the diff modal). There is no start-work key here. Below 100 columns the rail is hidden and the chips row
  * keeps only the worktree chip, so the worktree never drops out of sight.
  * From 130 columns a left TASKS column (tasklist.tsx) lists the working tasks;
  * a click or `[` / `]` retargets the view (App keys TaskView by the shown id,
- * so per-task state resets on a switch).
+ * so per-task state resets on a switch). With a review bundle set the column
+ * carries the review filter (tasklist.tsx; `F` flips Review / All) and
+ * `[` / `]` and approve walk the filtered list (R82, R92); below 130 columns
+ * a one-line `REVIEW i/n · tallies` strip stands in for the hidden column.
  * `ensureReview` keeps the review session (and its 04-01 live watch) warm,
  * so CHANGES / MINIMAP / WORKSPC show the worktree's live state.
  */
@@ -38,6 +55,44 @@ export const RAIL_TABS: readonly { readonly tab: RailTab; readonly label: string
 
 /** The tab row text, `SESSIONS │ CHANGES │ WORKSPC │ MINIMAP`. */
 export const RAIL_TAB_ROW = RAIL_TABS.map((entry) => entry.label).join(" │ ");
+
+/** The main column's tab labels, in `tab` order (R83). */
+export const MAIN_TAB_LABELS: Readonly<Record<MainTab, string>> = { evidence: "EVIDENCE", diff: "DIFF", comments: "COMMENTS" };
+
+/** R87: shown in place of the image when the task has no evidence. */
+export const NO_EVIDENCE_LINE = "⚠ no evidence on this task";
+
+/** Description rows the header keeps above the tabs (2 beside the in-place diff); the rest is counted, not drawn. */
+const DESCRIPTION_ROWS = 4;
+
+/** `before shot.png` — an evidence entry's strip label: its kind (when set), then its name. */
+export const evidenceLabel = (entry: IssueBlobAttachment, nameWidth = 18): string => {
+  const kind = evidenceKindOf(entry);
+  return `${kind === null ? "" : `${kind} `}${truncate(entry.name, nameWidth)}`;
+};
+
+/**
+ * The slice of the evidence strip that fits `room` cells around `current`:
+ * grows outward from the current entry, right side first. Entries are joined
+ * by ` │ ` (3 cells).
+ */
+export const stripWindow = (labels: readonly string[], current: number, room: number): { readonly start: number; readonly end: number } => {
+  if (labels.length === 0) return { start: 0, end: 0 };
+  const at = Math.max(0, Math.min(current, labels.length - 1));
+  let start = at;
+  let end = at + 1;
+  let used = labels[at]!.length;
+  for (;;) {
+    const right = end < labels.length ? labels[end]!.length + 3 : null;
+    const left = start > 0 ? labels[start - 1]!.length + 3 : null;
+    if (right !== null && used + right <= room) { used += right; end += 1; continue; }
+    if (left !== null && used + left <= room) { used += left; start -= 1; continue; }
+    return { start, end };
+  }
+};
+
+/** A stored comment body without its `[review <loc>]` storage tag (the row prints the location itself). */
+const untagged = (body: string): string => body.replace(/^\[review [^\]]*\]\s*/, "");
 
 /** CHANGES footer while the 04-01 live watch runs (`ReviewState.watching`). */
 export const LIVE_LINE = "live from the worktree";
@@ -100,7 +155,17 @@ export const TaskView = () => {
   const focusRef = useRef(focus);
   focusRef.current = focus;
   const tab = chosenTab ?? defaultTab(review);
+  // Main-column tab (App state: the shell's key layer reads it too) and the Evidence tab's image cursor (`h` / `l`).
+  const mainTab = state.taskTab;
+  const mainTabRef = useRef(mainTab);
+  mainTabRef.current = mainTab;
+  const [imageCursor, setImageCursor] = useState(0);
+  const imageCursorRef = useRef(0);
+  imageCursorRef.current = imageCursor;
   const wide = termWidth >= NARROW_WIDTH;
+  // Read live in the key handler: a key right after a resize must not see the old width.
+  const wideRef = useRef(wide);
+  wideRef.current = wide;
   const showTasks = termWidth >= TASKS_MIN_WIDTH;
   // Keys can arrive before useKeyboard re-binds after a state change (tab, then
   // j, then ↵ in one burst): the handler reads the live tab and cursors from
@@ -142,34 +207,77 @@ export const TaskView = () => {
   // `o` opens from the list last moved in; before any move, the artifacts when there are any.
   const opensFrom = (): "artifacts" | "rail" => focusRef.current ?? (artifactRows.length > 0 ? "artifacts" : "rail");
   const setFocusNow = (next: "artifacts" | "rail"): void => { focusRef.current = next; setFocus(next); };
+  const evidence = reviewEvidence(issue);
+  const bundle = state.reviewFilter;
+  const reviewing = bundle !== null && state.tasksFilter === "review";
+  /** The rows `[` / `]` and approve walk: the TASKS column's filtered list (R82, R92). */
+  const listFor = (shown: string) => filteredTasks(state.board.issues, bundle, state.tasksFilter, shown);
+  const verdict = (status: "approved" | "rejected"): void => {
+    const shown = shownRef.current;
+    if (shown === null) return;
+    // Decide where approve goes before the status moves under the list.
+    const next = status === "approved" ? nextToReview(listFor(shown), shown, reviewing) : null;
+    void actions.setVerdict(shown, status).then((ok) => {
+      if (!ok || next === null || shownRef.current !== shown) return;
+      shownRef.current = next;
+      actions.openTask(next);
+    });
+  };
 
   useKeyboard((key) => {
     // The diff modal, composer and overlays own their keys.
     if (state.diffOpen || state.composer.mode !== "closed" || state.modalId !== null || state.paletteOpen || state.helpOpen) return;
-    if (key.sequence === "[" || key.sequence === "]") {
-      // R34: previous / next working task, wrapping. The diff view's hunk
-      // `[` / `]` never reach here (other view; the modal is guarded above).
-      const shown = shownRef.current;
-      if (shown === null) return;
-      const tasks = workingTasks(state.board.issues, shown);
-      if (tasks.length < 2) return;
-      const at = Math.max(0, tasks.findIndex((candidate) => candidate.id === shown));
-      const next = tasks[(at + (key.sequence === "]" ? 1 : tasks.length - 1)) % tasks.length]!;
-      shownRef.current = next.id;
-      actions.openTask(next.id);
-      return;
-    }
+    // The Diff tab's inline hunk edit buffer owns every key.
+    if ((state.review?.edit ?? null) !== null) return;
     if (key.name === "tab") {
-      if (!wide) return;
-      const step = key.shift ? RAIL_TABS.length - 1 : 1;
+      if (!key.shift) {
+        // R88: tab cycles the main column's tabs — Evidence → Diff → Comments.
+        const next = MAIN_TABS[(MAIN_TABS.indexOf(mainTabRef.current) + 1) % MAIN_TABS.length]!;
+        mainTabRef.current = next;
+        actions.setTaskTab(next);
+        return;
+      }
+      // shift+tab: the rail's own tab row (R67), forward.
+      if (!wideRef.current) return;
       const at = RAIL_TABS.findIndex((entry) => entry.tab === tabRef.current);
-      const next = RAIL_TABS[(at + step) % RAIL_TABS.length]!.tab;
+      const next = RAIL_TABS[(at + 1) % RAIL_TABS.length]!.tab;
       tabRef.current = next;
       setChosenTab(next);
       setFocusNow("rail");
       return;
     }
-    if (key.sequence === "J" || key.sequence === "K") {
+    // Review filter and verdict: capitals, so they never collide with the diff's own keys on the Diff tab.
+    if (key.sequence === "F") {
+      if (bundle !== null) actions.setTasksFilter(state.tasksFilter === "review" ? "all" : "review");
+      return;
+    }
+    if (key.sequence === "A") { verdict("approved"); return; }
+    if (key.sequence === "X") { verdict("rejected"); return; }
+    if (key.sequence === "V") { actions.openDiffModalAt(null, null); return; }
+    // On the Diff tab the diff's own keys win (`[` / `]` hunks, `l` line numbers, `j`/`k`, `c`, `v`, `o`, `q`, …):
+    // DiffTab binds them; only the rail's arrows and ↵ stay with the task view.
+    const inDiff = mainTabRef.current === "diff";
+    if (!inDiff && (key.sequence === "[" || key.sequence === "]")) {
+      // R34 / R82: previous / next task of the filtered list, wrapping.
+      const shown = shownRef.current;
+      if (shown === null) return;
+      const next = stepTask(listFor(shown), shown, key.sequence === "]" ? 1 : -1);
+      if (next === null) return;
+      shownRef.current = next;
+      actions.openTask(next);
+      return;
+    }
+    if (!inDiff && mainTabRef.current === "evidence" && (key.sequence === "h" || key.sequence === "l")) {
+      // R88: previous / next evidence image, wrapping.
+      if (evidence.length < 2) return;
+      const at = Math.min(imageCursorRef.current, evidence.length - 1);
+      const next = (at + (key.sequence === "l" ? 1 : evidence.length - 1)) % evidence.length;
+      imageCursorRef.current = next;
+      setImageCursor(next);
+      return;
+    }
+    if (inDiff && !(key.name === "up" || key.name === "down" || key.name === "return" || key.name === "enter" || key.sequence === "C" || key.sequence === "P")) return;
+    if (mainTabRef.current === "evidence" && (key.sequence === "J" || key.sequence === "K")) {
       const max = Math.max(0, artifactRows.length - 1);
       const next = Math.max(0, Math.min(max, Math.min(artifactCursorRef.current, max) + (key.sequence === "J" ? 1 : -1)));
       artifactCursorRef.current = next;
@@ -179,20 +287,20 @@ export const TaskView = () => {
     }
     if (key.sequence === "o") {
       // D-05: open the selected artifact (or the CHANGES file row) as a file.
-      if (opensFrom() === "artifacts") {
+      if (mainTabRef.current === "evidence" && opensFrom() === "artifacts") {
         const row = artifactRows[Math.max(0, Math.min(artifactCursorRef.current, artifactRows.length - 1))];
         if (row === undefined) return;
         if (row.kind === "evidence" && row.evidenceId !== null) actions.openArtifact({ kind: "evidence", id: row.evidenceId, name: row.name });
         else if (row.path !== null) actions.openArtifact({ kind: "file", path: row.path });
         return;
       }
-      if (wide && tabRef.current === "changes") {
+      if (wideRef.current && tabRef.current === "changes") {
         const row = changes[cursorOf("changes")];
         if (row !== undefined && row.kind === "file") actions.openArtifact({ kind: "file", path: row.path });
       }
       return;
     }
-    if (wide && (key.name === "j" || key.name === "down" || key.name === "k" || key.name === "up")) {
+    if (wideRef.current && (key.name === "j" || key.name === "down" || key.name === "k" || key.name === "up") && !(inDiff && (key.name === "j" || key.name === "k"))) {
       const delta = key.name === "j" || key.name === "down" ? 1 : -1;
       const active = tabRef.current;
       const max = Math.max(0, rowCount(active) - 1);
@@ -203,7 +311,7 @@ export const TaskView = () => {
       setFocusNow("rail");
       return;
     }
-    if (wide && (key.name === "return" || key.name === "enter")) {
+    if (wideRef.current && (key.name === "return" || key.name === "enter")) {
       if (tabRef.current === "changes") {
         const row = changes[cursorOf("changes")];
         // D-04: a file row opens the modal at that file; a dir row at the first file needing review.
@@ -216,16 +324,24 @@ export const TaskView = () => {
       return;
     }
     // 11-05 WORKSPC actions: C commit (composer) · P open pr — only on the WORKSPC tab.
-    if (wide && tabRef.current === "workspace" && (key.sequence === "C" || key.sequence === "P")) {
+    if (wideRef.current && tabRef.current === "workspace" && (key.sequence === "C" || key.sequence === "P")) {
       if (issue === undefined) return;
       if (key.sequence === "C") actions.openComposer("commit", issue.id);
       else void actions.openPr(issue.id);
       return;
     }
+    if (inDiff) return;
     switch (key.sequence) {
       case "v": actions.setView("diff"); break;
-      case "V": actions.openDiffModalAt(null, null); break;
-      case "c": if (issue !== undefined) actions.openComposer("comment", issue.id); break;
+      case "c": {
+        if (issue === undefined) break;
+        // R73 / R74 / R84: on the Evidence tab `c` comments on the image shown, at `evidence:<id>`.
+        const entry = mainTabRef.current === "evidence" ? evidence[Math.min(imageCursorRef.current, evidence.length - 1)] : undefined;
+        if (entry === undefined) actions.openComposer("comment", issue.id);
+        else if (review === null) actions.notify("review loading — try again");
+        else actions.openReviewComposer("comment", { filePath: `evidence:${entry.id}`, line: null, endLine: null, evidenceId: entry.id });
+        break;
+      }
       case "q": actions.quit(); break;
       default: break;
     }
@@ -241,11 +357,174 @@ export const TaskView = () => {
   const baseShort = (source?.base ?? null) === null ? "—" : source!.base!.slice(0, 7);
   const branchChip = issue.branch === null || issue.branch === "" ? null : `[ ${issue.branch} → ${baseShort} ]`;
   const branchInline = branchChip !== null && worktreeChip.length + 2 + branchChip.length <= centerWidth;
-  const description = issue.description === "" ? ["(no description)"] : issue.description.split("\n").slice(0, 20);
+  const descriptionLines = issue.description === "" ? ["(no description)"] : issue.description.split("\n");
+  const descriptionRows = mainTab === "diff" ? 2 : DESCRIPTION_ROWS;
+  const description = descriptionLines.slice(0, descriptionRows);
+  const descriptionMore = descriptionLines.length - description.length;
   const artifacts = artifactGroups(issue.attachments, stats, threads);
   const { counts } = artifacts;
   const panelRows = Math.max(3, termHeight - 10);
   const artifactsFocused = (focus ?? (artifactRows.length > 0 ? "artifacts" : "rail")) === "artifacts";
+  // The one comment store (R73): review threads carry a location; plain task comments are `→ task`.
+  const plainComments = issue.comments.filter((comment) => !/^\[review /.test(comment.text));
+  const commentTotal = threads.length + plainComments.length;
+  const imageAt = Math.max(0, Math.min(imageCursor, evidence.length - 1));
+  const shownEvidence = evidence[imageAt];
+  const tabCount: Readonly<Record<MainTab, string>> = {
+    evidence: `${evidence.length}`,
+    diff: source === null ? "…" : `${stats.length} file${stats.length === 1 ? "" : "s"}`,
+    comments: `${commentTotal}`,
+  };
+  const tally = bundle === null ? null : reviewTally(state.board.issues, bundle);
+  const bundleAt = bundle === null ? -1 : bundleTasks(state.board.issues, bundle).findIndex((candidate) => candidate.id === issue.id);
+  const railHint = wide ? "  shift+tab rail tabs" : "";
+  const keyHints = mainTab === "evidence"
+    ? [`tab main tabs  h/l image  [ ] task  c comment on the image  J/K artifacts  o open${railHint}  q quit`]
+    : mainTab === "diff"
+      ? [DIFF_TAB_KEYS, `tab main tabs${railHint}  V diff modal  q quit`]
+      : [`tab main tabs  [ ] task  c comment${railHint}  q quit`];
+  const hintRows = keyHints.flatMap((line) => wrapKeyLine(line, centerWidth));
+  // The large image's cell box (R84): the rows the terminal has left once the header, the tab row, the rows under
+  // the image (caption, strip, its comments, the ARTIFACTS list) and the footer are drawn — never under 6.
+  const headerRows = 6 + (wide && branchChip !== null && !branchInline ? 1 : 0) + 1 + description.length + (descriptionMore > 0 ? 1 : 0) + (!showTasks && bundle !== null ? 2 : 0) + 3;
+  const imageThreads = shownEvidence === undefined ? 0 : Math.min(3, locationThreads(threads, `evidence:${shownEvidence.id}`).length);
+  const underImage = 3 + imageThreads + 3 + artifacts.groups.length + artifactRows.length + (artifactRows.length > 0 ? 1 : 0);
+  const imageBox = { width: Math.max(8, centerWidth - 4), height: Math.max(6, termHeight - headerRows - (3 + hintRows.length) - 1 - underImage) };
+
+  const mainTabRow = (
+    <box style={{ flexDirection: "column", flexShrink: 0, marginTop: 1 }}>
+      <box style={{ flexDirection: "row", height: 1 }}>
+        {MAIN_TABS.map((entry, index) => (
+          <box key={entry} onMouseDown={() => actions.setTaskTab(entry)}>
+            <text fg={entry === mainTab ? colors.accent : colors.dim} content={`${index === 0 ? "" : " │ "}${MAIN_TAB_LABELS[entry]} · ${tabCount[entry]}`} />
+          </box>
+        ))}
+        {centerWidth >= 60 ? <text fg={colors.border} content="   tab cycles" /> : null}
+      </box>
+      <text>
+        {MAIN_TABS.map((entry, index) => (
+          <span key={entry} fg={entry === mainTab ? colors.accent : colors.border}>
+            {`${index === 0 ? "" : "───"}${(entry === mainTab ? "━" : "─").repeat(`${MAIN_TAB_LABELS[entry]} · ${tabCount[entry]}`.length)}`}
+          </span>
+        ))}
+      </text>
+    </box>
+  );
+
+  const evidencePanel = (() => {
+    const labels = evidence.map((entry) => evidenceLabel(entry));
+    const strip = stripWindow(labels, imageAt, Math.max(10, centerWidth - 18));
+    const here = shownEvidence === undefined ? [] : locationThreads(threads, `evidence:${shownEvidence.id}`);
+    const kind = shownEvidence === undefined ? null : evidenceKindOf(shownEvidence);
+    return (
+      <box style={{ flexDirection: "column" }}>
+        {shownEvidence === undefined ? (
+          <box style={{ flexDirection: "column" }}>
+            <text fg={colors.yellow} content={truncate(NO_EVIDENCE_LINE, centerWidth)} />
+            <text fg={colors.dim} content={truncate(`attach it: tk attach ${issue.id} --evidence <file> [--kind mock|before|after]`, centerWidth)} />
+          </box>
+        ) : (
+          <box style={{ flexDirection: "column" }}>
+            {/* Keyed per entry: an image never morphs into the next one in place. */}
+            <EvidenceImage
+              key={shownEvidence.id}
+              issueId={issue.id}
+              refId={shownEvidence.id}
+              maxCellWidth={imageBox.width}
+              box={imageBox}
+              caption={{ comments: liveCount(threads, `evidence:${shownEvidence.id}`) }}
+            />
+            <text>
+              {kind === null ? null : <span fg={colors.yellow}>{`  ${kind}`}</span>}
+              <span fg={colors.dim}>{truncate(`  ${shownEvidence.mime} · c comment on this image`, Math.max(1, centerWidth - (kind === null ? 0 : kind.length + 2)))}</span>
+            </text>
+            <text>
+              <span fg={colors.dim}>{`h ‹ ${strip.start > 0 ? "… " : ""}`}</span>
+              {labels.slice(strip.start, strip.end).map((label, offset) => {
+                const index = strip.start + offset;
+                return (
+                  <span key={evidence[index]!.id} fg={index === imageAt ? colors.accent : colors.dim} bg={index === imageAt ? colors.selection : colors.bg}>
+                    {`${offset === 0 ? "" : " │ "}${label}`}
+                  </span>
+                );
+              })}
+              <span fg={colors.dim}>{`${strip.end < labels.length ? " …" : ""} › l  ${imageAt + 1} / ${evidence.length}`}</span>
+            </text>
+            {here.slice(0, 3).map((thread) => {
+              const first = thread.comments[0];
+              return (
+                <text key={thread.id}>
+                  <span fg={colors.cyan}>{`  ${first?.author ?? "?"}: `}</span>
+                  <span fg={colors.text}>{truncate(untagged((first?.body ?? "").split("\n")[0] ?? ""), Math.max(8, centerWidth - (first?.author.length ?? 1) - 6))}</span>
+                </text>
+              );
+            })}
+          </box>
+        )}
+
+        <text fg={colors.dim} style={{ marginTop: 1 }} content={truncate("ARTIFACTS — evidence on the task", centerWidth)} />
+        <text>
+          <span fg={colors.dim}>{`${counts.src} src · `}</span>
+          <span fg={colors.yellow}>{`${counts.edit} edit`}</span>
+          <span fg={colors.dim}> · </span>
+          <span fg={colors.green}>{`${counts.new} new`}</span>
+          <span fg={colors.dim}>{` · ${counts.other} other`}</span>
+        </text>
+        {artifacts.groups.map((group) => (
+          <box key={group.label} style={{ flexDirection: "column" }}>
+            <text fg={colors.dim} content={`${group.label} (${group.rows.length})`} />
+            {group.rows.map((row) => {
+              const active = artifactsFocused && artifactRows[artifactAt]?.key === row.key;
+              return (
+                <text key={row.key}>
+                  <span fg={active ? colors.accent : colors.text} bg={active ? colors.selection : colors.bg}>{truncate(`${active ? "▸" : " "} ${row.name}`, centerWidth - 6).padEnd(centerWidth - 6)}</span>
+                  <span fg={row.comments > 0 ? REVIEW_DOT : colors.dim}>{row.comments > 0 ? `● ${row.comments}` : "—"}</span>
+                </text>
+              );
+            })}
+          </box>
+        ))}
+        {artifactRows.length > 0 ? <text fg={colors.dim} content={truncate("J/K select · o open", centerWidth)} /> : null}
+      </box>
+    );
+  })();
+
+  const commentsPanel = (
+    <box style={{ flexDirection: "column" }}>
+      <text>
+        <span fg={colors.dim}>{`COMMENTS · ${commentTotal}`}</span>
+        <span fg={colors.border}>{truncate(`   ${commentsLine(commentSummary(issue))}`, Math.max(0, centerWidth - 14))}</span>
+      </text>
+      {commentTotal === 0 ? <text fg={colors.dim} content={truncate("no comments yet — c adds one", centerWidth)} /> : null}
+      {threads.map((thread) => {
+        const where = `${threadLocation(thread)}${thread.line !== undefined ? `:${thread.line}` : ""}`;
+        const badge = commentStatusBadge(thread.status);
+        return (
+          <box key={thread.id} style={{ flexDirection: "column" }}>
+            {thread.comments.map((comment, index) => {
+              const lead = index === 0 ? `${badge} ` : "  ↳ ";
+              const tail = index === 0 ? ` → ${where}` : "";
+              return (
+                <text key={comment.id}>
+                  <span fg={thread.status === "resolved" ? colors.green : colors.dim}>{lead}</span>
+                  <span fg={colors.cyan}>{`${comment.author}: `}</span>
+                  <span fg={colors.text}>{truncate(untagged(comment.body.split("\n")[0] ?? ""), Math.max(8, centerWidth - lead.length - comment.author.length - tail.length - 3))}</span>
+                  <span fg={colors.dim}>{tail}</span>
+                </text>
+              );
+            })}
+          </box>
+        );
+      })}
+      {plainComments.map((comment) => (
+        <text key={comment.id}>
+          <span fg={colors.cyan}>{`${comment.author}: `}</span>
+          <span fg={colors.text}>{truncate(comment.text.split("\n")[0] ?? "", Math.max(8, centerWidth - comment.author.length - 10))}</span>
+          <span fg={colors.dim}> → task</span>
+        </text>
+      ))}
+    </box>
+  );
 
   const tabRow = (
     <box style={{ flexDirection: "column", flexShrink: 0 }}>
@@ -314,7 +593,7 @@ export const TaskView = () => {
               </text>
             );
           })}
-          {hint("↵ diff modal · tab next")}
+          {hint("↵ diff modal · shift+tab next")}
           {review?.watching === true ? (
             <text>
               <span fg={colors.dim}>{`${LIVE_LINE} `}</span>
@@ -373,8 +652,8 @@ export const TaskView = () => {
       {/* left: the working tasks (R34), beside the VIEWS nav */}
       {showTasks ? <TaskList shownId={issue.id} height={termHeight} /> : null}
       {/* center: the work, front and center */}
-      <scrollbox style={{ flexGrow: 1 }} stickyScroll={false}>
-        <box style={{ flexDirection: "column", paddingLeft: 1, paddingTop: 1 }}>
+      <box style={{ flexGrow: 1, flexDirection: "column", paddingLeft: 1, paddingTop: 1 }}>
+        <box style={{ flexDirection: "column", flexShrink: 0 }}>
           <text fg={colors.text} content={truncate(issue.title, centerWidth)} />
           <text>
             <span fg={colors.dim}>{`${issue.id} · `}</span>
@@ -395,54 +674,42 @@ export const TaskView = () => {
             {description.map((line, index) => (
               <text key={index} fg={issue.description === "" ? colors.dim : colors.text} content={truncate(line, centerWidth)} />
             ))}
+            {descriptionMore > 0 ? <text fg={colors.dim} content={`… +${descriptionMore} more line${descriptionMore === 1 ? "" : "s"}`} /> : null}
           </box>
-
-          <text fg={colors.dim} style={{ marginTop: 1 }} content={truncate("ARTIFACTS — evidence on the task", centerWidth)} />
+          {/* Below 130 columns the TASKS column is hidden: the review filter keeps one line here. */}
+          {!showTasks && bundle !== null && tally !== null ? (
+            <text style={{ marginTop: 1 }}>
+              <span fg={colors.accent}>{reviewing ? `REVIEW ${bundleAt < 0 ? "–" : bundleAt + 1}/${tally.total}` : `ALL · bundle of ${tally.total}`}</span>
+              <span fg={colors.dim}>{truncate(` · ${tallyLine(tally)} · [ ] task · F ${reviewing ? "all" : "review"}`, Math.max(1, centerWidth - 16))}</span>
+            </text>
+          ) : null}
+          {mainTabRow}
+        </box>
+        {/* keyed per tab: the panel swaps whole, never morphs in place */}
+        {mainTab === "diff" ? (
+          <box key="diff" style={{ flexGrow: 1, flexDirection: "column" }}>
+            <DiffTab width={centerWidth} keys={!state.diffOpen && state.modalId === null && !state.paletteOpen && !state.helpOpen} />
+          </box>
+        ) : (
+          <scrollbox key={mainTab} style={{ flexGrow: 1 }} stickyScroll={false}>
+            {mainTab === "evidence" ? evidencePanel : commentsPanel}
+          </scrollbox>
+        )}
+        <box style={{ flexDirection: "column", flexShrink: 0 }}>
+          {/* verdict — per task; approve advances the filtered list (R78, R92) */}
           <text>
-            <span fg={colors.dim}>{`${counts.src} src · `}</span>
-            <span fg={colors.yellow}>{`${counts.edit} edit`}</span>
+            <span fg={colors.green}>A ✓ approve → next</span>
             <span fg={colors.dim}> · </span>
-            <span fg={colors.green}>{`${counts.new} new`}</span>
-            <span fg={colors.dim}>{` · ${counts.other} other`}</span>
+            <span fg={colors.red}>X ✕ reject</span>
+            {bundle !== null && showTasks ? <span fg={colors.dim}> · F filter</span> : null}
           </text>
-          {artifacts.groups.map((group) => (
-            <box key={group.label} style={{ flexDirection: "column" }}>
-              <text fg={colors.dim} content={`${group.label} (${group.rows.length})`} />
-              {group.rows.map((row) => {
-                const active = artifactsFocused && artifactRows[artifactAt]?.key === row.key;
-                return (
-                  <text key={row.key}>
-                    <span fg={active ? colors.accent : colors.text} bg={active ? colors.selection : colors.bg}>{truncate(`${active ? "▸" : " "} ${row.name}`, centerWidth - 6).padEnd(centerWidth - 6)}</span>
-                    <span fg={row.comments > 0 ? REVIEW_DOT : colors.dim}>{row.comments > 0 ? `● ${row.comments}` : "—"}</span>
-                  </text>
-                );
-              })}
-            </box>
+          {hintRows.map((row, index) => (
+            <text key={`${index}:${row}`} fg={colors.dim} content={row} />
           ))}
-          {artifactRows.length > 0 ? <text fg={colors.dim} content={truncate("J/K select · o open", centerWidth)} /> : null}
-
-          <text style={{ marginTop: 1 }}>
-            <span fg={colors.dim}>{`COMMENTS · ${threads.length}`}</span>
-            <span fg={colors.border}>{truncate(`   ${commentsLine(commentSummary(issue))}`, Math.max(0, centerWidth - 14))}</span>
-          </text>
-          {threads.slice(0, 5).map((thread) => {
-            const first = thread.comments[0];
-            // The stored body carries its own `[review <location>] ` tag; the row prints the location itself.
-            const body = ((first?.body ?? "").split("\n")[0] ?? "").replace(/^\[review [^\]]*\]\s*/, "");
-            const where = `${threadLocation(thread)}${thread.line !== undefined ? `:${thread.line}` : ""}`;
-            return (
-              <text key={thread.id}>
-                <span fg={colors.cyan}>{`${first?.author ?? "?"}: `}</span>
-                <span fg={colors.text}>{truncate(body, Math.max(8, centerWidth - where.length - (first?.author.length ?? 1) - 6))}</span>
-                <span fg={colors.dim}>{` → ${where}`}</span>
-              </text>
-            );
-          })}
-
-          <text fg={colors.dim} style={{ marginTop: 1 }} content={truncate(`review  TUI ${doors.tui}`, centerWidth)} />
+          <text fg={colors.dim} content={truncate(`review  TUI ${doors.tui}`, centerWidth)} />
           <text fg={colors.dim} content={truncate(`        web ${doors.web}`, centerWidth)} />
         </box>
-      </scrollbox>
+      </box>
 
       {/* right: tabbed rail */}
       {wide ? (

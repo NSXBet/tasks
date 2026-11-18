@@ -5,6 +5,7 @@ import type { ReviewThread } from "@tasks/review";
 import type { Board, FilterKind, ImageSize, TuiStore } from "../store.js";
 import type { ReviewSource } from "../review/source.js";
 import type { WatchEvent } from "@tasks/surface";
+import type { MainTab, TasksFilter } from "./review-filter.js";
 
 export type ViewKind = "list" | "board" | "graph" | "insights" | "task" | "artifact" | "diff";
 
@@ -157,9 +158,13 @@ export interface AppState {
   /**
    * Review bundle: the ordered task ids of `tk review a b c` (deep link
    * `?review=a,b,c`), meant as the review filter on the task view's TASKS
-   * column (spec R79–R82). Null = no filter. Stored only — nothing reads it yet.
+   * column (spec R79–R82). Null = no filter.
    */
   readonly reviewFilter: readonly string[] | null;
+  /** With a bundle set: the TASKS column lists only the bundle (`review`, the default) or every working task (`all`). */
+  readonly tasksFilter: TasksFilter;
+  /** The task view's main-column tab (R83); every task opens on `evidence`. */
+  readonly taskTab: MainTab;
   /** The artifact view's target; null = the review's selected file. */
   readonly artifact: ArtifactTarget | null;
   readonly toast: string | null;
@@ -183,6 +188,10 @@ export interface AppActions {
   readonly openTask: (id: string) => void;
   /** Set (or with null / an empty list, clear) the review bundle behind the TASKS column's review filter. */
   readonly setReviewFilter: (ids: readonly string[] | null) => void;
+  /** Flip the TASKS column between the review bundle and all working tasks (no-op without a bundle). */
+  readonly setTasksFilter: (filter: TasksFilter) => void;
+  /** Select the task view's main-column tab (Evidence | Diff | Comments). */
+  readonly setTaskTab: (tab: MainTab) => void;
   readonly openComposer: (mode: Exclude<ComposerMode, "closed">, forId?: string | null, initial?: string) => void;
   readonly closeComposer: () => void;
   /** WORKSPC `C` (11-05): `commitWorktree` — git commit --all in the task worktree, never pushed. */
@@ -190,6 +199,8 @@ export interface AppActions {
   /** WORKSPC `P` (11-05): `prCreate`, the same path as `tk pr create <id>`. */
   readonly openPr: (id: string) => Promise<void>;
   readonly setStatus: (id: string, status: string) => Promise<void>;
+  /** The reviewer's verdict on one task (R78): the status transition to approved / rejected. Resolves false when it was refused. */
+  readonly setVerdict: (id: string, status: "approved" | "rejected") => Promise<boolean>;
   readonly claim: (id: string) => Promise<void>;
   readonly comment: (id: string, body: string) => Promise<void>;
   readonly create: (title: string, priority: number, labels: readonly string[]) => Promise<void>;

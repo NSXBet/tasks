@@ -7,13 +7,14 @@ import { reviewSelectionText } from "../review/selection.js";
 import { startReviewWatch } from "../review/live.js";
 import { applyHunkEdit, hunkEditRange, readHunkRegion } from "../review/edit.js";
 import type { BootSlots } from "./routes.js";
+import type { MainTab, TasksFilter } from "./review-filter.js";
 import { AppContext, useApp, type AppActions, type AppContextValue, type AppState, type ArtifactTarget, type ReviewState, type ViewKind } from "./context.js";
 import { Composer } from "./composer.js";
 import { HelpOverlay } from "./help.js";
 import { NavRail } from "./nav.js";
 import { TaskView } from "./task.js";
 import { ArtifactView } from "./artifact.js";
-import { DiffView, DiffModal, HUNK_SHELL_KEYS, locationThreads, reviewEvidence, reviewTarget } from "./diff.js";
+import { DiffView, DiffModal, HUNK_SHELL_KEYS, locationThreads, reviewTarget } from "./diff.js";
 import { needsReview } from "@tasks/review/taskview";
 import { IssueList } from "./list.js";
 import { KanbanBoard } from "./kanban.js";
@@ -49,11 +50,6 @@ const clampPriority = (value: number): number => Math.min(4, Math.max(0, value))
  * file's hunk count. Layout and thread selection are untouched.
  */
 const mergeLiveSource = (current: ReviewState, source: ReviewSource): ReviewState => {
-  // An evidence entry (past the files) keeps its place among the entries.
-  const previousFiles = current.source?.files.length ?? 0;
-  if (current.source !== null && current.fileIndex >= previousFiles) {
-    return { ...current, source, fileIndex: source.files.length + (current.fileIndex - previousFiles), hunkIndex: null, loading: false };
-  }
   const previousPath = current.source?.files[current.fileIndex]?.path ?? null;
   const byPath = previousPath === null ? -1 : source.files.findIndex((file) => file.path === previousPath);
   const fileIndex = byPath >= 0 ? byPath : current.fileIndex < source.files.length ? current.fileIndex : 0;
@@ -83,6 +79,8 @@ export const App = ({ store, actor, onQuit, wipLimit = null, imageSize = DEFAULT
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState(0);
   const [detailId, setDetailId] = useState<string | null>(boot?.detailId ?? null);
+  const detailRef = useRef(detailId);
+  detailRef.current = detailId;
   const [composer, setComposer] = useState<AppState["composer"]>(boot?.composer ?? { mode: "closed", forId: null, initial: "", confirm: null, review: null });
   const [boardSel, setBoardSel] = useState({ col: 0, row: 0 });
   const [graphId, setGraphId] = useState<string | null>(boot?.graphId ?? null);
@@ -90,6 +88,8 @@ export const App = ({ store, actor, onQuit, wipLimit = null, imageSize = DEFAULT
   const [diffOpen, setDiffOpen] = useState(boot?.diffOpen ?? false);
   const [reviewId, setReviewId] = useState<string | null>(boot?.reviewId ?? null);
   const [reviewFilter, setReviewFilter] = useState<readonly string[] | null>(boot?.reviewFilter ?? null);
+  const [tasksFilter, setTasksFilter] = useState<TasksFilter>("review");
+  const [taskTab, setTaskTab] = useState<MainTab>("evidence");
   const [review, setReview] = useState<ReviewState | null>(null);
   const [artifact, setArtifact] = useState<ArtifactTarget | null>(null);
   const commentStoreRef = useRef<ReviewCommentStore | null>(null);
@@ -278,8 +278,11 @@ export const App = ({ store, actor, onQuit, wipLimit = null, imageSize = DEFAULT
     setSearch,
     setSelected,
     openDetail: (id) => { setDetailId(id); setView("list"); },
-    openTask: (id) => { setDetailId(id); setView("task"); setDiffOpen(false); },
-    setReviewFilter: (ids) => setReviewFilter(ids === null || ids.length === 0 ? null : ids),
+    // Every task opens on Evidence (R83); a re-open of the shown task keeps its tab.
+    openTask: (id) => { if (detailRef.current !== id) setTaskTab("evidence"); detailRef.current = id; setDetailId(id); setView("task"); setDiffOpen(false); },
+    setReviewFilter: (ids) => { setReviewFilter(ids === null || ids.length === 0 ? null : ids); setTasksFilter("review"); },
+    setTasksFilter,
+    setTaskTab,
     closeDetail: () => setDetailId(null),
     openComposer: (mode, forId = null, initial = "") => setComposer({ mode, forId: forId ?? null, initial, confirm: null, review: null }),
     setBoardSel,
@@ -311,6 +314,13 @@ export const App = ({ store, actor, onQuit, wipLimit = null, imageSize = DEFAULT
       const outcome = await store.surface.status(id, { status });
       if (reportError(outcome, `status ${id}`)) notify(`${id} → ${status}`);
       await refresh();
+    },
+    setVerdict: async (id, status) => {
+      const outcome = await store.surface.status(id, { status });
+      const ok = reportError(outcome, `${status === "approved" ? "approve" : "reject"} ${id}`);
+      if (ok) notify(status === "approved" ? `✓ approved ${id}` : `✕ rejected ${id}`);
+      await refresh();
+      return ok;
     },
     claim: async (id) => {
       const outcome = await store.surface.claim(id);
@@ -416,16 +426,11 @@ export const App = ({ store, actor, onQuit, wipLimit = null, imageSize = DEFAULT
         setComposer({ mode: "review-comment", forId: review.issueId, initial: "", confirm: null, review: { ...placement, threadId: null, commentId: null } });
         return;
       }
-      const target = reviewTarget(review, reviewEvidence(boardRef.current.issues.find((candidate) => candidate.id === review.issueId)));
+      const target = reviewTarget(review);
       const here = target === null ? review.threads : locationThreads(review.threads, target.location);
       const thread = here[review.threadIndex] ?? null;
       if (kind === "comment" || kind === "file") {
         if (target === null) return;
-        if (target.kind === "evidence") {
-          // D-06: an evidence entry takes comments at `evidence:<id>` (no line).
-          setComposer({ mode: "review-comment", forId: review.issueId, initial: "", confirm: null, review: { filePath: target.location, line: null, endLine: null, threadId: null, commentId: null, evidenceId: target.entry.id } });
-          return;
-        }
         // `file` (C) is a file-level thread: no line anchor.
         const anchor = kind === "file" || review.hunkIndex === null ? null : hunkAnchorLine(target.file, review.hunkIndex);
         setComposer({ mode: "review-comment", forId: review.issueId, initial: "", confirm: null, review: { filePath: target.file.path ?? "", line: anchor, endLine: null, threadId: null, commentId: null, evidenceId: null } });
@@ -473,7 +478,7 @@ export const App = ({ store, actor, onQuit, wipLimit = null, imageSize = DEFAULT
     },
     setReviewThreadStatus: async (key) => {
       if (review === null) return;
-      const selected = reviewTarget(review, reviewEvidence(boardRef.current.issues.find((candidate) => candidate.id === review.issueId)));
+      const selected = reviewTarget(review);
       const here = selected === null ? review.threads : locationThreads(review.threads, selected.location);
       const thread = here[review.threadIndex] ?? null;
       if (thread === null) return;
@@ -580,8 +585,8 @@ export const App = ({ store, actor, onQuit, wipLimit = null, imageSize = DEFAULT
 
   const state: AppState = useMemo(() => ({
     store, actor, imageSize, board, stale, view, navHidden, helpOpen, modalId, paletteOpen, filter, search, selected, detailId, composer,
-    boardSel: { ...boardSel }, graphId, graphWalk, diffOpen, review, reviewFilter, artifact, insightsSel: { ...insightsSel }, wipLimit, toast,
-  }), [store, actor, imageSize, board, stale, view, navHidden, helpOpen, modalId, paletteOpen, filter, search, selected, detailId, composer, boardSel, graphId, graphWalk, diffOpen, review, reviewFilter, artifact, insightsSel, wipLimit, toast]);
+    boardSel: { ...boardSel }, graphId, graphWalk, diffOpen, review, reviewFilter, tasksFilter, taskTab, artifact, insightsSel: { ...insightsSel }, wipLimit, toast,
+  }), [tasksFilter, taskTab, store, actor, imageSize, board, stale, view, navHidden, helpOpen, modalId, paletteOpen, filter, search, selected, detailId, composer, boardSel, graphId, graphWalk, diffOpen, review, reviewFilter, artifact, insightsSel, wipLimit, toast]);
 
   const value: AppContextValue = useMemo(() => ({ state, actions, lastEvent }), [state, actions, lastEvent]);
 
@@ -658,6 +663,9 @@ const ShellKeys = (): null => {
     if (state.diffOpen) { if (key.name === "escape") actions.closeDiffModal(); return; }
     // Hunk's layout and jump keys win over the view switches in the review views.
     if (state.view === "diff" && HUNK_SHELL_KEYS.has(key.sequence)) return;
+    // The task view's Diff tab is the same diff in place: its keys win there too.
+    const diffTab = state.view === "task" && state.taskTab === "diff";
+    if (diffTab && HUNK_SHELL_KEYS.has(key.sequence)) return;
     // The artifact view's `g` is its jump-to-top; its other keys are view switches as usual.
     if (state.view === "artifact" && key.sequence === "g") return;
     // The four views on the rail. Task, artifact and diff are pages of one task, reached from it (t / v / o), not switched to.
@@ -669,7 +677,7 @@ const ShellKeys = (): null => {
       // edits); the shell only provides escape-to-list. An active hunk
       // selection takes the first esc (useReviewKeys clears it).
       if (key.name === "escape") {
-        if (state.view === "diff" && (state.review?.selection ?? null) !== null) return;
+        if ((state.view === "diff" || diffTab) && (state.review?.selection ?? null) !== null) return;
         actions.setView("list");
       }
       return;

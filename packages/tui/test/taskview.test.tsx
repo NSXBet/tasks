@@ -33,14 +33,14 @@ const renderTask = async (repo: string, id: string, width = 140) => {
 };
 
 describe("tui task view (09-03)", () => {
-  test("CHANGES tab tree follows worktree edits live; tab cycles the rail", async () => {
+  test("CHANGES tab tree follows worktree edits live; shift+tab cycles the rail, tab the main tabs", async () => {
     const { repo, id, worktree } = repoWithWork();
     write(worktree, "src/a.ts", "export const a = 2; // EDIT_A\n");
     const { store, setup } = await renderTask(repo, id);
     try {
       const first = await waitForFramePredicate(setup, (frame) => frame.includes(RAIL_TAB_ROW) && changesRow(frame, "a.ts", "M"), 12000);
       expect(first).toContain("▸ src/");
-      expect(first).toContain("↵ diff modal · tab next");
+      expect(first).toContain("↵ diff modal · shift+tab next");
       // Edit only once the live watch runs (an edit before it subscribes is not an event).
       await waitForFrameText(setup, LIVE_LINE, 12000);
 
@@ -53,16 +53,18 @@ describe("tui task view (09-03)", () => {
       const live = await waitForFramePredicate(setup, (frame) => changesRow(frame, "b.ts", "A"), 15000);
       expect(changesRow(live, "a.ts", "M")).toBe(true);
 
-      // CHANGES → WORKSPC → MINIMAP.
-      await setup.mockInput.pressTab();
-      await waitForFrameText(setup, "host     ", 5000);
-      await setup.mockInput.pressTab();
-      const minimap = await waitForFrameText(setup, "↵ open in the diff modal", 5000);
-      expect(minimap).not.toContain("↵ diff modal · tab next");
-      // shift+tab goes back to WORKSPC.
+      // The rail's tabs moved to shift+tab: CHANGES → WORKSPC → MINIMAP.
       await setup.mockInput.pressTab({ shift: true });
-      const back = await waitForFrameText(setup, "host     ", 5000);
-      expect(back).not.toContain("↵ open in the diff modal");
+      await waitForFrameText(setup, "host     ", 5000);
+      await setup.mockInput.pressTab({ shift: true });
+      const minimap = await waitForFrameText(setup, "↵ open in the diff modal", 5000);
+      expect(minimap).not.toContain("↵ diff modal · shift+tab next");
+      // Plain tab cycles the main column's tabs and leaves the rail on MINIMAP.
+      expect(minimap).toContain("h/l image");
+      await setup.mockInput.pressTab();
+      const diffTab = await waitForFrameText(setup, "]/[ hunk", 5000);
+      expect(diffTab).toContain("↵ open in the diff modal");
+      expect(diffTab).not.toContain("h/l image");
     } finally {
       setup.renderer.destroy();
       await store.close();
@@ -89,27 +91,32 @@ describe("tui task view (09-03)", () => {
       expect(frame).toContain("0 src · 0 edit · 0 new · 1 other");
       expect(frame).toContain("UNREFERENCED (1)");
       expect(frame).toContain("shot.png");
-      expect(frame).toContain("kyle: is this bounded?");
-      expect(frame).toContain("→ src/a.ts:1");
-      expect(frame).not.toContain("second line");
+      expect(frame).toContain("EVIDENCE · 1 │ DIFF · 1 file │ COMMENTS · 1");
       expect(frame).not.toContain("s:start");
       // The work comes first: no sessions table until the SESSIONS tab is chosen.
       expect(frame).not.toContain("STATUS  SESSION");
       const lines = frame.split("\n");
       const row = (needle: string): number => lines.findIndex((line) => line.includes(needle));
       expect(row("◧ v open diff")).toBeLessThan(row("ARTIFACTS"));
-      expect(row("ARTIFACTS")).toBeLessThan(row("COMMENTS · 1"));
-      expect(row("COMMENTS · 1")).toBeLessThan(row("review  TUI"));
+      expect(row("COMMENTS · 1")).toBeLessThan(row("ARTIFACTS"));
+      expect(row("ARTIFACTS")).toBeLessThan(row("review  TUI"));
 
-      await setup.mockInput.pressTab();
+      await setup.mockInput.pressTab({ shift: true });
       const workspace = await waitForFrameText(setup, "host     ", 5000);
       expect(workspace).toMatch(/state\s+1 dirty/);
-      await setup.mockInput.pressTab();
+      await setup.mockInput.pressTab({ shift: true });
       const minimap = await waitForFrameText(setup, "a.ts#1", 5000);
       expect(minimap).toContain("█");
-      await setup.mockInput.pressTab();
+      await setup.mockInput.pressTab({ shift: true });
       const sessions = await waitForFrameText(setup, "STATUS  SESSION", 5000);
       expect(sessions).toContain("sessions live in the rail");
+
+      // The Comments tab (tab, tab) lists the one store with each comment's location.
+      await setup.mockInput.pressTab();
+      await setup.mockInput.pressTab();
+      const comments = await waitForFrameText(setup, "kyle: is this bounded?", 5000);
+      expect(comments).toContain("→ src/a.ts:1");
+      expect(comments).not.toContain("second line");
     } finally {
       setup.renderer.destroy();
       await store.close();
@@ -241,7 +248,7 @@ describe("tui diff modal and evidence (09-04)", () => {
       await setup.mockInput.pressEscape();
       const back = await waitForFrameWithout(setup, MODAL_EXPAND_HINT, 6000);
       expect(back).toContain(RAIL_TAB_ROW);
-      expect(back).toContain("↵ diff modal · tab next");
+      expect(back).toContain("↵ diff modal · shift+tab next");
       expect(back).toContain("◧ v open diff");
       // Same cursor: ↵ opens z.ts again (a dir row would open the first file needing review, a.ts).
       setup.mockInput.pressEnter();
@@ -304,7 +311,7 @@ describe("tui diff modal and evidence (09-04)", () => {
     }
   }, 30000);
 
-  test("the full diff view walks past the files into EVIDENCE; c comments at evidence:<id>", async () => {
+  test("R74: the full diff view no longer walks into evidence — ] and . stop at the last file", async () => {
     const { repo, id, worktree } = repoWithWork();
     write(worktree, "src/a.ts", "export const a = 2; // EDIT_A\n");
     const shots = scratchDir("tk-tui-taskview-png-");
@@ -316,36 +323,17 @@ describe("tui diff modal and evidence (09-04)", () => {
       { width: 140, height: 40, useThread: false },
     );
     try {
-      const first = await waitForFramePredicate(setup, (frame) => frame.includes("EDIT_A") && frame.includes("EVIDENCE · 1"), 12000);
-      expect(first).toContain("▣ shot.png · 💬 0");
-      let frame = first;
-      for (let press = 0; press < 4 && !frame.includes("evidence · shot.png"); press++) {
-        await setup.mockInput.pressKey("]");
-        await Bun.sleep(150);
-        frame = setup.captureCharFrame();
+      const first = await waitForFrameText(setup, "EDIT_A", 12000);
+      expect(first).not.toContain("EVIDENCE · 1");
+      expect(first).not.toContain("shot.png");
+      for (const key of ["]", "]", "]", ".", "."]) {
+        await setup.mockInput.pressKey(key);
+        await Bun.sleep(120);
       }
-      frame = await waitForFramePredicate(setup, (value) => value.includes("evidence · shot.png") && /▣ evidence:ev-[a-z0-9]{6} · shot\.png · 💬 0/.test(value), 6000);
-      expect(frame).not.toContain("EDIT_A");
-      const evId = /▣ evidence:(ev-[a-z0-9]{6})/.exec(frame)![1]!;
-      // j/k are no-ops on evidence; `]` clamps at the last entry.
-      await setup.mockInput.pressKey("j");
-      await setup.mockInput.pressKey("]");
-      await Bun.sleep(150);
-      expect(setup.captureCharFrame()).toContain("evidence · shot.png");
-
-      await setup.mockInput.pressKey("c");
-      await waitForFrameText(setup, `comment on evidence:${evId}`, 6000);
-      await setup.mockInput.typeText("this is the 500");
-      setup.mockInput.pressEnter();
-      const rail = await waitForFramePredicate(setup, (value) => value.includes("tester: this is the 500") && value.includes("💬 1"), 8000);
-      expect(rail).toContain(`evidence:${evId}`);
-      const comments = JSON.parse(tk(repo, "comments", id)) as unknown;
-      expect(JSON.stringify(comments)).toContain(`"evidence:${evId}"`);
-      expect(tkPlain(repo, "show", id)).toContain(`evidence:${evId}`);
-
-      // `[` walks back onto the last file's last hunk.
-      await setup.mockInput.pressKey("[");
-      await waitForFrameText(setup, "EDIT_A", 6000);
+      const frame = setup.captureCharFrame();
+      expect(frame).toContain("EDIT_A");
+      expect(frame).not.toContain("shot.png");
+      expect(frame).not.toContain("evidence:");
     } finally {
       setup.renderer.destroy();
       await store.close();
@@ -699,7 +687,7 @@ describe("tui WORKSPC actions (11-05)", () => {
     const { store, setup } = await renderTask(repo, id);
     try {
       await waitForFramePredicate(setup, (frame) => frame.includes(RAIL_TAB_ROW) && changesRow(frame, "a.ts", "M"), 12000);
-      await setup.mockInput.pressTab();
+      await setup.mockInput.pressTab({ shift: true });
       const panel = await waitForFrameText(setup, "host     ", 5000);
       expect(panel).toContain("[C] commit  [P] open pr");
       expect(panel).toMatch(/pr\s+—/);
@@ -738,7 +726,7 @@ describe("tui WORKSPC actions (11-05)", () => {
       expect(setup.captureCharFrame()).not.toContain(`commit ${id}`);
       expect(existsSync(log)).toBe(false);
 
-      await setup.mockInput.pressTab();
+      await setup.mockInput.pressTab({ shift: true });
       await waitForFrameText(setup, "host     ", 5000);
       await setup.mockInput.pressKey("P");
       await waitForFrameText(setup, "PR #7", 15000);
