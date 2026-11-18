@@ -559,7 +559,23 @@ confirmation counts them (`✓ Attached 3 evidence files to <id> — …`). The 
 is all-or-nothing: if any path is not a readable file, or two paths share a file
 name, nothing is stored and the error names the offending paths. Re-attaching a
 name already on the task replaces that entry in place (same `ev-` id, new
-bytes). Comments reference evidence as `evidence:<id>`; `tk detach <id>
+bytes).
+
+Generated content needs no file on disk: `--evidence -` reads stdin, and
+`--name <file name>` (required with `-`) names it — the name sets the mime and
+is the slug identity, so piping again under the same name replaces in place:
+
+```bash
+cat mock.svg | tk attach tk-abc --evidence - --name mock.svg
+render-report | tk attach tk-abc --evidence after.txt - --name report.md   # files and stdin mix
+```
+
+`-` may appear once; `--name` without `-` is an error, as are empty stdin, a
+terminal on stdin, and a name with a directory part. Agents on MCP / RPC use
+the `issue.attachEvidence` verb (`{ id, name, content, encoding? }`; see the
+RPC verb table).
+
+Comments reference evidence as `evidence:<id>`; `tk detach <id>
 <name|id>` removes the entry and its bytes.
 
 ### Agent skill

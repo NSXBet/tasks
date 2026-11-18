@@ -655,6 +655,45 @@ describe("tk executable", () => {
     const [shown] = json<ReadonlyArray<{ attachments: readonly unknown[] }>>(directory, ["show", created.id]);
     expect(shown!.attachments).toEqual([]);
   });
+  it("ingests piped stdin as evidence with --evidence - --name and replaces by name (tasks-7xbx)", () => {
+    const directory = workspace();
+    json(directory, ["init"]);
+    const created = json<{ id: string }>(directory, ["create", "stdin evidence"]);
+    type Blob = { kind?: string; id?: string; name?: string; mime?: string; size?: number };
+    const first = json<{ attachments: readonly Blob[] }>(directory, ["attach", created.id, "--evidence", "-", "--name", "mock.svg"], "<svg id=\"v1\"/>");
+    const blob = first.attachments.find((attachment) => attachment.kind === "evidence");
+    expect(blob).toMatchObject({ name: "mock.svg", mime: "image/svg+xml", size: 14 });
+    const human = run(directory, ["attach", created.id, "--evidence", "-", "--name", "mock.svg"], "<svg id=\"version-2\"/>");
+    expect(human.status, human.stderr).toBe(0);
+    expect(human.stdout).toContain("Attached 1 evidence file to");
+    // Stdin mixes with file paths in one call.
+    writeFileSync(join(directory, "log.txt"), "hello\n");
+    const mixed = json<{ attachments: readonly Blob[] }>(directory, ["attach", created.id, "--evidence", "log.txt", "-", "--name", "notes.md"], "# notes\n");
+    expect(mixed.attachments.map(({ id, name, mime, size }) => ({ id, name, mime, size }))).toEqual([
+      { id: blob!.id, name: "mock.svg", mime: "image/svg+xml", size: 21 },
+      { id: expect.stringMatching(/^ev-/), name: "log.txt", mime: "text/plain", size: 6 },
+      { id: expect.stringMatching(/^ev-/), name: "notes.md", mime: "text/markdown", size: 8 },
+    ]);
+  });
+  it("rejects --evidence - without --name, with empty stdin, or a path-like name (tasks-7xbx)", () => {
+    const directory = workspace();
+    json(directory, ["init"]);
+    const created = json<{ id: string }>(directory, ["create", "stdin errors"]);
+    const noName = run(directory, ["attach", created.id, "--evidence", "-"], "<svg/>");
+    expect(noName.status).not.toBe(0);
+    expect(noName.stderr).toContain("--evidence - requires --name");
+    const empty = run(directory, ["attach", created.id, "--evidence", "-", "--name", "x.svg"], "");
+    expect(empty.status).not.toBe(0);
+    expect(empty.stderr).toContain("read nothing from stdin");
+    const pathName = run(directory, ["attach", created.id, "--evidence", "-", "--name", "sub/x.svg"], "<svg/>");
+    expect(pathName.status).not.toBe(0);
+    expect(pathName.stderr).toContain("bare file name");
+    const strayName = run(directory, ["attach", created.id, "--evidence", "a.svg", "--name", "x.svg"]);
+    expect(strayName.status).not.toBe(0);
+    expect(strayName.stderr).toContain("--name applies only to --evidence -");
+    const [shown] = json<ReadonlyArray<{ attachments: readonly unknown[] }>>(directory, ["show", created.id]);
+    expect(shown!.attachments).toEqual([]);
+  });
   it("sets the plan via the attachment system and replaces it on update", () => {
     const directory = workspace();
     json(directory, ["init"]);

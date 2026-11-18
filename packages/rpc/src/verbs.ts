@@ -40,6 +40,9 @@ const optStr = () => Type.Optional(Type.String());
 const optNullOrStr = () => Type.Optional(Type.Union([Type.String(), Type.Null()]));
 const id = str();
 const metadata = () => Type.Record(Type.String(), Type.Unknown());
+/** `issue.attachEvidence` content: utf8 text as-is, or base64 for binary payloads. */
+const decodeContent = (content: string, encoding: 'utf8' | 'base64' | undefined): Uint8Array =>
+  encoding === 'base64' ? new Uint8Array(Buffer.from(content, 'base64')) : new TextEncoder().encode(content);
 
 const ListOptionsSchema = Type.Object({
   status: optStr(),
@@ -174,7 +177,8 @@ export const VERB_TABLE: Readonly<Record<string, RpcVerb>> = {
   'issue.closeMany': verb('Close several issues by ids with an optional shared reason. Returns the closed issues.', Type.Object({ ids: Type.Array(str()), reason: Type.Optional(str()) }), (surface, p) => surface.closeMany(p.ids, p.reason)),
   'issue.rename': verb('Rename an issue id from one id to another (from, to). Returns the renamed issue.', Type.Object({ from: str(), to: str() }), (surface, p) => surface.rename(p.from, p.to)),
   'issue.delete': verb('Permanently delete issues by ids. Returns the deleted ids.', Type.Object({ ids: Type.Array(str()) }), (surface, p) => surface.delete(p.ids)),
-  'issue.attach': verb('Attach a file (by path, with optional metadata) to an issue as evidence. Returns the updated issue.', Type.Object({ id, path: str(), metadata: Type.Optional(metadata()) }), (surface, p) => surface.attach(p.id, p.path, p.metadata)),
+  'issue.attach': verb('Attach a file path reference (with optional metadata) to an issue; the bytes are not copied (issue.attachEvidence stores content). Returns the updated issue.', Type.Object({ id, path: str(), metadata: Type.Optional(metadata()) }), (surface, p) => surface.attach(p.id, p.path, p.metadata)),
+  'issue.attachEvidence': verb('Attach content as an evidence blob on an issue, without a file on disk. Requires id, name (a bare file name: the display name, mime source, and slug identity — the same name replaces that evidence in place) and content; encoding is utf8 (default) or base64 for binary. Returns the updated issue.', Type.Object({ id, name: str(), content: str(), encoding: Type.Optional(Type.Union([Type.Literal('utf8'), Type.Literal('base64')])) }), (surface, p) => surface.attachEvidence(p.id, { name: p.name, bytes: decodeContent(p.content, p.encoding) })),
   'issue.detach': verb('Detach a file from an issue by its path. Returns the updated issue.', Type.Object({ id, path: str() }), (surface, p) => surface.detach(p.id, p.path)),
   'issue.detachBlob': verb('Detach an attachment from an issue by its blob ref. Returns the updated issue.', Type.Object({ id, ref: str() }), (surface, p) => surface.detachBlob(p.id, p.ref)),
   'issue.comments': verb('List the comments on an issue by id. Returns an array of comments.', Type.Object({ id }), (surface, p) => surface.comments(p.id)),
