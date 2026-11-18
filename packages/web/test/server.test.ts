@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { parseReviewParam, REVIEW_PARAM, reviewLink } from "@tasks/domain";
 import { PROTOCOL_VERSION } from "@tasks/rpc";
 import { readRuntimeRegistry } from "@tasks/surface";
 import { EVENTS_PAGE_LIMIT, PortBusyError, startWebServer } from "../src/server";
@@ -314,6 +315,31 @@ describe("tk web server", () => {
       expect(moved?.url).toBe(server.url);
       const stale = (await readRuntimeRegistry(join(first, ".tasks"))).find((row) => row.kind === "web");
       expect(stale).toBeUndefined();
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("a review link (?review=a,b,c) serves the task view shell and survives the ?ws= redirect", async () => {
+    const root = workspace();
+    await init(root);
+    const server = await startWebServer({ root, port: 0 });
+    try {
+      const link = reviewLink(["tk-1", "tk-2", "tk-3"], server.url, root)!;
+      expect(link).toBe(`${server.url}/tasks/tk-1?review=tk-1,tk-2,tk-3&ws=${root}`);
+      // Opened from the terminal: the active workspace is a plain redirect that keeps the review list.
+      const opened = await fetch(link, { redirect: "manual", headers: { "sec-fetch-site": "none" } });
+      expect(opened.status).toBe(303);
+      const location = opened.headers.get("location")!;
+      expect(location).toBe("/tasks/tk-1?review=tk-1%2Ctk-2%2Ctk-3");
+      expect(parseReviewParam(new URL(location, server.url).searchParams.get(REVIEW_PARAM))).toEqual(["tk-1", "tk-2", "tk-3"]);
+      // The page it lands on is the ordinary shell, which reads the list into state.reviewFilter.
+      const shell = await fetch(`${server.url}${location}`);
+      expect(shell.status).toBe(200);
+      const body = await shell.text();
+      expect(body).toContain("<!doctype html");
+      expect(body).toContain('params.get("review")');
+      expect(body).toContain("state.reviewFilter = route.review;");
     } finally {
       await server.close();
     }

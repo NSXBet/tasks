@@ -661,6 +661,12 @@
     railTab: "changes", changesFilter: "all",
     /** The open diff modal `{ id, path, hunk }` over the task view (09-07), or null. */
     diffModal: null,
+    /**
+     * Review bundle from the URL's `?review=<id>,<id>,…` — the ordered task ids of `tk review a b c --web`,
+     * meant as the review filter on the task view's TASKS column (spec R79–R82) — or null. Mirrors the URL on
+     * every route change; stored only, nothing reads it yet.
+     */
+    reviewFilter: null,
   };
   const STATUS_COLOR = { open: "var(--open)", in_progress: "var(--run)", "ready-to-review": "var(--review)", closed: "var(--closed)", archived: "var(--dim)" };
   const STATUS_NAME = { open: "Open", in_progress: "In progress", "ready-to-review": "Review", closed: "Closed", archived: "Icebox" };
@@ -1275,21 +1281,29 @@
   /* ---------- router ----------
    * Every screen has a URL: /list · /board · /graph · /insights · /review (the views; "/" is the board),
    * /tasks/:id (task) · /tasks/:id/diff (review) · /tasks/:id/file?path= (artifact), and the task
-   * modal is `?task=<id>` on top of whichever view is open.
+   * modal is `?task=<id>` on top of whichever view is open. `?review=<id>,<id>,…` (any route; tk emits it on
+   * /tasks/:id) carries a review bundle — see `state.reviewFilter`.
    */
+  // Same encoding as `parseReviewParam` in @tasks/domain: comma-separated, order kept, duplicates and blanks dropped.
+  const reviewFromParams = (params) => {
+    const ids = [...new Set((params.get("review") ?? "").split(",").map((id) => id.trim()).filter((id) => id !== ""))];
+    return ids.length === 0 ? null : ids;
+  };
   const VIEW_PATHS = ["list", "board", "graph", "insights", "review"];
   const routeFromLocation = () => {
     const params = new URLSearchParams(location.search);
     const task = params.get("task");
+    const review = reviewFromParams(params);
     const v = /^\/(list|board|graph|insights|review)\/?$/.exec(location.pathname);
-    if (v) return { view: null, top: v[1], task, id: null, file: null, path: null, evidence: null };
+    if (v) return { view: null, top: v[1], task, id: null, file: null, path: null, evidence: null, review };
     const m = /^\/tasks\/([^/]+)(?:\/(diff|file))?\/?$/.exec(location.pathname);
-    if (!m) return { view: null, top: null, task, id: null, file: null, path: null, evidence: null };
+    if (!m) return { view: null, top: null, task, id: null, file: null, path: null, evidence: null, review };
     let id = m[1]; try { id = decodeURIComponent(m[1]); } catch { /* keep raw */ }
     const view = m[2] === "diff" ? "review" : m[2] === "file" ? "file" : "task";
-    return { view, top: null, task: null, id, file: params.get("file"), path: params.get("path"), evidence: view === "file" ? params.get("evidence") : null };
+    return { view, top: null, task: null, id, file: params.get("file"), path: params.get("path"), evidence: view === "file" ? params.get("evidence") : null, review };
   };
   const applyRoute = (route) => {
+    state.reviewFilter = route.review;
     if (route.view === null) {
       state.route = null;
       const back = history.state?.view;

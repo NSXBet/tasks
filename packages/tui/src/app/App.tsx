@@ -89,6 +89,7 @@ export const App = ({ store, actor, onQuit, wipLimit = null, imageSize = DEFAULT
   const [graphWalk, setGraphWalk] = useState(0);
   const [diffOpen, setDiffOpen] = useState(boot?.diffOpen ?? false);
   const [reviewId, setReviewId] = useState<string | null>(boot?.reviewId ?? null);
+  const [reviewFilter, setReviewFilter] = useState<readonly string[] | null>(boot?.reviewFilter ?? null);
   const [review, setReview] = useState<ReviewState | null>(null);
   const [artifact, setArtifact] = useState<ArtifactTarget | null>(null);
   const commentStoreRef = useRef<ReviewCommentStore | null>(null);
@@ -278,6 +279,7 @@ export const App = ({ store, actor, onQuit, wipLimit = null, imageSize = DEFAULT
     setSelected,
     openDetail: (id) => { setDetailId(id); setView("list"); },
     openTask: (id) => { setDetailId(id); setView("task"); setDiffOpen(false); },
+    setReviewFilter: (ids) => setReviewFilter(ids === null || ids.length === 0 ? null : ids),
     closeDetail: () => setDetailId(null),
     openComposer: (mode, forId = null, initial = "") => setComposer({ mode, forId: forId ?? null, initial, confirm: null, review: null }),
     setBoardSel,
@@ -578,8 +580,8 @@ export const App = ({ store, actor, onQuit, wipLimit = null, imageSize = DEFAULT
 
   const state: AppState = useMemo(() => ({
     store, actor, imageSize, board, stale, view, navHidden, helpOpen, modalId, paletteOpen, filter, search, selected, detailId, composer,
-    boardSel: { ...boardSel }, graphId, graphWalk, diffOpen, review, artifact, insightsSel: { ...insightsSel }, wipLimit, toast,
-  }), [store, actor, imageSize, board, stale, view, navHidden, helpOpen, modalId, paletteOpen, filter, search, selected, detailId, composer, boardSel, graphId, graphWalk, diffOpen, review, artifact, insightsSel, wipLimit, toast]);
+    boardSel: { ...boardSel }, graphId, graphWalk, diffOpen, review, reviewFilter, artifact, insightsSel: { ...insightsSel }, wipLimit, toast,
+  }), [store, actor, imageSize, board, stale, view, navHidden, helpOpen, modalId, paletteOpen, filter, search, selected, detailId, composer, boardSel, graphId, graphWalk, diffOpen, review, reviewFilter, artifact, insightsSel, wipLimit, toast]);
 
   const value: AppContextValue = useMemo(() => ({ state, actions, lastEvent }), [state, actions, lastEvent]);
 

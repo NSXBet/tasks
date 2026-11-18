@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_WEB_BASE, HARNESS_REGISTRY, agentLine, commentSummary, commentsLine, detectHarness, harnessEntry, reviewDoors, webLink, WORKSPACE_PARAM } from '../src/index.js';
+import { DEFAULT_WEB_BASE, HARNESS_REGISTRY, agentLine, commentSummary, commentsLine, detectHarness, harnessEntry, reviewDoors, webLink, WORKSPACE_PARAM, REVIEW_PARAM, reviewIds, formatReviewParam, parseReviewParam, reviewLink, reviewTarget } from '../src/index.js';
 
 describe('review record', () => {
   it('registry is data with omp first, codex and cursor present', () => {
@@ -19,6 +19,40 @@ describe('review record', () => {
     expect(reviewDoors('tk-1', 'http://x:1', '/w/a b')).toEqual({ tui: 'tk review tk-1', web: 'http://x:1/tasks/tk-1?ws=/w/a%20b' });
     expect(webLink('http://x:1', '/tasks/tk-1/diff?file=a.ts', '/w')).toBe('http://x:1/tasks/tk-1/diff?file=a.ts&ws=/w');
     expect(WORKSPACE_PARAM).toBe('ws');
+  });
+  it('a review bundle is an ordered id list: de-duplicated keeping order, blanks dropped', () => {
+    expect(reviewIds(['tk-2', 'tk-1', 'tk-2', ' ', 'tk-3 ', 'tk-1'])).toEqual(['tk-2', 'tk-1', 'tk-3']);
+    expect(reviewIds([])).toEqual([]);
+  });
+  it('the review parameter round-trips: comma-joined, each id percent-encoded', () => {
+    expect(REVIEW_PARAM).toBe('review');
+    expect(formatReviewParam(['tk-1', 'tk-2', 'tk-1'])).toBe('tk-1,tk-2');
+    expect(formatReviewParam(['a b', 'c,d'])).toBe('a%20b,c%2Cd');
+    expect(parseReviewParam('tk-1,tk-2,,tk-1')).toEqual(['tk-1', 'tk-2']);
+    expect(parseReviewParam(formatReviewParam(['a b', 'c,d']))).toEqual(['a b', 'c,d']);
+    expect(parseReviewParam('%zz,tk-1')).toEqual(['%zz', 'tk-1']);
+    expect(parseReviewParam(null)).toEqual([]);
+    expect(parseReviewParam(undefined)).toEqual([]);
+    expect(parseReviewParam('')).toEqual([]);
+    // What a browser hands the page: URLSearchParams decodes, the list survives.
+    const url = new URL(reviewLink(['tk-1', 'tk-2', 'tk-3'], 'http://x:1', '/w/a b')!);
+    expect(parseReviewParam(url.searchParams.get(REVIEW_PARAM))).toEqual(['tk-1', 'tk-2', 'tk-3']);
+    expect(url.searchParams.get(WORKSPACE_PARAM)).toBe('/w/a b');
+  });
+  it('the review link is the first task\'s view with the list as ?review=, then the workspace', () => {
+    expect(reviewLink(['tk-1', 'tk-2', 'tk-3'], 'http://x:1/', '/w')).toBe('http://x:1/tasks/tk-1?review=tk-1,tk-2,tk-3&ws=/w');
+    expect(reviewLink(['tk-2', 'tk-1', 'tk-2'], 'http://x:1')).toBe('http://x:1/tasks/tk-2?review=tk-2,tk-1');
+    expect(reviewLink(['tk-1', 'tk-2'])).toBe('http://localhost:21579/tasks/tk-1?review=tk-1,tk-2');
+  });
+  it('a review of one task is exactly that task\'s web door; an empty one has no link', () => {
+    expect(reviewLink(['tk-1'], 'http://x:1', '/w')).toBe(reviewDoors('tk-1', 'http://x:1', '/w').web);
+    expect(reviewLink(['tk-1', 'tk-1'], 'http://x:1')).toBe('http://x:1/tasks/tk-1');
+    expect(reviewLink([], 'http://x:1', '/w')).toBeNull();
+  });
+  it('the TUI target is the diff review for one id and the filtered task view for several', () => {
+    expect(reviewTarget(['tk-1'])).toBe('tk://diff/tk-1');
+    expect(reviewTarget(['tk-1', 'tk-2', 'tk-1'])).toBe('tk://task?review=tk-1,tk-2');
+    expect(reviewTarget([])).toBeNull();
   });
   it('default web base is the real web server port (WEB_DEFAULT_PORT 21579)', () => {
     expect(DEFAULT_WEB_BASE).toBe('http://localhost:21579');

@@ -123,7 +123,7 @@ tk daemon [start|status|stop|restart]  # Manage the tkd daemon (one per user; tk
 tk mcp [--root <path>]        # MCP stdio server for Claude Code / Cursor / Codex (bridges to the daemon); e.g. claude mcp add tasks -- tk mcp
 tk tree [--all] [--depth N]  # Tree view: epics, subtasks, dependency fan-out
 tk search <text>              # Full-text search
-tk review <id>                # Open the task's review (diff + comments) in the TUI
+tk review [id…] [--web]       # Review tasks in the TUI: one id = its diff; several = that ordered list; none = all ready-to-review; --web = browser
 tk changes <id>               # Stat card: N commits · +A −D · F files + changes-view links (never a diff)
 tk pr create|sync|close|merge <id>  # The task's one PR via gh (see Pull requests); tk pr <id> reads the record
 tk comments <id>              # Review comments: location, status, author, body (send|resolve|dismiss|reopen)
@@ -371,6 +371,36 @@ once to catch up; the sidebar dot turns red while the stream is down. Review mom
 `<id> ready for review`, `<id> approved`, `<id> rejected`, `<id> · <author>: <comment>` for a note,
 `<id> · review comment at <location>` for a new review comment, and `<id> · N review comments sent` for a sent
 batch. Repointing the page at another workspace switches the stream to that workspace's log.
+
+`tk review` takes zero, one or many task ids:
+
+```bash
+tk review tk-abc                  # one task: its diff review in the TUI (tk://diff/tk-abc)
+tk review tk-abc tk-def tk-ghi    # a review bundle: the task view on tk-abc, the list as its review filter
+tk review                         # no ids: every task in ready-to-review
+tk review tk-abc tk-def --web     # the same review in the browser instead of the TUI
+tk review tk-abc tk-def --json    # print the resolved review, open nothing
+```
+
+A **review bundle** is nothing but that ordered list of ids: nothing is stored, and verdicts stay per task.
+Duplicate ids are dropped (the first occurrence keeps its place), and an id that names no task fails the command
+with every unknown id listed (`unknown task ids: tk-nope, tk-zzz`). With no ids the bundle is every task in
+`ready-to-review`; when there is none, tk prints `No tasks in ready-to-review — nothing to review.` and opens
+nothing. That no-ids meaning is a provisional default and may change.
+
+The list travels to both surfaces as one parameter, `review=<id>,<id>,…` (ids in order, comma-separated):
+
+| surface | one id | several ids |
+|---|---|---|
+| TUI deep link | `tk://diff/<id>` | `tk://task?review=<id>,<id>,…` — the task view, opened on the first id |
+| web URL | `<web base>/tasks/<id>?ws=<workspace>` | `<web base>/tasks/<first id>?review=<id>,<id>,…&ws=<workspace>` |
+
+Both are built in `packages/domain/src/review-record.ts` (`reviewTarget`, `reviewLink`; `parseReviewParam` reads
+the value back). `--web` hands the web URL to the system browser (`open` on macOS, `xdg-open` elsewhere) and
+prints it; it does not start `tk web`. `--json` prints
+`{ "ids": […], "source": "ids" | "ready-to-review", "web": <url|null>, "tui": <tk:// link|null> }` and opens
+nothing, with or without `--web`. Today both surfaces only carry the list — the TUI in its `reviewFilter` state,
+the web page in `state.reviewFilter` — and open on the first task; filtering the `TASKS` column by it is not built yet.
 
 `tk review <id>` opens tk's own diff component (`packages/review`, vendored from Hunk and rendered with
 OpenTUI) over the task's tk-derived diff — the task worktree's working tree against the pinned base, resolved

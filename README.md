@@ -90,7 +90,7 @@ tk tui [workspace] ['tk://route']  # Launch the terminal UI; deep-link boots int
 tk watch [--kinds a,b] [--ids x,y]   # Stream issue-change events as NDJSON (foreground)
 tk tree [--all] [--depth N]  # Tree view: epics, subtasks, dependency fan-out
 tk search <text>              # Full-text search
-tk review <id>                # Open the task's review (diff + comments) in the TUI
+tk review [id…] [--web]       # Review tasks in the TUI: one id = its diff; several = that ordered list; none = all ready-to-review; --web = browser
 tk export                     # Export all as JSONL
 tk update                     # Self-update the binary (--latest for nightlies, --check to inspect)
 tk agent create <name> [opts]  # Register an agent (see Agents and runs below)
