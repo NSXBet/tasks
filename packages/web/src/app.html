@@ -419,15 +419,60 @@
   .tview .tsec .note { font-size: 11.5px; color: var(--faint); padding-top: 8px; line-height: 1.5; }
   .tview .tsec .note code { font-size: 11px; }
   .tview .tcrow .avatar { width: 18px; height: 18px; border-radius: 50%; background: var(--accent-bg); color: var(--accent); font-size: 10.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; align-self: center; text-transform: uppercase; }
-  /* ARTIFACTS — evidence on the task (main column) */
-  .tview .acounts { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
-  .tview .acounts .grouped { margin-left: auto; }
-  .tview .agroup { font-size: 10.5px; letter-spacing: .1em; color: var(--faint); padding: 8px 0 2px; }
-  .tview .arow { display: flex; gap: 8px; align-items: center; padding: 3px 0; font-size: 13px; color: var(--dim); min-width: 0; }
-  .tview .arow .aname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); text-decoration: none; text-align: left; }
-  .tview .arow a.aname:hover { color: var(--accent); }
-  .tview .arow .athumb { width: 28px; height: 28px; border-radius: 5px; border: 1px solid var(--border); object-fit: cover; cursor: zoom-in; flex-shrink: 0; padding: 0; }
-  .tview .arow .athumb img { width: 100%; height: 100%; object-fit: cover; border-radius: 4px; display: block; }
+  /* main-column tabs (R83): Evidence | Diff | Comments — the main column's own row, never merged with the rail's (R67) */
+  .tview .tslot { display: flex; flex-direction: column; gap: 12px; }
+  .tview .tmain > div:empty { display: none; }
+  .tview .mtabs { display: flex; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--border); }
+  .tview .mtab { padding: 7px 12px; font-size: 11px; letter-spacing: .1em; font-weight: 600; color: var(--faint); border-bottom: 2px solid transparent; margin-bottom: -1px; text-decoration: none; white-space: nowrap; }
+  .tview .mtab:hover { color: var(--text); }
+  .tview .mtab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+  .tview .mtab .warn, .tview .ttmark .warn { color: var(--run); }
+  .tview .mtabs .mhint { margin-left: auto; font-size: 11px; color: var(--faint); padding: 0 4px; white-space: nowrap; }
+  .tview .mpanel { min-width: 0; }
+  /* EVIDENCE tab (R84, R87): one large image, a strip of the others, comments at evidence:<id> */
+  .tview .evbig { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 160px; padding: 12px; background: var(--panel); border: 1px solid var(--border-hi); border-radius: var(--radius) var(--radius) 0 0; cursor: pointer; }
+  .tview .evbig.file { cursor: default; }
+  .tview .evbig img { max-width: 100%; max-height: 48vh; display: block; border-radius: 4px; }
+  .tview .evcap { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 7px 10px; border: 1px solid var(--border-hi); border-top: none; border-radius: 0 0 var(--radius) var(--radius); background: var(--panel); font-size: 11.5px; color: var(--faint); }
+  .tview .evcap .evname { color: var(--dim); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tview .evcap .sp { margin-left: auto; }
+  .tview .evcap button.pill { cursor: pointer; background: none; }
+  .tview .evcap button.pill:hover { color: var(--accent); border-color: var(--accent); }
+  .tview .evstrip { display: flex; gap: 6px; align-items: stretch; margin-top: 8px; font-size: 11px; color: var(--faint); overflow-x: auto; padding-bottom: 2px; }
+  .tview .evstrip kbd, .tview .evstrip .evpos { align-self: center; flex-shrink: 0; }
+  .tview .evstrip .evpos { margin-left: auto; padding-left: 6px; }
+  .tview .evthumb { width: 84px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px; border: 1px solid var(--border-hi); border-radius: 6px; background: var(--panel); color: var(--dim); text-decoration: none; font-size: 10.5px; }
+  .tview .evthumb img { width: 100%; height: 44px; object-fit: cover; border-radius: 3px; display: block; }
+  .tview .evthumb .evfile { height: 44px; display: flex; align-items: center; font-size: 16px; }
+  .tview .evthumb span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tview .evthumb.on { border: 2px solid var(--accent); padding: 3px; color: var(--text); }
+  .tview .evthumb:hover { border-color: var(--accent); }
+  .tview .evthreads { margin-top: 10px; }
+  .tview .evbox { margin: 10px 0 0; }
+  .tview .evnone { display: flex; flex-direction: column; gap: 6px; align-items: center; justify-content: center; min-height: 160px; padding: 18px; border: 1px dashed var(--run); border-radius: var(--radius); background: var(--panel); text-align: center; }
+  .tview .evnone .evwarn { color: var(--run); font-size: 14px; font-weight: 600; }
+  .tview .evnone .note { font-size: 11.5px; color: var(--faint); }
+  .pill.mock { color: var(--accent); border-color: var(--accent); }
+  .pill.after { color: var(--closed); border-color: var(--closed); }
+  /* DIFF tab (R85): the full diff island, embedded */
+  .tview .mdiff .dfiles { width: 210px; }
+  /* the task head above already names the branch and the worktree */
+  .tview .mdiff .dmenu .brand, .tview .mdiff .dmenu .branch .fchip2.mono { display: none; }
+  .tview .mdiff .dmenu .branch { margin-left: 0; }
+  .tview .mdiff .dmain { min-height: 220px; }
+  @media (max-width: 860px) {
+    .tview .mdiff .dmain { flex-direction: column; }
+    .tview .mdiff .dfiles { width: auto; max-height: 170px; border-right: none; border-bottom: 1px solid var(--border); }
+  }
+  /* verdict (R92): per task; approve advances the filtered list */
+  .tview .tverdict { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: 12px; }
+  .tview .tverdict .note { font-size: 11.5px; color: var(--faint); }
+  .tview .vd { padding: 5px 13px; border-radius: 8px; border: 1px solid var(--border-hi); font-size: 12.5px; white-space: nowrap; flex-shrink: 0; }
+  .tview .vd.ok { color: var(--closed); border-color: color-mix(in srgb, var(--closed) 55%, transparent); background: color-mix(in srgb, var(--closed) 12%, var(--panel)); }
+  .tview .vd.no { color: var(--blocked); border-color: color-mix(in srgb, var(--blocked) 55%, transparent); background: color-mix(in srgb, var(--blocked) 10%, var(--panel)); }
+  .tview .vd:hover:not(:disabled) { filter: brightness(1.2); }
+  .tview .vd:disabled { opacity: .5; cursor: default; }
+  .tview .vd.is:disabled { opacity: 1; font-weight: 700; }
   .pill.amber { color: var(--run); border-color: var(--run); }
   .pill.del { color: var(--blocked); border-color: var(--blocked); }
   /* tabbed side rail (D-02): SESSIONS · CHANGES · WORKSPC · MINIMAP */
@@ -474,6 +519,7 @@
   .tview .mbar:hover { outline: 1px solid var(--accent); }
   /* TASKS column (09-11, R34): the working tasks beside the task view; [ / ] or a click switches in place. */
   .tview .ttasks { width: 190px; flex-shrink: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); padding: 8px 0; display: flex; flex-direction: column; }
+  .tview .ttin { display: flex; flex-direction: column; min-height: 0; }
   .tview .tthead, .tview .ttfoot { font-size: 10.5px; letter-spacing: .1em; color: var(--faint); font-weight: 600; padding: 2px 12px 6px; }
   .tview .ttfoot { padding: 8px 12px 2px; font-weight: 500; letter-spacing: .04em; }
   .tview .ttask { display: flex; gap: 8px; align-items: center; padding: 5px 12px; color: var(--dim); text-decoration: none; font-size: 13px; min-width: 0; border-left: 2px solid transparent; }
@@ -481,7 +527,26 @@
   .tview .ttask .tttitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tview .ttask:hover { color: var(--text); background: var(--panel2); }
   .tview .ttask.on { color: var(--text); font-weight: 650; border-left-color: var(--accent); background: var(--accent-bg); }
+  /* review filter on the column (R79–R82, R87): REVIEW · N | ALL · M, tallies while on, ◆ marks the bundle, ⚠ no evidence */
+  .tview .tthead { display: flex; align-items: center; gap: 6px; }
+  .tview .ttfilter { margin-left: auto; display: inline-flex; gap: 4px; }
+  .tview .ttfilter .pill { cursor: pointer; background: none; font-weight: 600; padding: 1px 7px; }
+  .tview .ttfilter .pill:hover { color: var(--text); }
+  .tview .ttfilter .pill.on { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
+  .tview .tttally { font-size: 11px; color: var(--faint); padding: 0 12px 6px; }
+  .tview .tttally .ok { color: var(--closed); }
+  .tview .tttally .no { color: var(--blocked); }
+  .tview .tttally .left { color: var(--text); }
+  .tview .ttask .ttmark { margin-left: auto; flex-shrink: 0; font-size: 11px; font-weight: 500; color: var(--accent); white-space: nowrap; }
+  .tview .ttask .ttmark.ok { color: var(--closed); }
+  .tview .ttask .ttmark.no { color: var(--blocked); }
+  .tview.rv .ttasks { width: 236px; }
   @media (max-width: 1100px) { .tview .ttasks { display: none; } }
+  /* a review bundle keeps its queue and tallies on narrow views: the column becomes a strip above the task */
+  @media (max-width: 1100px) {
+    .tview.rv { flex-wrap: wrap; }
+    .tview.rv .ttasks { display: flex; width: 100%; flex: none; max-height: 190px; overflow-y: auto; }
+  }
   @media (max-width: 860px) {
     .tview { flex-direction: column; align-items: stretch; }
     .tview .trail { width: auto; }
@@ -502,11 +567,8 @@
   .dmodal-frame .dm-keys { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 7px 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--dim); }
   .dmodal-frame .dm-keys .dm-hint { margin-left: auto; color: var(--accent); }
   .rvi-empty [data-act="close"] { margin-top: 8px; }
-  /* evidence in the diff flow (09-07, D-06) */
-  .rvi-ev { margin: 14px 0; padding-top: 8px; border-top: 1px solid var(--border); }
-  .rvi-ev > .rvi-loc { display: block; margin-bottom: 8px; }
+  /* evidence image in the artifact view's EVIDENCE mode (09-08); the diff flow no longer renders evidence (R74) */
   .rvi-evimg { display: block; max-width: min(420px, 100%); border-radius: var(--radius); border: 1px solid var(--border-hi); cursor: pointer; }
-  .rvi-ev .rvi-ann { max-width: 560px; }
   /* artifact view DOC / EVIDENCE modes (09-08, D-05) */
   .rvi-mode { font-size: 10.5px; letter-spacing: .1em; }
   .rvi-doc { padding: 12px 18px 24px; max-width: 900px; color: var(--text); }
@@ -530,10 +592,6 @@
   .rvi-evimg.rvi-evfull { max-width: min(900px, 100%); }
   .artifact.evidence .apanel .rvi-thread.draft textarea { display: block; width: 100%; min-height: 54px; margin: 6px 0; padding: 6px 8px; font-size: 12.5px; color: var(--text); background: var(--bg, var(--panel2)); border: 1px solid var(--border-hi); border-radius: 6px; resize: vertical; }
   .rvi-note, .rvi-hint { font-size: 11.5px; }
-  .rvi-ev .rvi-thread.draft textarea { display: block; width: 100%; min-height: 54px; margin: 6px 0; padding: 6px 8px; font-size: 12.5px; color: var(--text); background: var(--bg, var(--panel2)); border: 1px solid var(--border-hi); border-radius: 6px; cursor: text; resize: vertical; }
-  .dfiles .flhead.evhead { padding-top: 14px; }
-  .dfl.evrow .evn { margin-left: auto; color: var(--faint); font-size: 11.5px; flex-shrink: 0; }
-  .dfl.evrow .evn.on { color: var(--open); }
 
   .pill { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border-hi); border-radius: 999px; padding: 1px 9px; font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); white-space: nowrap; flex-shrink: 0; }
   .pill.open { color: var(--open); border-color: var(--open); }
@@ -662,14 +720,23 @@
     /** The open diff modal `{ id, path, hunk }` over the task view (09-07), or null. */
     diffModal: null,
     /**
-     * Review bundle from the URL's `?review=<id>,<id>,…` — the ordered task ids of `tk review a b c --web`,
-     * meant as the review filter on the task view's TASKS column (spec R79–R82) — or null. Mirrors the URL on
-     * every route change; stored only, nothing reads it yet.
+     * Review bundle from the URL's `?review=<id>,<id>,…` — the ordered task ids of `tk review a b c --web` — or
+     * null. It is the review filter on the task view's TASKS column (spec R79–R82). Mirrors the URL on every
+     * route change, so in-app links carry the parameter (`withQuery`).
      */
     reviewFilter: null,
+    /** Position of the column's `REVIEW · N | ALL · M` filter while a bundle is present; back to "review" for a new bundle. */
+    reviewMode: "review",
+    /** The main column's tab (R83): "evidence" | "diff" | "comments" — mirrors `?tab=` (absent = evidence). */
+    mainTab: "evidence",
+    /** The Evidence tab's large image: an evidence id from `?evidence=`, or null for the first. */
+    evidenceAt: null,
+    /** The task whose full diff island is mounted in the Diff tab, or null. */
+    diffTabFor: null,
+    verdictBusy: false,
   };
-  const STATUS_COLOR = { open: "var(--open)", in_progress: "var(--run)", "ready-to-review": "var(--review)", closed: "var(--closed)", archived: "var(--dim)" };
-  const STATUS_NAME = { open: "Open", in_progress: "In progress", "ready-to-review": "Review", closed: "Closed", archived: "Icebox" };
+  const STATUS_COLOR = { open: "var(--open)", in_progress: "var(--run)", "ready-to-review": "var(--review)", approved: "var(--closed)", rejected: "var(--blocked)", closed: "var(--closed)", archived: "var(--dim)" };
+  const STATUS_NAME = { open: "Open", in_progress: "In progress", "ready-to-review": "Review", approved: "Approved", rejected: "Rejected", closed: "Closed", archived: "Icebox" };
   const COLUMNS = ["open", "in_progress", "ready-to-review", "closed"];
   const P_COLOR = ["var(--p0)", "var(--p1)", "var(--p2)", "var(--p3)"];
 
@@ -926,13 +993,18 @@
   };
 
   /* ---------- task view (record first, D-01) ---------- */
-  const taskUrl = (id) => `/tasks/${encodeURIComponent(id)}`;
-  const diffUrl = (id) => `/tasks/${encodeURIComponent(id)}/diff`;
+  /** `review=a,b,c` while a bundle is on (same encoding as `formatReviewParam` in @tasks/domain), else "". */
+  const reviewParam = () => state.reviewFilter === null ? "" : `review=${state.reviewFilter.map((id) => encodeURIComponent(id)).join(",")}`;
+  /** A task URL with its own query parts plus the review bundle, so the filter survives in-app navigation. */
+  const withQuery = (path, parts) => { const q = [...parts, reviewParam()].filter((part) => part !== "").join("&"); return q === "" ? path : `${path}?${q}`; };
+  /** The task view; `tab` is a main-column tab (evidence is the default and stays out of the URL), `evId` the Evidence tab's image. */
+  const taskUrl = (id, tab, evId) => withQuery(`/tasks/${encodeURIComponent(id)}`, [tab && tab !== "evidence" ? `tab=${tab}` : "", evId ? `evidence=${encodeURIComponent(evId)}` : ""]);
+  const diffUrl = (id, file) => withQuery(`/tasks/${encodeURIComponent(id)}/diff`, [file ? `file=${encodeURIComponent(file)}` : ""]);
   /** `tasks › <id> › <leaf>`: the list and the task view are links; the leaf is where you are. */
   const crumbsHtml = (id, leaf) => `<nav class="crumbs" aria-label="breadcrumb"><a href="/list" data-nav>tasks</a>${id
     ? `<span class="sep">›</span><a class="mono" href="${esc(taskUrl(id))}" data-nav>${esc(id)}</a>` : ""}<span class="sep">›</span><span class="here">${esc(leaf)}</span></nav>`;
-  const fileUrl = (id, path) => `/tasks/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`;
-  const evidenceUrl = (id, evId) => `/tasks/${encodeURIComponent(id)}/file?evidence=${encodeURIComponent(evId)}`;
+  const fileUrl = (id, path) => withQuery(`/tasks/${encodeURIComponent(id)}/file`, [`path=${encodeURIComponent(path)}`]);
+  const evidenceUrl = (id, evId) => withQuery(`/tasks/${encodeURIComponent(id)}/file`, [`evidence=${encodeURIComponent(evId)}`]);
   /**
    * The task-view payload per issue id (`GET /api/review/:id/taskview`, 09-06):
    * changes, minimap, artifacts, sessions, workspace, comments. Fetched on
@@ -958,54 +1030,111 @@
   const THREAD_GLYPH = { open: ["○", "open"], sent: ["↗", "open"], resolved: ["✓", "done"], dismissed: ["⊘", "done"] };
   const threadStatus = (t) => THREAD_STATUSES.includes(t?.status) ? t.status : t?.resolved === true ? "resolved" : "open";
   const STATUS_PILL = { A: "open", M: "amber", R: "amber", D: "del" };
-  const commentsPreview = (issue, cached) => {
-    const rows = cached?.view?.comments?.rows ?? [];
-    const body = cached === undefined
-      ? `<div class="iempty">loading comments…</div>`
-      : cached.error
-        ? `<div class="iempty">${esc(cached.error)}</div>`
-        : rows.map((t) => {
-          const [glyph, tone] = THREAD_GLYPH[threadStatus(t)];
-          const cells = `<span class="avatar" title="${esc(t.author)}">${esc(String(t.author || "?").slice(0, 1))}</span><span class="st ${tone}" title="${esc(threadStatus(t))}">${glyph}</span><span class="body">${esc(t.first)}</span><span class="loc mono">→ ${esc(t.location)}</span>`;
-          // File-located rows open the artifact view (05-03); evidence rows stay plain.
-          return typeof t.filePath === "string" && t.filePath
-            ? `<a class="tcrow tclink" href="${esc(fileUrl(issue.id, t.filePath))}" data-file="${esc(t.filePath)}" title="open ${esc(t.filePath)}">${cells}</a>`
-            : `<div class="tcrow">${cells}</div>`;
-        }).join("") || `<div class="iempty">no review comments yet</div>`;
-    const counts = cached?.view?.comments?.counts;
-    return `<section class="tsec" id="tComments"><h3>COMMENTS · ${rows.length}<span class="cnt">${counts ? esc(counts.label) : ""}</span></h3>${body}
+  /* ---------- main column: Evidence | Diff | Comments (R83–R87) ---------- */
+  const MAIN_TABS = [["evidence", "EVIDENCE"], ["diff", "DIFF"], ["comments", "COMMENTS"]];
+  const mainTab = () => MAIN_TABS.some(([k]) => k === state.mainTab) ? state.mainTab : "evidence";
+  /** The Evidence tab's items: the payload's `evidence` (it carries the kind); the board's blob attachments until it loads. */
+  const evidenceItems = (issue, cached) => Array.isArray(cached?.view?.evidence)
+    ? cached.view.evidence
+    : blobAtts(issue).filter((a) => typeof a.mime === "string" && a.mime !== "").map((a) => ({ id: a.id, name: a.name || a.id, mime: a.mime, kind: null }));
+  const evidenceIndex = (items) => Math.max(0, items.findIndex((e) => e.id === state.evidenceAt));
+  const KIND_PILL = { mock: "mock", before: "amber", after: "after" };
+  /** One comment of the task's single store (R73): author, status, first line, and where it was made. */
+  const threadRow = (issue, t, { thread = null } = {}) => {
+    const [glyph, tone] = THREAD_GLYPH[threadStatus(t)];
+    const cells = `<span class="avatar" title="${esc(t.author)}">${esc(String(t.author || "?").slice(0, 1))}</span><span class="st ${tone}" title="${esc(threadStatus(t))}">${glyph}</span><span class="body">${esc(t.first)}</span><span class="loc mono">→ ${esc(t.location)}</span>`;
+    // In the Evidence tab the row opens the thread itself (reply, resolve, dismiss) in the artifact view's EVIDENCE mode.
+    if (thread) return `<a class="tcrow tclink" href="${esc(evidenceUrl(issue.id, thread))}" data-nav title="open the thread — reply, resolve, dismiss">${cells}</a>`;
+    // File-located rows open the artifact view (05-03); evidence rows show their image in the Evidence tab.
+    if (typeof t.filePath === "string" && t.filePath) return `<a class="tcrow tclink" href="${esc(fileUrl(issue.id, t.filePath))}" data-file="${esc(t.filePath)}" title="open ${esc(t.filePath)}">${cells}</a>`;
+    const ev = /^evidence:(ev-[a-z0-9]{6})$/.exec(String(t.location ?? ""));
+    return ev
+      ? `<a class="tcrow tclink" href="${esc(taskUrl(issue.id, "evidence", ev[1]))}" data-nav title="show ${ev[0]} in the Evidence tab">${cells}</a>`
+      : `<div class="tcrow">${cells}</div>`;
+  };
+  /** The draft of the Evidence tab's comment box, kept across re-renders; keyed by task + image. */
+  const evDraft = { key: "", text: "", busy: false };
+  const evidencePanel = (issue, cached) => {
+    const items = evidenceItems(issue, cached);
+    // R87: no evidence → the warning in place of the image.
+    if (items.length === 0) return `<div class="evnone" id="evNone" role="status"><span class="evwarn">⚠ no evidence on this task</span><span class="note">nothing here shows what the work looks like — <code>tk attach ${esc(issue.id)} --evidence &lt;file&gt; --kind mock|before|after</code></span></div>`;
+    const ix = evidenceIndex(items), cur = items[ix];
+    const src = (e) => `/api/issue/${encodeURIComponent(issue.id)}/blob/${encodeURIComponent(e.id)}`;
+    const rows = (cached?.view?.comments?.rows ?? []).filter((t) => t.location === `evidence:${cur.id}`);
+    const open = rows.filter((t) => ["open", "sent"].includes(threadStatus(t))).length;
+    const draftKey = `${issue.id}\u0000${cur.id}`;
+    if (evDraft.key !== draftKey) { evDraft.key = draftKey; evDraft.text = ""; }
+    const image = isImage(cur.mime);
+    // Images go through <img> only — an SVG is never inlined (the blob route is sandboxed).
+    const big = image
+      ? `<button class="evbig" data-ev-comment title="click the image to comment on it"><img id="evImage" src="${src(cur)}" alt="${esc(cur.name)}"></button>`
+      : `<div class="evbig file"><a class="atchip" href="${src(cur)}" target="_blank" rel="noopener">📎 ${esc(cur.name)} · ${esc(cur.mime)}</a></div>`;
+    const strip = `<div class="evstrip" id="evStrip" aria-label="evidence on the task"><kbd>h</kbd>${items.map((e) => {
+      const on = e.id === cur.id;
+      return `<a class="evthumb${on ? " on" : ""}" href="${esc(taskUrl(issue.id, "evidence", e.id))}" data-ev-pick="${esc(e.id)}"${on ? ' aria-current="true"' : ""} title="${esc(e.name)}">${isImage(e.mime) ? `<img src="${src(e)}" alt="" loading="lazy">` : `<span class="evfile">📎</span>`}<span>${esc(e.kind ?? e.name)}</span></a>`;
+    }).join("")}<kbd>l</kbd><span class="evpos">${ix + 1} / ${items.length}</span></div>`;
+    const busy = evDraft.busy ? " disabled" : "";
+    return `${big}
+      <div class="evcap">${cur.kind ? `<span class="pill ${KIND_PILL[cur.kind] ?? ""}">${esc(cur.kind)}</span>` : ""}<span class="evname mono" title="evidence:${esc(cur.id)}">${esc(cur.name)}</span><span>· ${image ? "click the image to comment" : "comment below"}</span><span class="sp"></span>${image ? `<button class="pill" data-view="${esc(cur.id)}" title="open in the viewer (zoom, pan)">⤢ zoom</button>` : ""}<span class="pill ${open > 0 ? "open" : ""}" title="${rows.length} comment${rows.length === 1 ? "" : "s"} on this evidence · ${open} open">💬 ${rows.length}</span></div>
+      ${strip}
+      ${rows.length ? `<div class="evthreads">${rows.map((t) => threadRow(issue, t, { thread: cur.id })).join("")}</div>` : ""}
+      <div class="cbox evbox"><input id="evComment" maxlength="4000" autocomplete="off" aria-label="comment on this evidence" placeholder="comment on this ${image ? "image" : "evidence"} — lands in the task's comments at evidence:${esc(cur.id)}" value="${esc(evDraft.text)}"${busy}><button class="btn" data-ev-send${busy}>Comment</button></div>`;
+  };
+  const commentsPanel = (issue, cached) => {
+    if (cached === undefined) return `<div class="iempty">loading comments…</div>`;
+    if (cached.error) return `<div class="iempty">${esc(cached.error)}</div>`;
+    const rows = cached.view?.comments?.rows ?? [];
+    const counts = cached.view?.comments?.counts;
+    return `<section class="tsec" id="tComments"><h3>COMMENTS · ${rows.length}<span class="cnt">${counts ? esc(counts.label) : ""}</span></h3>
+      ${rows.map((t) => threadRow(issue, t)).join("") || `<div class="iempty">no review comments yet</div>`}
       <p class="note">one comments store — file, line, or evidence; each comment carries where it was made</p></section>`;
   };
-  const artifactsSection = (issue, cached) => {
-    const art = cached?.view?.artifacts;
-    const atts = blobAtts(issue);
-    let body;
-    if (cached === undefined) body = `<div class="iempty">loading artifacts…</div>`;
-    else if (cached.error) body = `<div class="iempty">${esc(cached.error)}</div>`;
-    else if (!art || art.groups.length === 0) body = `<div class="iempty">no evidence attached — <code>tk attach ${esc(issue.id)} --evidence &lt;file&gt;</code></div>`;
-    else body = art.groups.map((g) => `<div class="agroup">${esc(g.label)} (${g.rows.length})</div>${g.rows.map((r) => {
-      const att = r.evidenceId ? atts.find((a) => a.id === r.evidenceId) : null;
-      const pill = r.comments > 0 ? `<span class="pill open">● ${r.comments}</span>` : `<span class="pill">—</span>`;
-      const status = r.status ? `<span class="pill ${STATUS_PILL[r.status] ?? ""}">${esc(r.status)}</span>` : "";
-      let lead = "", name;
-      if (r.kind === "evidence" && att && isImage(att.mime)) {
-        lead = `<button class="athumb" data-view="${esc(att.id)}" title="open in viewer"><img src="${blobUrl(issue, att)}" alt=""></button>`;
-        name = `<a class="aname" href="${esc(evidenceUrl(issue.id, att.id))}" data-evidence="${esc(att.id)}" title="open ${esc(r.key)}">${esc(r.name)}</a>`;
-      } else if (r.kind === "evidence") {
-        // Every evidence row opens the artifact view (09-08, D-05); it shows a name·mime chip for non-images.
-        name = r.evidenceId
-          ? `<a class="aname" href="${esc(evidenceUrl(issue.id, r.evidenceId))}" data-evidence="${esc(r.evidenceId)}" title="open ${esc(r.key)}">📎 ${esc(r.name)}</a>`
-          : `<span class="aname" title="${esc(r.key)}">${esc(r.name)}</span>`;
-      } else {
-        name = `<a class="aname mono" href="${esc(fileUrl(issue.id, r.path))}" data-file="${esc(r.path)}" title="open ${esc(r.path)}">${esc(r.path)}</a>`;
-      }
-      return `<div class="arow">${lead}${name}${status}${pill}</div>`;
-    }).join("")}`).join("");
-    const c = art?.counts ?? { src: 0, edit: 0, new: 0, other: 0 };
-    return `<section class="tsec" id="tArtifacts"><h3>ARTIFACTS — evidence on the task</h3>
-      <div class="acounts"><span class="pill">${c.src} src</span><span class="pill amber">${c.edit} edit</span><span class="pill open">${c.new} new</span><span class="pill">${c.other} other</span><span class="pill grouped">GROUPED</span></div>
-      ${body}
-      <p class="note">evidence on the task — <code>tk evidence</code> uploads and attached files; typed counts read before anything opens; images open in the viewer</p></section>`;
+  const mainTabsHtml = (issue, cached) => {
+    const v = cached?.view;
+    const nEv = evidenceItems(issue, cached).length;
+    const nFiles = (v?.changes ?? []).filter((r) => r.kind === "file").length;
+    const counts = { evidence: String(nEv), diff: v ? `${nFiles} file${nFiles === 1 ? "" : "s"}` : "", comments: v ? String((v.comments?.rows ?? []).length) : "" };
+    const tab = mainTab();
+    return `<div class="mtabs" role="tablist" aria-label="task main">${MAIN_TABS.map(([k, label]) =>
+      `<a class="mtab" role="tab" id="mtab-${k}" href="${esc(taskUrl(issue.id, k))}" data-nav data-mtab="${k}" aria-controls="tPanel" aria-selected="${k === tab}">${label}${counts[k] ? ` · ${counts[k]}` : ""}${k === "evidence" && nEv === 0 ? ` <span class="warn" title="no evidence on this task">⚠</span>` : ""}</a>`).join("")}<span class="mhint"><kbd>t</kbd> cycles</span></div>`;
+  };
+  /** Shows another image in the Evidence tab; the URL follows in place (no history entry per image). */
+  const pickEvidence = (evId) => {
+    if (state.view !== "task" || !state.selected) return;
+    history.replaceState(history.state, "", taskUrl(state.selected, "evidence", evId));
+    state.route = routeFromLocation();
+    state.mainTab = "evidence";
+    state.evidenceAt = evId;
+    renderTask();
+  };
+  /** h / l: previous / next evidence image, wrapping. */
+  const stepEvidence = (dir) => {
+    const issue = state.issues.find((i) => i.id === state.selected);
+    if (!issue) return;
+    const items = evidenceItems(issue, taskviewCache.get(issue.id));
+    if (items.length < 2) return;
+    pickEvidence(items[(evidenceIndex(items) + dir + items.length) % items.length].id);
+  };
+  /** "Comment on image": a thread in the task's one store at `evidence:<id>` (R73, R74) — the route the island's evidence composer uses. */
+  const sendEvComment = async () => {
+    const id = state.selected;
+    const issue = state.issues.find((i) => i.id === id);
+    if (!issue || evDraft.busy) return;
+    const items = evidenceItems(issue, taskviewCache.get(id));
+    const cur = items[evidenceIndex(items)];
+    const body = ($("evComment")?.value ?? evDraft.text).trim();
+    if (!cur || body === "") { $("evComment")?.focus(); return; }
+    evDraft.busy = true; renderTask();
+    try {
+      await api(`/api/review/${encodeURIComponent(id)}/threads`, { evidenceId: cur.id, body });
+      evDraft.text = "";
+      toast(`commented at evidence:${cur.id}`);
+    } catch (cause) {
+      toast(cause instanceof Error ? cause.message : "comment failed", true);
+    }
+    evDraft.busy = false;
+    renderTask();
+    void loadTaskView(id);
   };
   /* WORKSPC actions (11-05): `commit` (inline message, POST /api/review/:id/commit) and `open pr` (POST /api/review/:id/pr = tk pr create). */
   const wsState = { commitFor: null, draft: "", busy: false };
@@ -1067,7 +1196,7 @@
       <div class="rfilters"><button class="pill ${state.changesFilter === "review" ? "" : "on"}" data-cfilter="all">ALL (${files.length})</button><button class="pill ${state.changesFilter === "review" ? "on" : ""}" data-cfilter="review">TO REVIEW (${toReview})</button></div>
       ${shown.map((r) => r.kind === "dir"
         ? `<div class="crow dir" style="padding-left:${4 + r.depth * 12}px"><span class="cname">▸ ${esc(r.name)}</span>${r.needsReview ? `<span class="dot" title="something inside still needs review">●</span>` : ""}</div>`
-        : `<a class="crow file" style="padding-left:${4 + r.depth * 12}px" href="${esc(diffUrl(issue.id) + "?file=" + encodeURIComponent(r.path))}" data-open-diff="${esc(r.path)}" title="open the diff at ${esc(r.path)}"><span class="cname mono">${esc(r.name)}</span><span class="pill ${STATUS_PILL[r.status] ?? ""}">${esc(r.status ?? "")}</span>${r.needsReview ? `<span class="dot" title="needs review">●</span>` : ""}</a>`).join("")
+        : `<a class="crow file" style="padding-left:${4 + r.depth * 12}px" href="${esc(diffUrl(issue.id, r.path))}" data-open-diff="${esc(r.path)}" title="open the diff at ${esc(r.path)}"><span class="cname mono">${esc(r.name)}</span><span class="pill ${STATUS_PILL[r.status] ?? ""}">${esc(r.status ?? "")}</span>${r.needsReview ? `<span class="dot" title="needs review">●</span>` : ""}</a>`).join("")
         || `<div class="iempty">${v?.workspace?.branch ? "no changes against base yet" : `no branch yet — <code>tk work ${esc(issue.id)}</code>`}</div>`}
       <p class="note">live from the worktree — a folder dot means something inside still needs review · click a file or the tab to open the diff</p>`;
     // SESSIONS — agent runs on the task
@@ -1095,7 +1224,7 @@
     const mapBody = pending ?? `${bars.length ? `<div class="mmap">${bars.map((b) => {
       const pct = Math.max(8, Math.min(100, Number(b.size) * 100)).toFixed(1);
       const bg = b.tone === "del" ? "rgb(229 101 94 / 40%)" : "rgb(122 209 154 / 40%)";
-      return `<a class="mbar" style="height:${pct}%;background:${bg}" href="${esc(diffUrl(issue.id) + "?file=" + encodeURIComponent(b.path))}" title="${esc(b.path)} hunk ${Number(b.hunkIndex) + 1}" data-open-diff="${esc(b.path)}" data-hunk="${Number(b.hunkIndex)}"></a>`;
+      return `<a class="mbar" style="height:${pct}%;background:${bg}" href="${esc(diffUrl(issue.id, b.path))}" title="${esc(b.path)} hunk ${Number(b.hunkIndex) + 1}" data-open-diff="${esc(b.path)}" data-hunk="${Number(b.hunkIndex)}"></a>`;
     }).join("")}</div>` : `<div class="iempty">no hunks yet</div>`}
       <p class="note">the diff at a glance — red/green bars per hunk; click jumps into the diff</p>`;
     const bodies = { sessions: sessionsBody, changes: changesBody, workspace: wsBody, minimap: mapBody };
@@ -1120,8 +1249,9 @@
     const box = $("diffModal");
     if (!box || !window.ReviewIsland) return;
     state.diffModal = { id, path: path ?? null, hunk: Number.isInteger(hunk) ? hunk : null };
-    // One island root at a time: mounting here unmounts a hidden diff view, so force its remount later.
+    // One island root at a time: mounting here unmounts a hidden diff view or the Diff tab's, so force their remount later.
     state.reviewKey = "";
+    state.diffTabFor = null;
     box.hidden = false;
     window.ReviewIsland.mount($("diffModalBody"), {
       mode: "modal",
@@ -1130,7 +1260,7 @@
       theme: document.documentElement.dataset.theme === "light" ? "light" : "dark",
       ...(path ? { initialFile: path } : {}),
       initialHunk: state.diffModal.hunk,
-      onExpand: (p) => { closeDiffModal(); navigate(diffUrl(id) + "?file=" + encodeURIComponent(p)); },
+      onExpand: (p) => { closeDiffModal(); navigate(diffUrl(id, p)); },
       onClose: () => closeDiffModal(),
       onError: (message) => toast(message, true),
     });
@@ -1168,24 +1298,179 @@
     if (shown && !rows.includes(shown)) rows.push(shown);
     return rows;
   };
-  const tasksColumn = (issue) => {
-    const rows = workingTasks(state.issues, issue.id).map((t) => {
-      const on = t.id === issue.id;
-      return `<a class="ttask${on ? " on" : ""}" href="${esc(taskUrl(t.id))}" data-task="${esc(t.id)}"${on ? ' aria-current="page"' : ""} title="${esc(t.id)}"><span class="cdot" style="background:${STATUS_COLOR[t.status] ?? "var(--dim)"}"></span><span class="tttitle">${esc(t.title)}</span></a>`;
-    }).join("");
-    return `<nav class="ttasks" aria-label="tasks"><div class="tthead">TASKS</div>${rows}<div class="ttfoot">[ ] switch task</div></nav>`;
+  /* review-filter:begin — mirrors reviewVerdictOf / reviewQueue / reviewTally / nextToReview in @tasks/domain
+   * (packages/domain/src/review-record.ts). packages/web/test/review-filter.test.ts runs this block and the
+   * domain functions over the same rows, so the two cannot drift. */
+  const reviewVerdictOf = (status) => status === "approved" || status === "closed" ? "approved" : status === "rejected" ? "rejected" : "left";
+  const reviewQueue = (ids, issues) => [...new Set(ids.map((id) => id.trim()).filter((id) => id !== ""))].map((id) => issues.find((i) => i.id === id)).filter((i) => i !== undefined);
+  const reviewTally = (rows) => {
+    const approved = rows.filter((r) => reviewVerdictOf(r.status) === "approved").length;
+    const rejected = rows.filter((r) => reviewVerdictOf(r.status) === "rejected").length;
+    return { total: rows.length, approved, rejected, left: rows.length - approved - rejected };
   };
-  /** Switches the task view to another task in place (click or [ / ]); leaving the task closes its diff modal. */
+  const nextToReview = (rows, currentId) => {
+    const at = rows.findIndex((r) => r.id === currentId);
+    if (at < 0) return null;
+    for (let step = 1; step < rows.length; step += 1) {
+      const row = rows[(at + step) % rows.length];
+      if (row.id !== currentId && reviewVerdictOf(row.status) === "left") return row;
+    }
+    return null;
+  };
+  /* review-filter:end */
+  /**
+   * The rows the TASKS column shows, which [ / ] walk (R82): with a review bundle and the filter on Review, the
+   * bundle's tasks in the URL's order (plus the shown task when it is not one of them, so it is never lost);
+   * otherwise — no bundle, or the filter on All — the working tasks.
+   */
+  const shownTasks = (shownId) => {
+    if (state.reviewFilter === null || state.reviewMode === "all") return workingTasks(state.issues, shownId);
+    const rows = reviewQueue(state.reviewFilter, state.issues);
+    const shown = state.issues.find((i) => i.id === shownId);
+    if (shown && !rows.includes(shown)) rows.push(shown);
+    return rows;
+  };
+  /** The rows "approve → next" walks (R92): the shown list, stopping only on the bundle's tasks. Empty without a bundle. */
+  const verdictRows = (shownId) => {
+    if (state.reviewFilter === null) return [];
+    const ids = new Set(state.reviewFilter);
+    return shownTasks(shownId).filter((t) => ids.has(t.id) || t.id === shownId);
+  };
+  const tasksColumn = (issue) => {
+    const bundle = state.reviewFilter === null ? null : reviewQueue(state.reviewFilter, state.issues);
+    const inBundle = new Set((bundle ?? []).map((t) => t.id));
+    const reviewing = bundle !== null && state.reviewMode !== "all";
+    const rows = shownTasks(issue.id).map((t) => {
+      const on = t.id === issue.id;
+      let mark = "";
+      if (inBundle.has(t.id)) {
+        // ◆ in the bundle · ⚠ no evidence (R87) · ✓ / ✕ the verdict
+        const verdict = reviewVerdictOf(t.status);
+        const bare = blobAtts(t).length === 0;
+        const what = ["in the bundle", verdict === "left" ? "" : verdict, bare ? "no evidence" : ""].filter((part) => part !== "").join(" · ");
+        mark = `<span class="ttmark ${verdict === "approved" ? "ok" : verdict === "rejected" ? "no" : ""}" title="${what}">◆${bare ? ` <span class="warn">⚠</span>` : ""}${verdict === "approved" ? " ✓" : verdict === "rejected" ? " ✕" : ""}</span>`;
+      }
+      return `<a class="ttask${on ? " on" : ""}" href="${esc(taskUrl(t.id))}" data-task="${esc(t.id)}"${on ? ' aria-current="page"' : ""} title="${esc(t.id)}"><span class="cdot" style="background:${STATUS_COLOR[t.status] ?? "var(--dim)"}"></span><span class="tttitle">${esc(t.title)}</span>${mark}</a>`;
+    }).join("");
+    if (bundle === null) return `<div class="tthead">TASKS</div>${rows}<div class="ttfoot">[ ] switch task</div>`;
+    const tally = reviewTally(bundle);
+    return `<div class="tthead">TASKS<span class="ttfilter" role="group" aria-label="tasks filter"><button class="pill${reviewing ? " on" : ""}" data-rfilter="review" aria-pressed="${reviewing}" title="only the review bundle's tasks, in the link's order">REVIEW · ${bundle.length}</button><button class="pill${reviewing ? "" : " on"}" data-rfilter="all" aria-pressed="${!reviewing}" title="every working task — the bundle's stay marked ◆">ALL · ${workingTasks(state.issues, issue.id).length}</button></span></div>
+      ${reviewing ? `<div class="tttally" id="ttTally"><span class="ok">${tally.approved} approved</span> · <span class="no">${tally.rejected} rejected</span> · <span class="left">${tally.left} left</span></div>` : ""}
+      ${rows}<div class="ttfoot">[ ] switch task · approve → next</div>`;
+  };
+  /** Switches the task view to another task in place (click or [ / ]); leaving the task closes its diff modal. The new task opens on Evidence. */
   const switchTask = (id) => {
     if (!id || id === state.selected) return;
     closeDiffModal();
     navigate(taskUrl(id));
   };
+  /* Verdict (R92): per task, through the same status write as every other move (POST /api/issue/:id → issue.update). */
+  const VERDICT_STATUSES = ["ready-to-review", "approved", "rejected"];
+  const verdictHtml = (issue) => {
+    if (!VERDICT_STATUSES.includes(issue.status)) return "";
+    const is = reviewVerdictOf(issue.status);
+    const next = is === "approved" ? null : nextToReview(verdictRows(issue.id), issue.id);
+    const off = (mine) => is === mine || state.verdictBusy ? " disabled" : "";
+    return `<div class="tverdict" id="tVerdictRow">
+        <button class="vd ok${is === "approved" ? " is" : ""}" data-verdict="approved"${off("approved")}>${is === "approved" ? "✓ approved" : next ? "✓ approve → next" : "✓ approve"}</button>
+        <button class="vd no${is === "rejected" ? " is" : ""}" data-verdict="rejected"${off("rejected")}>${is === "rejected" ? "✕ rejected" : "✕ reject"}</button>
+        <span class="note">verdict lands on this task only${next ? ` · approve moves to ${esc(next.title)}, next in the filtered list` : ""}</span>
+      </div>`;
+  };
+  const setVerdict = async (id, status) => {
+    const issue = state.issues.find((i) => i.id === id);
+    if (!issue || state.verdictBusy || (status !== "approved" && status !== "rejected")) return;
+    // Decided before the write: the next task still left in the filtered list (approve only).
+    const next = status === "approved" ? nextToReview(verdictRows(id), id) : null;
+    state.verdictBusy = true; renderTask();
+    let done = false;
+    try {
+      await api(`/api/issue/${encodeURIComponent(id)}`, { status });
+      issue.status = status;
+      done = true;
+    } catch (cause) {
+      toast(cause instanceof Error ? cause.message : "verdict failed", true);
+    }
+    state.verdictBusy = false;
+    await refresh();
+    if (done && next && state.view === "task" && state.selected === id) switchTask(next.id);
+  };
+  const slotHtml = new Map();
+  /** Writes a slot of the task view only when its HTML changed, so a board refresh keeps focus, scroll and loaded images. Returns the element when written. */
+  const setSlot = (id, html) => {
+    const el = $(id);
+    if (!el || slotHtml.get(id) === html) return null;
+    slotHtml.set(id, html);
+    el.innerHTML = html;
+    return el;
+  };
+  /** Runs a slot write and puts the caret back in `inputId` when the write replaced the focused input. */
+  const keepFocus = (inputId, write) => {
+    const had = document.activeElement?.id === inputId;
+    const el = write();
+    if (had && el) { const input = $(inputId); if (input && !input.disabled) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); } }
+    return el;
+  };
+  /** Unmounts the Diff tab's island (tab change, another task, leaving the task view). */
+  const dropDiffTab = () => {
+    if (state.diffTabFor === null) return;
+    state.diffTabFor = null;
+    window.ReviewIsland?.unmount();
+  };
+  /** Listeners for one freshly written slot of the task view. */
+  const wireTask = (root, issue) => {
+    root.querySelector("#openDiff")?.addEventListener("click", () => openDiffModal(issue.id, firstDiffPath(issue.id), null));
+    wireActionLinks(root);
+    root.querySelectorAll(".rtab").forEach((b) => b.addEventListener("click", () => {
+      // Clicking the already-selected CHANGES tab opens the diff (the mock's "click the tab").
+      if (b.dataset.tab === "changes" && state.railTab === "changes" && reviewable(issue)) openDiffModal(issue.id, firstDiffPath(issue.id), null);
+      else selectRailTab(b.dataset.tab);
+    }));
+    root.querySelector(".rtabs")?.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      const ix = RAIL_TABS.findIndex(([k]) => k === state.railTab);
+      const next = RAIL_TABS[(ix + (e.key === "ArrowRight" ? 1 : RAIL_TABS.length - 1)) % RAIL_TABS.length][0];
+      selectRailTab(next);
+      $("rtab-" + next)?.focus();
+    });
+    root.querySelectorAll("[data-cfilter]").forEach((b) => b.addEventListener("click", () => { state.changesFilter = b.dataset.cfilter; renderTask(); }));
+    // In-app links route in place; modifier-clicks still open a new tab.
+    const inPlace = (el, url) => el.addEventListener("click", (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+      e.preventDefault();
+      navigate(url);
+    });
+    root.querySelectorAll("a[data-file]").forEach((a) => inPlace(a, fileUrl(issue.id, a.dataset.file)));
+    // A changed file / MINIMAP bar opens the diff modal (at the bar's hunk); modifier-clicks still open the full diff in a new tab.
+    root.querySelectorAll("a[data-open-diff]").forEach((a) => a.addEventListener("click", (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+      e.preventDefault();
+      const hunk = a.dataset.hunk === undefined ? null : Number(a.dataset.hunk);
+      openDiffModal(issue.id, a.dataset.openDiff, hunk);
+    }));
+    root.querySelectorAll("[data-view]").forEach((el) => el.addEventListener("click", () => openViewer(issue, el.dataset.view)));
+    // TASKS column: a plain click switches the task in place; modifier-clicks keep the native link.
+    root.querySelectorAll("a.ttask[data-task]").forEach((a) => a.addEventListener("click", (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      e.preventDefault();
+      switchTask(a.dataset.task);
+    }));
+  };
+  /**
+   * The task view is a fixed frame of slots — TASKS column, head, main tabs, tab panel, verdict, doors, rail —
+   * each rewritten only when its HTML changes. The Diff tab's panel holds the review island, which a rewrite
+   * would destroy, so it is mounted once per task and left alone until the tab or the task changes.
+   */
   const renderTask = () => {
     // The modal's island lives inside #taskView; a re-render would destroy it (T-09-17).
     if (state.diffModal !== null) return;
+    const view = $("taskView");
     const issue = state.issues.find((i) => i.id === state.selected);
-    if (!issue) { $("taskView").innerHTML = `<div class="iempty">no task ${esc(state.selected ?? "")}</div>`; return; }
+    if (!issue) {
+      dropDiffTab(); slotHtml.clear(); delete view.dataset.task;
+      view.innerHTML = `<div class="iempty">no task ${esc(state.selected ?? "")}</div>`;
+      return;
+    }
     const m = issue.metadata || {};
     const worktree = typeof m.worktree === "string" && m.worktree ? m.worktree : null;
     const base = typeof m.changeset?.base === "string" ? m.changeset.base : null;
@@ -1193,11 +1478,26 @@
     // The record moved (comment, attach, finish) since the payload was read: refetch once.
     if (cached !== undefined && cached.updatedAt !== (issue.updatedAt ?? null)) void loadTaskView(issue.id);
     const inReview = issue.status === "ready-to-review";
-    // A re-render (event burst, reload) must not steal the WORKSPC commit input's focus (11-05).
-    const wsFocused = document.activeElement?.id === "wsCommitMsg";
-    $("taskView").innerHTML = `${tasksColumn(issue)}
+    if (view.dataset.task !== issue.id || !$("tPanel")) {
+      dropDiffTab(); slotHtml.clear();
+      view.dataset.task = issue.id;
+      view.innerHTML = `<nav class="ttasks" aria-label="tasks"><div class="ttin" id="tTasks"></div></nav>
       <div class="tmain">
-        ${crumbsHtml(issue.id, "task")}
+        <div class="tslot" id="tTop"></div>
+        <div id="tTabs"></div>
+        <div class="mpanel" id="tPanel" role="tabpanel"></div>
+        <div id="tVerdict"></div>
+        <div id="tDoors"></div>
+      </div>
+      <aside class="trail" id="tRail"></aside>
+      <div id="diffModal" class="dmodal" hidden><div class="dmodal-card" role="dialog" aria-modal="true" aria-label="diff"><div id="diffModalBody"></div></div></div>`;
+      $("diffModal").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeDiffModal(); });
+    }
+    // A review bundle widens the column and keeps it on narrow views (the queue and its tallies).
+    view.classList.toggle("rv", state.reviewFilter !== null);
+    const write = (id, html) => { const el = setSlot(id, html); if (el) wireTask(el, issue); return el; };
+    write("tTasks", tasksColumn(issue));
+    write("tTop", `${crumbsHtml(issue.id, "task")}
         <div class="thead"><span class="id mono">${esc(issue.id)}</span><h2>${esc(issue.title)}</h2>${statchip(issue)}</div>
         <div class="tchips">
           ${worktree ? `<span class="fchip2 mono wtchip" title="${esc(worktree)}">worktree ${esc(wtLabel(issue.id, worktree))}</span>` : ""}
@@ -1206,54 +1506,68 @@
         <div class="topen">${reviewable(issue)
           ? `<button class="btn primary" id="openDiff">◧ open diff</button><a class="btn" href="${esc(diffUrl(issue.id))}" data-nav title="the full review page">± review page</a>${inReview ? `<span class="note">work already begun — opens the diff</span>` : ""}`
           : `<span class="fchip2" style="color:var(--faint)">no changes to review yet</span>`}</div>
-        <div class="tdesc ${issue.description ? "" : "none"}">${issue.description ? esc(issue.description) : "no description"}</div>
-        ${artifactsSection(issue, cached)}
-        ${commentsPreview(issue, cached)}
-        ${doorsHtml(issue)}
-      </div>
-      <aside class="trail">${railPanels(issue, cached)}</aside>
-      <div id="diffModal" class="dmodal" hidden><div class="dmodal-card" role="dialog" aria-modal="true" aria-label="diff"><div id="diffModalBody"></div></div></div>`;
-    if (wsFocused) { const input = $("wsCommitMsg"); if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); } }
-    $("openDiff")?.addEventListener("click", () => openDiffModal(issue.id, firstDiffPath(issue.id), null));
-    wireActionLinks($("taskView"));
-    $("diffModal").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeDiffModal(); });
-    const view = $("taskView");
-    view.querySelectorAll(".rtab").forEach((b) => b.addEventListener("click", () => {
-      // Clicking the already-selected CHANGES tab opens the diff (the mock's "click the tab").
-      if (b.dataset.tab === "changes" && state.railTab === "changes" && reviewable(issue)) openDiffModal(issue.id, firstDiffPath(issue.id), null);
-      else selectRailTab(b.dataset.tab);
-    }));
-    view.querySelector(".rtabs")?.addEventListener("keydown", (e) => {
-      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-      const ix = RAIL_TABS.findIndex(([k]) => k === state.railTab);
-      const next = RAIL_TABS[(ix + (e.key === "ArrowRight" ? 1 : RAIL_TABS.length - 1)) % RAIL_TABS.length][0];
-      selectRailTab(next);
-      $("rtab-" + next)?.focus();
-    });
-    view.querySelectorAll("[data-cfilter]").forEach((b) => b.addEventListener("click", () => { state.changesFilter = b.dataset.cfilter; renderTask(); }));
-    // In-app links route in place; modifier-clicks still open a new tab.
-    const inPlace = (el, url) => el.addEventListener("click", (e) => {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-      e.preventDefault();
-      navigate(url);
-    });
-    view.querySelectorAll("a[data-file]").forEach((a) => inPlace(a, fileUrl(issue.id, a.dataset.file)));
-    view.querySelectorAll("a[data-evidence]").forEach((a) => inPlace(a, evidenceUrl(issue.id, a.dataset.evidence)));
-    // A changed file / MINIMAP bar opens the diff modal (at the bar's hunk); modifier-clicks still open the full diff in a new tab.
-    view.querySelectorAll("a[data-open-diff]").forEach((a) => a.addEventListener("click", (e) => {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-      e.preventDefault();
-      const hunk = a.dataset.hunk === undefined ? null : Number(a.dataset.hunk);
-      openDiffModal(issue.id, a.dataset.openDiff, hunk);
-    }));
-    view.querySelectorAll("[data-view]").forEach((el) => el.addEventListener("click", () => openViewer(issue, el.dataset.view)));
-    // TASKS column: a plain click switches the task in place; modifier-clicks keep the native link.
-    view.querySelectorAll("a.ttask[data-task]").forEach((a) => a.addEventListener("click", (e) => {
+        <div class="tdesc ${issue.description ? "" : "none"}">${issue.description ? esc(issue.description) : "no description"}</div>`);
+    write("tTabs", mainTabsHtml(issue, cached));
+    const tab = mainTab();
+    const panel = $("tPanel");
+    panel.setAttribute("aria-labelledby", "mtab-" + tab);
+    if (tab === "diff" && reviewable(issue) && window.ReviewIsland) {
+      // R85: the full diff in place — the same island as /tasks/:id/diff, mounted once and kept across refreshes.
+      if (state.diffTabFor !== issue.id || !$("mainDiff")) {
+        dropDiffTab();
+        slotHtml.set("tPanel", "\u0000diff");
+        panel.innerHTML = `<div class="mdiff" id="mainDiff"></div>`;
+        // One island root at a time: this mount unmounts a hidden full-page diff, so force its remount later.
+        state.reviewKey = "";
+        state.diffTabFor = issue.id;
+        window.ReviewIsland.mount($("mainDiff"), {
+          mode: "diff",
+          embedded: true,
+          issueId: issue.id,
+          actor: state.actor,
+          onError: (message) => toast(message, true),
+          onOpenFile: (p) => navigate(fileUrl(issue.id, p)),
+          theme: document.documentElement.dataset.theme === "light" ? "light" : "dark",
+        });
+      }
+    } else {
+      dropDiffTab();
+      const html = tab === "diff"
+        ? `<div class="iempty" id="noDiff">${reviewable(issue) ? "the diff view failed to load — reload the page" : `no changes to review yet on ${esc(issue.id)} — it needs a branch and a changeset base (<code>tk work ${esc(issue.id)}</code>)`}</div>`
+        : tab === "comments" ? commentsPanel(issue, cached) : evidencePanel(issue, cached);
+      keepFocus("evComment", () => write("tPanel", html));
+    }
+    write("tVerdict", verdictHtml(issue));
+    write("tDoors", doorsHtml(issue));
+    // A re-render (event burst, reload) must not steal the WORKSPC commit input's focus (11-05).
+    keepFocus("wsCommitMsg", () => write("tRail", railPanels(issue, cached)));
+  };
+
+  // Review filter, verdict and the Evidence tab's actions: delegated once on #taskView, like the WORKSPC actions below.
+  $("taskView").addEventListener("click", (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target || state.view !== "task" || !state.selected) return;
+    const filter = target.closest("[data-rfilter]");
+    if (filter) { state.reviewMode = filter.dataset.rfilter === "all" ? "all" : "review"; renderTask(); return; }
+    const verdict = target.closest("[data-verdict]");
+    if (verdict) { if (!verdict.disabled) void setVerdict(state.selected, verdict.dataset.verdict); return; }
+    const pick = target.closest("a[data-ev-pick]");
+    if (pick) {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
       e.preventDefault();
-      switchTask(a.dataset.task);
-    }));
-  };
+      pickEvidence(pick.dataset.evPick);
+      return;
+    }
+    if (target.closest("[data-ev-comment]")) { $("evComment")?.focus(); return; }
+    if (target.closest("[data-ev-send]")) void sendEvComment();
+  });
+  $("taskView").addEventListener("input", (e) => { if (e.target?.id === "evComment") evDraft.text = e.target.value; });
+  $("taskView").addEventListener("keydown", (e) => {
+    if (e.target?.id !== "evComment" || e.key !== "Enter") return;
+    // stopPropagation: Enter here sends the comment, it never reaches the document's "open the task modal".
+    e.preventDefault(); e.stopPropagation();
+    void sendEvComment();
+  });
 
   // WORKSPC actions (11-05): delegated once on #taskView so board refreshes that re-render the rail keep working.
   $("taskView").addEventListener("click", (e) => {
@@ -1280,9 +1594,10 @@
 
   /* ---------- router ----------
    * Every screen has a URL: /list · /board · /graph · /insights · /review (the views; "/" is the board),
-   * /tasks/:id (task) · /tasks/:id/diff (review) · /tasks/:id/file?path= (artifact), and the task
-   * modal is `?task=<id>` on top of whichever view is open. `?review=<id>,<id>,…` (any route; tk emits it on
-   * /tasks/:id) carries a review bundle — see `state.reviewFilter`.
+   * /tasks/:id (task; `?tab=diff|comments` picks the main-column tab, none = Evidence, `?evidence=<ev id>` its
+   * image) · /tasks/:id/diff (review) · /tasks/:id/file?path= (artifact), and the task modal is `?task=<id>` on
+   * top of whichever view is open. `?review=<id>,<id>,…` (any route; tk emits it on /tasks/:id) carries a review
+   * bundle — see `state.reviewFilter`.
    */
   // Same encoding as `parseReviewParam` in @tasks/domain: comma-separated, order kept, duplicates and blanks dropped.
   const reviewFromParams = (params) => {
@@ -1295,14 +1610,22 @@
     const task = params.get("task");
     const review = reviewFromParams(params);
     const v = /^\/(list|board|graph|insights|review)\/?$/.exec(location.pathname);
-    if (v) return { view: null, top: v[1], task, id: null, file: null, path: null, evidence: null, review };
+    if (v) return { view: null, top: v[1], task, id: null, file: null, path: null, evidence: null, tab: null, review };
     const m = /^\/tasks\/([^/]+)(?:\/(diff|file))?\/?$/.exec(location.pathname);
-    if (!m) return { view: null, top: null, task, id: null, file: null, path: null, evidence: null, review };
+    if (!m) return { view: null, top: null, task, id: null, file: null, path: null, evidence: null, tab: null, review };
     let id = m[1]; try { id = decodeURIComponent(m[1]); } catch { /* keep raw */ }
     const view = m[2] === "diff" ? "review" : m[2] === "file" ? "file" : "task";
-    return { view, top: null, task: null, id, file: params.get("file"), path: params.get("path"), evidence: view === "file" ? params.get("evidence") : null, review };
+    const tab = params.get("tab");
+    return {
+      view, top: null, task: null, id, file: params.get("file"), path: params.get("path"),
+      evidence: view === "file" || view === "task" ? params.get("evidence") : null,
+      tab: view === "task" && MAIN_TABS.some(([k]) => k === tab) ? tab : null,
+      review,
+    };
   };
   const applyRoute = (route) => {
+    // A different bundle (or none) puts the column's filter back on Review.
+    if ((route.review ?? []).join("\u0000") !== (state.reviewFilter ?? []).join("\u0000") || (route.review === null) !== (state.reviewFilter === null)) state.reviewMode = "review";
     state.reviewFilter = route.review;
     if (route.view === null) {
       state.route = null;
@@ -1322,6 +1645,7 @@
     state.route = route;
     state.selected = route.id;
     state.view = route.view;
+    if (route.view === "task") { state.mainTab = route.tab ?? "evidence"; state.evidenceAt = route.evidence; }
     closeModal({ fromRoute: true });
     render();
     if (state.view === "task") void loadTaskView(route.id);
@@ -1366,6 +1690,8 @@
     const issues = visible();
     // Leaving the task (route, view switch, another task) closes its diff modal.
     if (state.diffModal !== null && (state.view !== "task" || state.selected !== state.diffModal.id)) closeDiffModal();
+    // Leaving the task view takes the Diff tab's island with it (one island root at a time).
+    if (state.view !== "task") dropDiffTab();
     railCounts(state.issues);
     // Chips only make sense where the filter applies; TUI shows them on list/board/insights only.
     if (["list", "board", "insights"].includes(state.view)) {
@@ -1404,6 +1730,9 @@
     else history.replaceState({ view }, "", url);
     state.route = null;
     state.view = view;
+    // The view URLs pushed here carry no `?review=`: the filter mirrors the URL.
+    state.reviewFilter = null;
+    state.reviewMode = "review";
     closeModal({ fromRoute: true });
     render();
   };
@@ -1839,15 +2168,29 @@
       if (e.key === "-") { e.preventDefault(); zoomViewer(1 / 1.25); return; }
     }
     if (inField) return;
-    // Task view: [ / ] step through the working tasks (TASKS column, 09-11), wrapping.
-    if ((e.key === "[" || e.key === "]") && state.view === "task" && !e.metaKey && !e.ctrlKey && !e.altKey && !viewerOpen()
+    // Task view keys (R82, R88; rulings 2026-11-18): `t` cycles the main-column tabs (the browser keeps Tab for
+    // focus). On Evidence and Comments, [ / ] step through the TASKS column's shown list — the review filter's
+    // when it is on — wrapping; on Evidence, h / l switch images. Inside the Diff tab the diff's own keys win:
+    // [ / ] are hunks and l is line numbers, handled by the island, so the page stays out of them.
+    if (state.view === "task" && !e.metaKey && !e.ctrlKey && !e.altKey && !viewerOpen()
       && ![$("modalOverlay"), $("newOverlay"), $("paletteOverlay")].some((o) => o?.classList.contains("show"))) {
-      const list = workingTasks(state.issues, state.selected);
-      if (list.length < 2) return;
-      const ix = Math.max(0, list.findIndex((i) => i.id === state.selected));
-      e.preventDefault();
-      switchTask(list[(ix + (e.key === "]" ? 1 : list.length - 1)) % list.length].id);
-      return;
+      const tab = mainTab();
+      if (e.key === "t") {
+        e.preventDefault();
+        const ix = MAIN_TABS.findIndex(([k]) => k === tab);
+        if (state.selected) navigate(taskUrl(state.selected, MAIN_TABS[(ix + 1) % MAIN_TABS.length][0]));
+        return;
+      }
+      if (tab === "diff" && ["[", "]", "h", "l"].includes(e.key)) return;
+      if (e.key === "[" || e.key === "]") {
+        const list = shownTasks(state.selected);
+        if (list.length < 2) return;
+        const ix = Math.max(0, list.findIndex((i) => i.id === state.selected));
+        e.preventDefault();
+        switchTask(list[(ix + (e.key === "]" ? 1 : list.length - 1)) % list.length].id);
+        return;
+      }
+      if ((e.key === "h" || e.key === "l") && tab === "evidence") { e.preventDefault(); stepEvidence(e.key === "l" ? 1 : -1); return; }
     }
     if (e.key === ":" || (e.key === "k" && (e.metaKey || e.ctrlKey))) { e.preventDefault(); openPalette(); }
     else if (e.key === "\\" || (e.key === "b" && (e.metaKey || e.ctrlKey))) { e.preventDefault(); toggleNav(); }
@@ -1858,7 +2201,8 @@
     else if (e.key === "5") switchView("review");
     else if (e.key === "n") { e.preventDefault(); openNew(); }
     else if (e.key === "/") { e.preventDefault(); $("searchInput").focus(); }
-    else if (e.key === "Enter" && state.selected) openModal(state.selected);
+    // Enter on a focused link or button is that control's own (a main tab, a TASKS row), not "open the task modal".
+    else if (e.key === "Enter" && state.selected && !document.activeElement?.closest?.("a, button")) openModal(state.selected);
   });
 
   /* ---------- data loop ---------- */

@@ -12,8 +12,11 @@
  * rendered in full, every line commentable plus whole-file comments, over the
  * same thread store (D-05). `mode: "modal"` frames one file of the diff for the
  * task view's diff modal (09-07): `⤢ full view` / `esc close`, `initialHunk`.
- * Diff mode also renders the task's blob evidence after the file diff as
- * `<img>` blocks commentable at `evidence:<id>` (09-07, D-06).
+ * `embedded` lays diff mode out for the task view's Diff tab — the same module,
+ * a second home (R72, R85). Evidence images are not part of the diff flow: they
+ * live in the task view's Evidence tab (R74); the artifact view's EVIDENCE mode
+ * still shows one evidence item with its comments at `evidence:<id>`.
+ * Diff mode owns `[` / `]` (hunks) and `l` (line numbers).
  *
  * Edit mode (D-03): `edit` on a diff file rebuilds that file's diff from the
  * full base + worktree contents (`parseDiffFromFile`, so @pierre's Editor can
@@ -149,6 +152,11 @@ interface IslandProps {
   readonly onExpand?: (path: string) => void;
   /** Modal mode: `esc close` / Escape. */
   readonly onClose?: () => void;
+  /**
+   * Diff mode inside the task view's Diff tab (R85): the same full diff, laid out to
+   * sit in the main column — no breadcrumb, page-height instead of a scroll box.
+   */
+  readonly embedded?: boolean;
 }
 
 /** The app's theme source of truth: `<html data-theme>` (never the OS color scheme). */
@@ -548,7 +556,7 @@ const Crumbs = ({ issueId, leaf, onBack, onList }: { readonly issueId: string; r
   );
 };
 
-const Island = ({ issueId, actor, onError, onBack, onList, initialFile, theme: themeProp, onOpenFile, mode, initialHunk, onExpand, onClose }: IslandProps) => {
+const Island = ({ issueId, actor, onError, onBack, onList, initialFile, theme: themeProp, onOpenFile, mode, initialHunk, onExpand, onClose, embedded }: IslandProps) => {
   /** 09-07 (D-04): one file framed for the task view's diff modal — no file list, no edit mode. */
   const modal = mode === "modal";
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -560,6 +568,8 @@ const Island = ({ issueId, actor, onError, onBack, onList, initialFile, theme: t
   const [selectedPath, setSelectedPath] = useState<string | null>(initialFile ?? null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const theme = useAppTheme(themeProp);
+  /** `l` toggles the line-number gutter (the diff's own key, spec §3). */
+  const [lineNumbers, setLineNumbers] = useState(true);
 
   const enc = encodeURIComponent(issueId);
   const fail = useCallback((message: string) => { setError(message); onError?.(message); }, [onError]);
@@ -722,11 +732,12 @@ const Island = ({ issueId, actor, onError, onBack, onList, initialFile, theme: t
   const diffOptions = useMemo(() => ({
     theme: { dark: "pierre-dark", light: "pierre-light" } as const,
     themeType: theme,
+    disableLineNumbers: !lineNumbers,
     onLineClick: (props: { lineNumber: number; annotationSide: "deletions" | "additions" }) => {
       const path = selectedPathRef.current;
       if (path !== null) setDraft({ filePath: path, line: props.lineNumber, side: annotationToSide(props.annotationSide) });
     },
-  }), [theme]);
+  }), [theme, lineNumbers]);
 
   /** File-level threads (no line) on the selected file, shown in the file bar. */
   const fileLevelThreads = useMemo(
@@ -756,8 +767,42 @@ const Island = ({ issueId, actor, onError, onBack, onList, initialFile, theme: t
     return [...groups.values()];
   }, [threads, draft, selectedPath]);
 
-  /** Evidence on the task (D-06): rendered after the file diff in diff mode, each a comment target. */
-  const evidence = useMemo(() => payload?.evidence ?? [], [payload]);
+  // The diff's own keys (spec §3), full diff only — the page and the task view's Diff tab leave them to
+  // this handler: `]` / `[` next / previous hunk (crossing into the next / previous file at the ends),
+  // `l` line numbers. Never while typing, editing, or under an overlay of the host page.
+  const filesRef = useRef(files);
+  filesRef.current = files;
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const hunkAt = useRef(-1);
+  useEffect(() => { hunkAt.current = -1; }, [selectedPath]);
+  useEffect(() => {
+    if (modal) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== "l" && e.key !== "]" && e.key !== "[") return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || editingRef.current !== null) return;
+      // Events from inside FileDiff's shadow root are retargeted to its host: read the real target.
+      const target = (e.composedPath()[0] ?? e.target) as HTMLElement | null;
+      if (target !== null && target.nodeType === 1 && (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable)) return;
+      if (document.querySelector(".overlay.show, .viewer.show") !== null) return;
+      e.preventDefault();
+      if (e.key === "l") { setLineNumbers((on) => !on); return; }
+      const file = selectedRef.current;
+      if (file === null) return;
+      const step = e.key === "]" ? 1 : -1;
+      const next = hunkAt.current + step;
+      if (next >= 0 && next < file.hunks.length) {
+        hunkAt.current = next;
+        scrollToHunk(bodyRef.current, file, next);
+        return;
+      }
+      const list = filesRef.current;
+      const other = list[list.findIndex((entry) => entry.name === file.name) + step];
+      if (other !== undefined) { setSelectedPath(other.name); setDraft(null); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [modal]);
 
   // Modal mode: Escape closes (a focused field takes the first Escape — the page blurs it);
   // `C` opens the file-level composer on the shown file.
@@ -942,14 +987,14 @@ const Island = ({ issueId, actor, onError, onBack, onList, initialFile, theme: t
           <span><kbd>c</kbd> comment on a line</span>
           <span><kbd>C</kbd> comment on the file</span>
           <span><kbd>esc</kbd> close</span>
-          <span className="dm-hint">⤢ full view — file · line · evidence</span>
+          <span className="dm-hint">⤢ full view — file · line</span>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="dwrap">
+    <div className={embedded === true ? "dwrap embedded" : "dwrap"}>
       <div className="dmenu">
         {onBack !== undefined ? <Crumbs issueId={issueId} leaf="review" onBack={onBack} onList={onList} /> : <span className="brand">review</span>}
         <span className="branch">
@@ -990,30 +1035,11 @@ const Island = ({ issueId, actor, onError, onBack, onList, initialFile, theme: t
         <div className="dfiles">
           <div className="flhead">Files<span className="cnt">· {files.length}</span></div>
           {files.map(fileRow)}
-          {evidence.length > 0 ? (
-            <>
-              <div className="flhead evhead">Evidence<span className="cnt">· {evidence.length}</span></div>
-              {evidence.map((item) => {
-                const n = threadCounts(evidenceThreadsOf(threads, item.id)).open;
-                return (
-                  <button
-                    key={item.id}
-                    className="dfl evrow"
-                    data-ev={item.id}
-                    title={`evidence:${item.id} — jump to it in the diff flow`}
-                    onClick={() => document.getElementById(`ev-${item.id}`)?.scrollIntoView({ block: "start" })}
-                  >
-                    <span className="mono">{item.name}</span>
-                    <span className={`evn ${n > 0 ? "on" : ""}`}>{n > 0 ? `💬 ${n}` : "—"}</span>
-                  </button>
-                );
-              })}
-            </>
-          ) : null}
-          <div className="dwatch">click a line to comment · threads persist on the task</div>
+          <div className="dwatch">click a line to comment · threads persist on the task · <kbd>[</kbd> <kbd>]</kbd> hunks · <kbd>l</kbd> line numbers</div>
         </div>
         <div
           className="dbody"
+          ref={bodyRef}
           onKeyDown={(e) => {
             if (editingRef.current !== null && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
               e.preventDefault();
@@ -1051,42 +1077,6 @@ const Island = ({ issueId, actor, onError, onBack, onList, initialFile, theme: t
               />
             )}
           </EditProvider>
-          {evidence.map((item) => {
-            const composer = `ev-compose-${item.id}`;
-            const focusComposer = (): void => { document.getElementById(composer)?.focus(); };
-            return (
-              <section key={item.id} id={`ev-${item.id}`} className="rvi-ev" data-evidence={item.id}>
-                <div className="rvi-loc mono">evidence · {item.name}</div>
-                {item.mime.startsWith("image/") ? (
-                  <img
-                    className="rvi-evimg"
-                    src={`/api/issue/${enc}/blob/${encodeURIComponent(item.id)}`}
-                    alt={item.name}
-                    loading="lazy"
-                    title="click to comment on the evidence"
-                    onClick={focusComposer}
-                  />
-                ) : (
-                  <span className="atchip" title={item.mime} onClick={focusComposer}>{item.name} · {item.mime}</span>
-                )}
-                <div className="rvi-ann">
-                  {evidenceThreadsOf(threads, item.id).map((thread) => (
-                    <ThreadCard key={thread.id} issueId={issueId} thread={thread} actor={actor} reload={reload} fail={fail} />
-                  ))}
-                  <DraftCard
-                    issueId={issueId}
-                    draft={{ filePath: `evidence:${item.id}`, line: 0, side: "new", evidenceId: item.id }}
-                    actor={actor}
-                    cancel={() => {}}
-                    reload={reload}
-                    fail={fail}
-                    persistent
-                    inputId={composer}
-                  />
-                </div>
-              </section>
-            );
-          })}
         </div>
       </div>
     </div>

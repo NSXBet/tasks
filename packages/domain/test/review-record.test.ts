@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { handoffFor, sessionReviewIds, DEFAULT_WEB_BASE, HARNESS_REGISTRY, agentLine, commentSummary, commentsLine, detectHarness, harnessEntry, reviewDoors, webLink, WORKSPACE_PARAM, REVIEW_PARAM, reviewIds, formatReviewParam, parseReviewParam, reviewLink, reviewTarget } from '../src/index.js';
+import { handoffFor, sessionReviewIds, DEFAULT_WEB_BASE, HARNESS_REGISTRY, agentLine, commentSummary, commentsLine, detectHarness, harnessEntry, reviewDoors, webLink, WORKSPACE_PARAM, REVIEW_PARAM, reviewIds, formatReviewParam, parseReviewParam, reviewLink, reviewTarget ,  DEFAULT_WEB_BASE, reviewTarget, reviewVerdictOf, reviewQueue, reviewTally, reviewTallyLine, nextToReview } from '../src/index.js';
 
 describe('review record', () => {
   it('registry is data with omp first, codex and cursor present', () => {
@@ -112,5 +112,42 @@ describe('review record', () => {
     expect(sessionReviewIds(issues, 's1')).toEqual(['tk-a', 'tk-c']);
     expect(sessionReviewIds(issues, 's2')).toEqual(['tk-x']);
     expect(sessionReviewIds(issues, 'nobody')).toEqual([]);
+  });
+});
+
+describe('review filter (R79–R82, R92)', () => {
+  const issues = [
+    { id: 'a', status: 'approved' },
+    { id: 'x', status: 'open' },
+    { id: 'b', status: 'ready-to-review' },
+    { id: 'c', status: 'ready-to-review' },
+    { id: 'd', status: 'rejected' },
+    { id: 'e', status: 'closed' },
+  ];
+  it('a verdict is the task status: approved and closed settle as approved, rejected as rejected, the rest is left', () => {
+    expect(reviewVerdictOf('approved')).toBe('approved');
+    expect(reviewVerdictOf('closed')).toBe('approved');
+    expect(reviewVerdictOf('rejected')).toBe('rejected');
+    for (const status of ['ready-to-review', 'open', 'in_progress', 'archived', '']) expect(reviewVerdictOf(status)).toBe('left');
+  });
+  it('the queue is the bundle in the list order: unknown ids skipped, duplicates and blanks dropped', () => {
+    expect(reviewQueue(['c', 'a', 'nope', ' b ', 'c', ''], issues).map((row) => row.id)).toEqual(['c', 'a', 'b']);
+    expect(reviewQueue([], issues)).toEqual([]);
+    expect(reviewQueue(['a'], [])).toEqual([]);
+  });
+  it('tallies count approved / rejected / left and print as one line', () => {
+    const tally = reviewTally(reviewQueue(['a', 'b', 'c', 'd', 'e'], issues));
+    expect(tally).toEqual({ total: 5, approved: 2, rejected: 1, left: 2 });
+    expect(reviewTallyLine(tally)).toBe('2 approved · 1 rejected · 2 left');
+    expect(reviewTallyLine(reviewTally([]))).toBe('0 approved · 0 rejected · 0 left');
+  });
+  it('approve lands on the next row still left, wrapping, never on the current row', () => {
+    const rows = reviewQueue(['a', 'b', 'c', 'd'], issues);
+    expect(nextToReview(rows, 'b')?.id).toBe('c');
+    expect(nextToReview(rows, 'c')?.id).toBe('b');
+    expect(nextToReview(rows, 'a')?.id).toBe('b');
+    expect(nextToReview(reviewQueue(['a', 'b', 'd'], issues), 'b')).toBeNull();
+    expect(nextToReview(rows, 'nope')).toBeNull();
+    expect(nextToReview([], 'a')).toBeNull();
   });
 });

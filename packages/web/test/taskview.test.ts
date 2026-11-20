@@ -62,6 +62,7 @@ interface TaskView {
   changes: ChangesRow[];
   minimap: { path: string; hunkIndex: number; size: number; tone: string }[];
   artifacts: { counts: { src: number; edit: number; new: number; other: number }; groups: { label: string; rows: { key: string; kind: string; comments: number }[] }[] };
+  evidence: { id: string; name: string; mime: string; kind: string | null }[];
   sessions: { id: string; state: string; label: string; updatedAt: string }[];
   workspace: { branch: string | null; base: string | null; worktree: string | null; worktreeLabel: string | null; host: string; dirty: number | null };
   comments: { counts: { open: number; resolved: number }; rows: { id: string; author: string; first: string; location: string; filePath: string | null; status: string }[] };
@@ -102,13 +103,15 @@ describe("GET /api/review/:id/taskview (09-06)", () => {
     const { repo, id } = fixture();
     const shot = join(repo, "shot.png");
     writeFileSync(shot, png());
-    tk(repo, ["attach", id, "--evidence", shot]);
+    tk(repo, ["attach", id, "--evidence", shot, "--kind", "before"]);
     const shown = tk<{ attachments: { id?: string; kind?: string }[] }[]>(repo, ["show", id]);
     const evidenceId = shown[0]!.attachments.find((a) => a.kind === "evidence")!.id!;
     const server = await startWebServer({ root: repo, port: 0 });
     try {
       expect((await post(`${server.url}/api/review/${id}/threads`, { evidenceId, body: "this is the 500" })).status).toBe(200);
       const view = await (await fetch(`${server.url}/api/review/${id}/taskview`)).json() as TaskView;
+      // The Evidence tab's items (R84): blob evidence with its kind; a task without any gets an empty list (R87).
+      expect(view.evidence).toEqual([{ id: evidenceId, name: "shot.png", mime: "image/png", kind: "before" }]);
       expect(view.artifacts.counts.other).toBe(1);
       const evidenceRow = view.artifacts.groups.flatMap((g) => g.rows).find((row) => row.key === `evidence:${evidenceId}`);
       expect(evidenceRow?.comments).toBe(1);
@@ -154,8 +157,8 @@ describe("GET /api/review/:id/taskview (09-06)", () => {
   });
 });
 
-describe("diff modal + evidence in the diff flow (09-07)", () => {
-  it("the island bundle builds with the modal frame and the evidence composer", async () => {
+describe("diff modal + evidence out of the diff flow (09-07, R74)", () => {
+  it("the island bundle builds with the modal frame and the evidence composer; the diff flow renders no evidence", async () => {
     const { repo } = fixture();
     const server = await startWebServer({ root: repo, port: 0 });
     try {
@@ -165,6 +168,10 @@ describe("diff modal + evidence in the diff flow (09-07)", () => {
       expect(bundle).toContain("⤢ full view");
       expect(bundle).toContain("esc close");
       expect(bundle).toContain("comment on the evidence…");
+      // R74: evidence images live only in the task view's Evidence tab — the diff lists and renders none.
+      expect(bundle).not.toContain("jump to it in the diff flow");
+      expect(bundle).not.toContain("rvi-ev ");
+      expect(bundle).not.toContain("file · line · evidence");
       const html = await (await fetch(`${server.url}/tasks/abc`)).text();
       expect(html).toContain('id="diffModal"');
       expect(html).toContain('mode: "modal"');
@@ -206,7 +213,14 @@ describe("diff modal + evidence in the diff flow (09-07)", () => {
 
       // The island paints image evidence through <img src=blob URL> and has no raw-HTML sink for it.
       const island = readFileSync(join(import.meta.dir, "../src/client/review-island.tsx"), "utf8");
-      expect(island.match(/src=\{`\/api\/issue\/\$\{enc\}\/blob\/\$\{encodeURIComponent\(item\.id\)\}`\}/g)?.length).toBe(2);
+      // One site since R74: the artifact view's EVIDENCE mode (the diff flow renders no evidence).
+      expect(island.match(/src=\{`\/api\/issue\/\$\{enc\}\/blob\/\$\{encodeURIComponent\(item\.id\)\}`\}/g)?.length).toBe(1);
+      // The task view's Evidence tab (app.html) paints evidence the same way: <img src=blob URL> for the large image and the strip.
+      const shell = readFileSync(join(import.meta.dir, "../src/app.html"), "utf8");
+      expect(shell).toContain('<img id="evImage" src="${src(cur)}"');
+      expect(shell).toContain('const src = (e) => `/api/issue/${encodeURIComponent(issue.id)}/blob/${encodeURIComponent(e.id)}`;');
+      expect(shell).not.toContain("<object");
+      expect(shell).not.toContain("<embed");
       // The one raw-HTML sink is the rendered worktree doc (`block.html`), which evidence never feeds.
       expect(island.match(/dangerouslySetInnerHTML=\{\{ __html: ([^}]*) \}\}/g)).toEqual(["dangerouslySetInnerHTML={{ __html: block.html }}"]);
       expect(island).not.toContain("<object");
@@ -349,7 +363,7 @@ describe("short worktree label + TASKS column (09-11)", () => {
       expect(html).toContain('aria-current="page"');
       expect(html).toContain("const workingTasks = (issues, shownId)");
       expect(html).toMatch(/e\.key === "\[" \|\| e\.key === "\]"/);
-      expect(html).toContain("${tasksColumn(issue)}");
+      expect(html).toContain('write("tTasks", tasksColumn(issue));');
       expect(html).toContain("@media (max-width: 1100px) { .tview .ttasks { display: none; } }");
       expect(html).toContain("worktree ${esc(wtLabel(issue.id, worktree))}");
     } finally {
@@ -480,6 +494,61 @@ describe("WORKSPC actions (11-05)", () => {
       expect(html).toContain('id="wsCommitMsg"');
       expect(html).toContain('rel="noopener noreferrer"');
       expect(html).not.toContain("prompt(");
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe("review filter + main-column tabs (R79–R88, R92)", () => {
+  it("a task without evidence has an empty evidence list in the taskview payload", async () => {
+    const { repo, bare } = fixture();
+    const server = await startWebServer({ root: repo, port: 0 });
+    try {
+      const view = await (await fetch(`${server.url}/api/review/${bare}/taskview`)).json() as TaskView;
+      expect(view.evidence).toEqual([]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("the served shell carries the filter, the three tabs with their URL state, the verdict and the keys", async () => {
+    const { repo } = fixture();
+    const server = await startWebServer({ root: repo, port: 0 });
+    try {
+      const res = await fetch(`${server.url}/tasks/abc?review=abc,def&tab=diff`);
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).toContain('const MAIN_TABS = [["evidence", "EVIDENCE"], ["diff", "DIFF"], ["comments", "COMMENTS"]];');
+      expect(html).toContain('mainTab: "evidence"');
+      expect(html).toContain('params.get("tab")');
+      expect(html).toContain('data-rfilter="review"');
+      expect(html).toContain('data-rfilter="all"');
+      expect(html).toContain("⚠ no evidence on this task");
+      expect(html).toContain('data-verdict="approved"');
+      expect(html).toContain("embedded: true");
+      expect(html).toContain('if (e.key === "t") {');
+      // Inside the Diff tab the diff's own keys win: the page returns before task stepping and image switching.
+      expect(html).toContain('if (tab === "diff" && ["[", "]", "h", "l"].includes(e.key)) return;');
+      // Evidence renders through <img> only; the shell never fetches blob text to inline it.
+      expect(html).not.toMatch(/innerHTML\s*=\s*await/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("a verdict is the existing status write: POST /api/issue/:id {status} moves ready-to-review to approved / rejected", async () => {
+    const { repo, id } = fixture();
+    tk(repo, ["finish", id, "--session", "s1"]);
+    const server = await startWebServer({ root: repo, port: 0 });
+    try {
+      const status = async (): Promise<string | undefined> =>
+        ((await (await fetch(`${server.url}/api/board`)).json()) as { issues: { id: string; status: string }[] }).issues.find((issue) => issue.id === id)?.status;
+      expect(await status()).toBe("ready-to-review");
+      expect((await post(`${server.url}/api/issue/${id}`, { status: "approved" })).status).toBe(200);
+      expect(await status()).toBe("approved");
+      expect((await post(`${server.url}/api/issue/${id}`, { status: "rejected" })).status).toBe(200);
+      expect(await status()).toBe("rejected");
     } finally {
       await server.close();
     }
