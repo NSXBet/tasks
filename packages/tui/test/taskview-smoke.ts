@@ -9,13 +9,15 @@
  *      the center column shows `◧ v open diff` and `ARTIFACTS`          (D-01)
  *   3. the rail shows `SESSIONS │ CHANGES │ WORKSPC │ MINIMAP` and an
  *      `a.ts` row with the needs-review dot                               (D-02)
- *   4. `Tab` changes the active panel (WORKSPC shows `host`)              (D-02)
+ *   4. `shift+Tab` changes the rail panel (WORKSPC shows `host`); plain
+ *      `Tab` is the main column's Evidence | Diff | Comments              (D-02, R88)
  *   5. `tmux resize-window -x 90`: the worktree chip stays, the rail goes (D-03)
  *   6. back at 140: `Enter` on the CHANGES `a.ts` row opens the diff modal
  *      (`f ⤢ full view`) over the task view                               (D-04)
  *   7. `f` expands to the full diff view (stats line `· +1 −1`)           (D-04)
- *   8. `]` walks past the last file into EVIDENCE: the `▣ evidence:` caption
- *      row renders for the attached PNG                                    (D-06)
+ *   8. `]` no longer walks into evidence (R74): the full diff view stays on
+ *      the file; back in the task view the Evidence tab shows the
+ *      `▣ evidence:` caption row for the attached PNG                      (R74, R84)
  *
  *   9. back in the task view, `J` + `o` on the evidence artifact opens the
  *      artifact view in EVIDENCE mode with the `▣ evidence:` row          (D-05)
@@ -130,10 +132,10 @@ try {
   const rail = await waitFor((frame) => frame.includes(RAIL_TABS) && changedRow(frame), 15000);
   check("rail tabs + a.ts row with ●", rail.includes(RAIL_TABS) && changedRow(rail), rail);
 
-  // 4. Tab moves CHANGES → WORKSPC.
-  await send("Tab");
+  // 4. shift+Tab moves the rail CHANGES → WORKSPC (plain Tab is the main column's tabs).
+  await send("BTab");
   const workspace = await waitFor((frame) => /host\s{2,}\S/.test(frame), 8000);
-  check("Tab switches the panel (WORKSPC shows host)", /host\s{2,}\S/.test(workspace) && !changedRow(workspace), workspace);
+  check("shift+Tab switches the rail panel (WORKSPC shows host)", /host\s{2,}\S/.test(workspace) && !changedRow(workspace), workspace);
 
   // 5. Narrow terminal: the rail hides, the worktree chip stays.
   await tmux("resize-window", "-t", session, "-x", "90", "-y", "40");
@@ -142,9 +144,16 @@ try {
   await tmux("resize-window", "-t", session, "-x", "140", "-y", "40");
 
   // 09-04 checks
-  // 6. Back to CHANGES (shift+tab from WORKSPC), cursor onto a.ts, Enter → the diff modal.
+  // 6. Back to CHANGES (shift+tab walks WORKSPC → MINIMAP → SESSIONS → CHANGES), cursor onto a.ts, Enter → the diff modal.
+  // A key sent in the wake of a resize can be lost (seen on main too), so each press waits for the rail to move
+  // and the walk stops on the CHANGES rows rather than after a fixed count.
   await waitFor((frame) => frame.includes("SESSIONS │"), 8000);
-  await send("BTab");
+  const railRow = (frame: string): string => frame.split("\n")[1] ?? "";
+  for (let press = 0; press < 8 && !changedRow(await capture()); press++) {
+    const before = railRow(await capture());
+    await send("BTab");
+    await waitFor((frame) => railRow(frame) !== before, 2000);
+  }
   await waitFor(changedRow, 8000);
   // No settle sleeps: the task view reads its tab / cursor from refs, so a key burst lands.
   await send("j");
@@ -157,20 +166,19 @@ try {
   const full = await waitFor((frame) => !frame.includes("f ⤢ full view") && /· \+1 −1/.test(frame) && frame.includes("q quit"), 10000);
   check("f expands to the full diff view (stats line)", !full.includes("f ⤢ full view") && /· \+1 −1/.test(full), full);
 
-  // 8. `]` past the last hunk walks into the EVIDENCE entries.
-  let evidence = full;
-  for (let press = 0; press < 4 && !evidence.includes("▣ evidence:"); press++) {
-    await send("]");
-    evidence = await waitFor((frame) => frame.includes("▣ evidence:"), 1500);
-  }
-  check("] walks into EVIDENCE: the ▣ evidence: caption row renders", evidence.includes("▣ evidence:") && evidence.includes("EVIDENCE · 1"), evidence);
+  // 8. R74: `]` past the last hunk stays on the file — evidence is not in the diff flow.
+  for (let press = 0; press < 3; press++) await send("]");
+  await Bun.sleep(400);
+  const stayed = await capture();
+  check("] never walks into evidence in the diff view", !stayed.includes("▣ evidence:") && !stayed.includes("EVIDENCE · 1") && /· \+1 −1/.test(stayed), stayed);
   await send("Escape");
 
   // 09-05 checks
   // 9. Esc took the diff view to the list; `t` → the task view, `J` + `o` on the evidence artifact.
   await waitFor((frame) => !frame.includes("q quit"), 6000);
   await send("t");
-  await waitFor((frame) => frame.includes("J/K select · o open") && frame.includes("◧ v open diff"), 10000);
+  const evidenceTab = await waitFor((frame) => frame.includes("J/K select · o open") && frame.includes("◧ v open diff") && frame.includes("▣ evidence:"), 10000);
+  check("the task view opens on the Evidence tab: EVIDENCE · 1 and the ▣ evidence: caption row", evidenceTab.includes("EVIDENCE · 1 │ DIFF") && evidenceTab.includes("▣ evidence:"), evidenceTab);
   await send("J");
   await send("o");
   const artifact = await waitFor((frame) => frame.includes("EVIDENCE") && frame.includes("▣ evidence:") && frame.includes("esc back to task"), 10000);

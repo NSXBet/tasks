@@ -2,7 +2,6 @@ import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react"
 import { HUNK_DIFF_THEME_NAMES, HunkDiffView, HunkFileNav } from "@tasks/review/opentui";
 import { HunkEditBuffer } from "./hunkEdit.js";
 import { navWidth as shellNavWidth, useApp, type ReviewState } from "./context.js";
-import { EvidenceImage } from "./evidence-image.js";
 import type { RouteEntry } from "./routes.js";
 import { colors } from "../theme.js";
 import { truncate } from "../format.js";
@@ -20,7 +19,9 @@ import type { HunkDiffFile } from "@tasks/review/opentui";
  * anchored to hunks and persisted on the task record that `tk show` reads.
  * The keys are hunk's own (`]`/`[` hunk, `.`/`,` file, `1`/`2` layout,
  * `c`/`E`/`R` notes, `s`/`l`/`a`/`t`/`z` view, `/` search, `v`/`y` select
- * and copy, `q` quit); see the map above `useReviewKeys`.
+ * and copy, `q` quit); see the map above `useReviewKeys`. The same workbench
+ * and keys are the task view's Diff tab (`DiffTab`, R72 / R85): one module,
+ * two homes besides the modal.
  */
 
 /** Key bar: line 1 is the spec bar minus `r refresh` (D-02); line 2 the tk extras. */
@@ -41,30 +42,24 @@ const shortRev = (rev: string): string => (/^[0-9a-f]{40,64}$/.test(rev) ? rev.s
 export const locationThreads = (threads: readonly ReviewThread[], location: string | null): readonly ReviewThread[] =>
   location === null ? [] : threads.filter((thread) => threadLocation(thread) === location);
 
-/** The task's evidence entries (blob attachments), in attach order — listed after the files (D-06). */
+/** The task's evidence entries (blob attachments), in attach order — the task view's Evidence tab (R74, R84). */
 export const reviewEvidence = (issue: Issue | null | undefined): readonly IssueBlobAttachment[] =>
   issue === null || issue === undefined ? [] : issue.attachments.filter(isBlobAttachment);
 
 /**
- * What the review selection points at: `fileIndex` walks the changed files,
- * then past them into the evidence entries (`fileIndex - files.length`).
- * `location` is the thread location (`threadLocation`) of the target.
+ * What the review selection points at: the changed file at `fileIndex`.
+ * `location` is its thread location (`threadLocation`). Evidence is not part
+ * of the diff flow (R74) — it lives in the task view's Evidence tab.
  */
-export type ReviewTarget =
-  | { readonly kind: "file"; readonly file: HunkDiffFile; readonly location: string }
-  | { readonly kind: "evidence"; readonly entry: IssueBlobAttachment; readonly index: number; readonly location: string };
+export interface ReviewTarget { readonly kind: "file"; readonly file: HunkDiffFile; readonly location: string }
 
-export const reviewTarget = (review: ReviewState, evidence: readonly IssueBlobAttachment[]): ReviewTarget | null => {
-  const files = review.source?.files ?? [];
-  const file = files[review.fileIndex];
-  if (file !== undefined) return { kind: "file", file, location: file.path ?? "" };
-  const index = review.fileIndex - files.length;
-  const entry = index >= 0 ? evidence[index] : undefined;
-  return entry === undefined ? null : { kind: "evidence", entry, index, location: `evidence:${entry.id}` };
+export const reviewTarget = (review: ReviewState): ReviewTarget | null => {
+  const file = (review.source?.files ?? [])[review.fileIndex];
+  return file === undefined ? null : { kind: "file", file, location: file.path ?? "" };
 };
 
 /** Open + sent threads at a location (the `💬 N` count). */
-const liveCount = (threads: readonly ReviewThread[], location: string): number =>
+export const liveCount = (threads: readonly ReviewThread[], location: string): number =>
   locationThreads(threads, location).filter((thread) => thread.status === "open" || thread.status === "sent").length;
 
 /** Row colour by stored status: green resolved, dim dismissed, plain otherwise. */
@@ -135,36 +130,17 @@ const ThreadList = ({ threads, all, sel, width = RAIL_WIDTH }: { threads: readon
   );
 };
 
-/**
- * The full-page nav's evidence block (D-06): `EVIDENCE · N`, then one
- * `▣ <name> · 💬 N` row per entry, the selected one marked `▌`. The entries
- * sit after the files in the `]` / `.` walk.
- */
-const EvidenceNav = ({ evidence, threads, selected, width }: {
-  readonly evidence: readonly IssueBlobAttachment[];
-  readonly threads: readonly ReviewThread[];
-  readonly selected: number | null;
-  readonly width: number;
-}) => (
-  <box style={{ flexDirection: "column", flexShrink: 0, marginTop: 1 }}>
-    <text fg={colors.dim} content={truncate(`EVIDENCE · ${evidence.length}`, Math.max(1, width - 1))} />
-    {evidence.map((entry, index) => {
-      const active = index === selected;
-      const count = liveCount(threads, `evidence:${entry.id}`);
-      const tail = ` · 💬 ${count}`;
-      return (
-        <text key={entry.id}>
-          <span fg={colors.borderFocus}>{active ? "▌" : " "}</span>
-          <span fg={active ? colors.text : colors.dim}>{truncate(`▣ ${entry.name}`, Math.max(1, width - 2 - tail.length - 1))}</span>
-          <span fg={count > 0 ? colors.accent : colors.dim}>{tail}</span>
-        </text>
-      );
-    })}
-  </box>
-);
+/** Narrowest diff body the in-place workbench keeps before it drops a side pane. */
+const EMBEDDED_BODY_MIN = 60;
 
-/** The review workbench: nav (files, then EVIDENCE) + diff or evidence body + thread rail. */
-export const Workbench = ({ compact }: { compact: boolean }) => {
+/**
+ * The review workbench: file nav + diff body + thread rail. `width` is set by
+ * the task view's Diff tab (R85): the same full diff rendered in a column of
+ * that many cells instead of the whole terminal. There the notes rail, then
+ * the file nav, drop out while the body would fall under `EMBEDDED_BODY_MIN`,
+ * and a `file i/n · <path>` line names the file the hidden nav would mark.
+ */
+export const Workbench = ({ compact, width }: { compact: boolean; width?: number }) => {
   const { state, actions } = useApp();
   const review = state.review;
   const { width: termWidth } = useTerminalDimensions();
@@ -191,20 +167,21 @@ export const Workbench = ({ compact }: { compact: boolean }) => {
       </box>
     );
   }
-  const evidence = reviewEvidence(state.board.issues.find((candidate) => candidate.id === review.issueId));
-  const target = reviewTarget(review, evidence);
-  const file = target?.kind === "file" ? target.file : null;
+  const target = reviewTarget(review);
+  const file = target?.file ?? null;
   const threads = locationThreads(review.threads, target?.location ?? null);
   const navWidth = compact ? Math.min(28, Math.floor(termWidth / 4)) : NAV_WIDTH;
-  const showNav = compact || review.showFiles;
-  const showRail = !compact && review.showNotes;
+  const embedded = !compact && width !== undefined;
+  const room = embedded ? width : termWidth - shellNavWidth(state);
+  const showRail = !compact && review.showNotes && (!embedded || room - RAIL_WIDTH >= EMBEDDED_BODY_MIN);
+  const showNav = compact || (review.showFiles && (!embedded || room - (showRail ? RAIL_WIDTH : 0) - NAV_WIDTH >= EMBEDDED_BODY_MIN));
   const theme = review.theme ?? undefined;
   // The body width must match the columns actually left over: an over-wide
   // body clips unified lines and word-wraps split's new side out of its row.
   // Hidden panes (`s` files, `a` notes) hand their columns to the body.
   const bodyWidth = compact
     ? termWidth - 32
-    : termWidth - shellNavWidth(state) - (showNav ? NAV_WIDTH : 0) - 1 - (showRail ? RAIL_WIDTH : 0);
+    : room - (showNav ? NAV_WIDTH : 0) - 1 - (showRail ? RAIL_WIDTH : 0);
   const selection = review.selection === null ? null : {
     from: Math.min(review.selection.anchor, review.hunkIndex ?? review.selection.anchor),
     to: Math.max(review.selection.anchor, review.hunkIndex ?? review.selection.anchor),
@@ -223,29 +200,19 @@ export const Workbench = ({ compact }: { compact: boolean }) => {
               if (index >= 0) actions.setReviewFile(index);
             }}
           />
-          {!compact && evidence.length > 0 ? (
-            <EvidenceNav evidence={evidence} threads={review.threads} selected={target?.kind === "evidence" ? target.index : null} width={navWidth} />
-          ) : null}
         </box>
       ) : null}
       <box style={{ flexDirection: "column", flexGrow: 1, paddingLeft: 1 }}>
         <text
+          style={{ height: 1, flexShrink: 0 }}
           fg={colors.dim}
           content={`${statsLine({ additions: source.additions, deletions: source.deletions, branch: source.branch, base: source.base })}${selection === null ? "" : ` · selecting hunks ${selection.from + 1}–${selection.to + 1}`}`}
         />
+        {embedded && !showNav && file !== null ? (
+          <text style={{ height: 1, flexShrink: 0 }} fg={colors.text} content={truncate(`file ${review.fileIndex + 1}/${source.files.length} · ${file.path ?? ""}`, Math.max(1, bodyWidth))} />
+        ) : null}
         <box style={{ flexGrow: 1 }}>
-          {target?.kind === "evidence" ? (
-            // Keyed per entry: the body swaps between a diff and an image without morphing nodes in place.
-            <box key={`evidence:${target.entry.id}`} style={{ flexDirection: "column" }}>
-              <text fg={colors.text} content={truncate(`evidence · ${target.entry.name}`, Math.max(1, bodyWidth))} />
-              <EvidenceImage
-                issueId={review.issueId}
-                refId={target.entry.id}
-                maxCellWidth={Math.max(4, bodyWidth - 4)}
-                caption={{ comments: liveCount(review.threads, target.location) }}
-              />
-            </box>
-          ) : file === null ? (
+          {file === null ? (
             <text key="no-files" fg={colors.dim} content="no changed files" />
           ) : (
             <HunkDiffView
@@ -282,25 +249,25 @@ export const HUNK_SHELL_KEYS: ReadonlySet<string> = new Set(["1", "2", "g"]);
  * Review key map — hunk's own defaults (hunk 0.24.1 command table), plus tk
  * aliases that don't collide with a hunk default:
  *
- *   ]  [   review.nextHunk / previousHunk; full page: past the last file's
- *          last hunk `]` walks into the EVIDENCE entries, `[` walks back (D-06)
- *   .  ,   review.nextFile / previousFile (clamped; full page: files, then evidence)
+ *   ]  [   review.nextHunk / previousHunk (within the file)
+ *   .  ,   review.nextFile / previousFile (clamped; files only — evidence is the
+ *          task view's Evidence tab, R74)
  *   1  2   view.layoutUnified / layoutSplit        (`0` auto: no auto layout here)
  *   g  G   review.jumpToTop / jumpToBottom         (first / last hunk)
- *   c      review.startNote (also in the compact modal; on evidence: `evidence:<id>`)
+ *   c      review.startNote (also in the compact modal)
  *   C      compact modal: a whole-file note (no line)
  *   f      compact modal: ⤢ expand to the full diff view (same file and hunk)
  *   E      review.editActiveNote
  *   R      review.replyToActiveNote
  *   q      app.quit                                (`?` app.toggleHelp is global)
  *   e      review.editSelectedFile → tk: in-view hunk edit (SC-3)
- *   j  k   tk alias: step the hunk selection inside the file (no-ops on evidence)
+ *   j  k   tk alias: step the hunk selection inside the file
  *   p      tk alias: split
  *   x      tk: ✓ done (resolved; again: reopen)
  *   D      tk: ✕ remove (dismissed; again: reopen)
  *   S      tk: send every open comment to the agent (one batch)
  *   J  K   tk: next / previous thread
- *   o      tk: open the selected file (or evidence entry) in the artifact view (D-05)
+ *   o      tk: open the selected file in the artifact view (D-05)
  *
  * Full page only, the rest of the spec bar (TUI adaptations noted):
  *   s      view.toggleFilesPane                    (hide the file nav)
@@ -325,40 +292,21 @@ export const useReviewKeys = (compact: boolean): void => {
     // The open composer, help and palette own the keyboard: typed text must not fire review keys.
     if (review === null || review.edit !== null || state.composer.mode !== "closed" || state.helpOpen || state.paletteOpen) return;
     const files = review.source?.files ?? [];
-    const evidence = reviewEvidence(state.board.issues.find((candidate) => candidate.id === review.issueId));
-    // The compact modal is file-scoped: the evidence walk is full-page only.
-    const total = files.length + (compact ? 0 : evidence.length);
-    const target = reviewTarget(review, evidence);
-    const file = target?.kind === "file" ? target.file : null;
-    const onEvidence = target?.kind === "evidence";
+    const total = files.length;
+    const target = reviewTarget(review);
+    const file = target?.file ?? null;
     const hunkCount = file?.metadata.hunks.length ?? 0;
     const threads = locationThreads(review.threads, target?.location ?? null);
-    const stepHunk = (): boolean => {
-      if (hunkCount === 0 || (review.hunkIndex !== null && review.hunkIndex + 1 >= hunkCount)) return false;
+    const stepHunk = (): void => {
+      if (hunkCount === 0 || (review.hunkIndex !== null && review.hunkIndex + 1 >= hunkCount)) return;
       actions.setReviewHunk(review.hunkIndex === null ? 0 : review.hunkIndex + 1);
-      return true;
     };
     const prevHunk = (): void => {
       if (review.hunkIndex !== null) actions.setReviewHunk(review.hunkIndex === 0 ? null : review.hunkIndex - 1);
     };
-    /** `]`: next hunk; past the last hunk of the last file it walks into the evidence entries (D-06). */
-    const forward = (): void => {
-      if (stepHunk()) return;
-      if (review.fileIndex >= files.length - 1 && review.fileIndex + 1 < total) actions.setReviewFile(review.fileIndex + 1);
-    };
-    /** `[`: previous hunk; on evidence, the previous entry, then the last file's last hunk. */
-    const backward = (): void => {
-      if (!onEvidence) { prevHunk(); return; }
-      const previous = review.fileIndex - 1;
-      if (previous < 0) return;
-      actions.setReviewFile(previous);
-      const hunks = files[previous]?.metadata.hunks.length ?? 0;
-      if (previous < files.length && hunks > 0) actions.setReviewHunk(hunks - 1);
-    };
     switch (key.sequence) {
-      case "]": forward(); break;
-      case "[": backward(); break;
-      // j/k step hunks inside the file only — no-ops on an evidence entry.
+      case "]": stepHunk(); break;
+      case "[": prevHunk(); break;
       case "j": stepHunk(); break;
       case "k": prevHunk(); break;
       case ".": actions.setReviewFile(Math.max(0, Math.min(Math.max(1, total) - 1, review.fileIndex + 1))); break;
@@ -367,7 +315,7 @@ export const useReviewKeys = (compact: boolean): void => {
       case "G": actions.setReviewHunk(hunkCount > 0 ? hunkCount - 1 : null); break;
       case "1": actions.setReviewLayout("unified"); break;
       case "2": case "p": actions.setReviewLayout("split"); break;
-      // `c` notes the selected hunk's line (or the evidence entry); the compact modal takes it too (04-04 deferral).
+      // `c` notes the selected hunk's line; the compact modal takes it too (04-04 deferral).
       case "c": actions.openReviewComposer("comment"); break;
       case "C": if (compact) actions.openReviewComposer("file"); break;
       case "f": if (compact) { actions.closeDiffModal(); actions.setView("diff"); } break;
@@ -380,10 +328,9 @@ export const useReviewKeys = (compact: boolean): void => {
       case "J": if (!compact) actions.setReviewThread(Math.min(threads.length - 1, review.threadIndex + 1)); break;
       case "K": if (!compact) actions.setReviewThread(Math.max(0, review.threadIndex - 1)); break;
       case "q": if (!compact) actions.quit(); break;
-      // D-05: the selected file (not a deleted one) or evidence entry opens in the artifact view.
+      // D-05: the selected file (not a deleted one) opens in the artifact view.
       case "o": if (!compact) {
-        if (target?.kind === "evidence") actions.openArtifact({ kind: "evidence", id: target.entry.id, name: target.entry.name });
-        else if (file !== null && file.metadata.type !== "deleted" && file.path !== undefined && file.path !== "") actions.openArtifact({ kind: "file", path: file.path });
+        if (file !== null && file.metadata.type !== "deleted" && file.path !== undefined && file.path !== "") actions.openArtifact({ kind: "file", path: file.path });
         else if (file !== null) actions.notify("deleted file — nothing to open");
       } break;
       case "s": if (!compact) actions.setReviewView({ showFiles: !review.showFiles }); break;
@@ -475,11 +422,32 @@ export const DiffView = () => {
   );
 };
 
+/** Key bar of the task view's Diff tab: the diff's own keys, which win there over the task view's. */
+export const DIFF_TAB_KEYS = "]/[ hunk  ./, file  1/2 layout  l line numbers  s files  a notes  z context  / search  c note  v select  y copy  o open file";
+
+/**
+ * The task view's Diff tab (R72, R85): the full diff in place — the same
+ * `Workbench` and `useReviewKeys` as the full diff view, in `width` columns.
+ * Mounted only while the tab shows and no overlay owns the keyboard.
+ */
+export const DiffTab = ({ width, keys }: { readonly width: number; readonly keys: boolean }) => (
+  <box style={{ flexDirection: "column", flexGrow: 1 }}>
+    {keys ? <DiffTabKeys /> : null}
+    <Workbench compact={false} width={width} />
+    <WatchingIndicator />
+  </box>
+);
+
+const DiffTabKeys = (): null => {
+  useReviewKeys(false);
+  return null;
+};
+
 /** The diff modal's right-hand header hint (D-04). */
 export const MODAL_EXPAND_HINT = "f ⤢ full view · esc close";
 
 /** The diff modal's footer key line (spec DIFF · MODAL). */
-const MODAL_FOOTER = "c comment on a line · C comment on the file · j/k hunk · esc close · f ⤢ full view — file · line · evidence";
+const MODAL_FOOTER = "c comment on a line · C comment on the file · j/k hunk · esc close · f ⤢ full view";
 
 /**
  * The diff as a file-scoped modal over the current view (D-04): a centred
@@ -497,10 +465,9 @@ export const DiffModal = () => {
   const review = state.review;
   const innerWidth = Math.max(20, Math.floor(termWidth * 0.84) - 4);
   const source = review?.source ?? null;
-  const evidence = reviewEvidence(state.board.issues.find((candidate) => candidate.id === review?.issueId));
-  const target = review === null ? null : reviewTarget(review, evidence);
-  const stat = target?.kind === "file" ? source?.stats.find((entry) => entry.path === target.file.path) ?? null : null;
-  const label = target === null ? "" : target.kind === "file" ? target.file.path ?? "" : `evidence:${target.entry.id}`;
+  const target = review === null ? null : reviewTarget(review);
+  const stat = target === null ? null : source?.stats.find((entry) => entry.path === target.file.path) ?? null;
+  const label = target === null ? "" : target.file.path ?? "";
   const counts = stat === null ? "" : ` [${stat.status}] +${stat.additions} −${stat.deletions}`;
   const head = `${review?.issueId ?? ""} / `;
   const room = Math.max(1, innerWidth - MODAL_EXPAND_HINT.length - 2);
@@ -527,11 +494,7 @@ export const DiffModal = () => {
       <box style={{ flexGrow: 1, flexDirection: "column", overflow: "hidden" }}>
         {message !== null || review === null ? (
           <text key="message" fg={source?.error ? colors.red : colors.dim} content={truncate(message ?? "", innerWidth)} />
-        ) : target?.kind === "evidence" ? (
-          <box key={`evidence:${target.entry.id}`} style={{ flexDirection: "column" }}>
-            <EvidenceImage issueId={review.issueId} refId={target.entry.id} maxCellWidth={Math.max(4, innerWidth - 4)} caption={{ comments: liveCount(review.threads, target.location) }} />
-          </box>
-        ) : target?.kind === "file" ? (
+        ) : target !== null ? (
           <HunkDiffView
             key="diff"
             diff={target.file}

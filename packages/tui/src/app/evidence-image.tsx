@@ -5,7 +5,7 @@ import { inlineImageMode, isSvgMime, rasterizeSvg, SVG_RASTER_HINT } from "@task
 import type { BlobContent } from "@tasks/surface";
 import { useApp } from "./context.js";
 import { colors } from "../theme.js";
-import { fittedImageCells } from "../store.js";
+import { fittedImageCells, type ImageSize } from "../store.js";
 
 /** `▣ evidence:<id> · <name> · 💬 N` — the commentable row under (or instead of) an evidence image. */
 export const evidenceCaption = (refId: string, name: string, comments: number): string => `▣ evidence:${refId} · ${name} · 💬 ${comments}`;
@@ -66,16 +66,23 @@ export const svgFallbackLine = (name: string, mime: string): string => `   ▣ $
  * kitty path down- or upscales into the fitted box itself — the blocks
  * prescale (2 vertical px per cell) would waste that resolution.
  *
+ * `box` swaps the configured attachment size for the caller's cell box (the
+ * task view's Evidence tab draws its one large image this way).
+ *
  * SVG evidence goes through `paintableEvidence` first and then paints like any
  * PNG; without a rasterizer it shows `svgFallbackLine` above the caption row.
  */
-export const EvidenceImage = ({ issueId, refId, maxCellWidth, caption }: {
+export const EvidenceImage = ({ issueId, refId, maxCellWidth, caption, box }: {
   readonly issueId: string;
   readonly refId: string;
   readonly maxCellWidth: number;
   readonly caption?: { readonly comments: number };
+  /** Cell box to fit the image in instead of the configured attachment size — the Evidence tab's large image (R84). */
+  readonly box?: ImageSize;
 }) => {
   const { state } = useApp();
+  const boxWidth = Math.min(box?.width ?? state.imageSize.width, maxCellWidth);
+  const boxHeight = box?.height ?? state.imageSize.height;
   // Capabilities settle during createCliRenderer (before React renders), and
   // images mount on navigation, long after detection. Not reactive: a
   // capability change after mount wouldn't re-render this component.
@@ -114,7 +121,7 @@ export const EvidenceImage = ({ issueId, refId, maxCellWidth, caption }: {
     setDecodeFailed(false);
     try {
       const source = NativeImage.decode(content.bytes);
-      const cells = fittedImageCells(source.width, source.height, { width: Math.min(state.imageSize.width, maxCellWidth), height: state.imageSize.height });
+      const cells = fittedImageCells(source.width, source.height, { width: boxWidth, height: boxHeight });
       const resized = source.resize({ width: cells.width, height: cells.height * 2, kernel: "area" });
       source.dispose();
       owned.current = resized;
@@ -123,7 +130,7 @@ export const EvidenceImage = ({ issueId, refId, maxCellWidth, caption }: {
       setDecodeFailed(true);
       setScaled(null);
     }
-  }, [content, mode, svgUnrendered, state.imageSize.width, state.imageSize.height, maxCellWidth]);
+  }, [content, mode, svgUnrendered, boxWidth, boxHeight]);
   useEffect(() => () => { owned.current?.dispose(); owned.current = null; }, []);
 
   const withCaption = (node: ReactNode, name: string) => caption === undefined ? node : (
@@ -149,7 +156,7 @@ export const EvidenceImage = ({ issueId, refId, maxCellWidth, caption }: {
     return withCaption(image, name);
   }
   if (mode !== null && decodeFailed) {
-    return withCaption(<image source={content.bytes} fit="fit" protocol="blocks" style={{ width: Math.min(state.imageSize.width, maxCellWidth), height: state.imageSize.height, marginLeft: 2 }} />, name);
+    return withCaption(<image source={content.bytes} fit="fit" protocol="blocks" style={{ width: boxWidth, height: boxHeight, marginLeft: 2 }} />, name);
   }
   // No inline mode: the caption row alone (or, uncaptioned, a plain name mark).
   if (mode === null) return caption === undefined ? <text fg={colors.dim} content={`   ▣ evidence:${refId} · ${name}`} /> : <CaptionRow refId={refId} name={name} comments={caption.comments} />;
