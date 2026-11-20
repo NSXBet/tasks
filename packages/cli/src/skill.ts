@@ -3,8 +3,11 @@
  *
  * The skill is the authoritative machine-facing workflow for this CLI: the
  * shipped SKILL.md documents the command surface, attachment/plan/evidence
- * semantics, and common remedies. `tk skill path` returns a stable filesystem
- * location (agents resolve it again after upgrades); `tk skill install`
+ * semantics, and common remedies. The file is embedded in the build
+ * (assets.ts), so a compiled binary carries it. `tk skill path` returns a
+ * stable filesystem location (agents resolve it again after upgrades) — the
+ * source file in a checkout, a copy extracted to the user cache dir from a
+ * binary; `tk skill install`
  * copies the skill directory into a standard skills root — pick the agent
  * with `--tool` (default `agents`; also `claude`, `omp`, `pi`, `codex`) and
  * the scope with `--local`/`--global`. Each tool keeps its own root layout:
@@ -30,12 +33,14 @@
  * `modified` and unstamped ones prompt, and non-interactive runs require
  * `--force`.
  */
-import { cp, mkdir, rm, writeFile } from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { basename, join, resolve } from "node:path";
+import { userCacheDir } from "./agent-hooks.js";
 import { booleanFlag, stringFlag, type ParsedArgs } from "./args.js";
+import { SHIPPED_SKILL } from "./assets.js";
 import { BLOCK_TARGETS, computeHash, describeChange, inspectBlockFile } from "./onboard.js";
 import { dim, green, red, VERSION, yellow } from "./presentation.js";
 
@@ -62,16 +67,29 @@ const chooseTool = (args: ParsedArgs): SkillTool => {
 };
 
 /** Source tree: packages/cli/src → packages/cli/skills/tasks/SKILL.md. */
-const skillCandidates = (moduleDir: string): readonly string[] => [
-  resolve(moduleDir, "../skills/tasks", SKILL_FILENAME),
-  resolve(moduleDir, "../../skills/tasks", SKILL_FILENAME),
-];
+const sourceSkillFile = (moduleDir: string): string => resolve(moduleDir, "../skills/tasks", SKILL_FILENAME);
 
-const findSkillFile = (moduleDir: string): string => {
-  for (const candidate of skillCandidates(moduleDir)) {
-    if (existsSync(candidate)) return candidate;
-  }
-  throw new Error(`tasks skill not found (looked in: ${skillCandidates(moduleDir).join(", ")})`);
+/** Where a compiled binary writes its embedded skill so `tk skill path` names a real file: `<user cache>/tasks/skill/tasks/SKILL.md`. */
+export const extractedSkillFile = (): string => join(userCacheDir(), "tasks", "skill", SKILL_SLUG, SKILL_FILENAME);
+
+/**
+ * A file on disk holding the shipped skill. The content always comes from
+ * the embedded copy (assets.ts); this only answers "where can another
+ * process read it". From a source checkout that is the file the embed was
+ * read from. A compiled binary has no source tree, so the embedded skill is
+ * written to the user cache dir — the same path on every run, rewritten only
+ * when the content differs (i.e. after an upgrade).
+ */
+const locateSkillFile = (moduleDir: string): string => {
+  const source = sourceSkillFile(moduleDir);
+  if (existsSync(source) && readFileSync(source, "utf8") === SHIPPED_SKILL) return source;
+  const file = extractedSkillFile();
+  if (existsSync(file) && readFileSync(file, "utf8") === SHIPPED_SKILL) return file;
+  mkdirSync(resolve(file, ".."), { recursive: true });
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, SHIPPED_SKILL);
+  renameSync(temp, file);
+  return file;
 };
 
 const STAMP_VERSION_LINE = /^  tk-version: "([^"\n]*)"\n/m;
@@ -153,8 +171,8 @@ export interface SkillLocation {
 }
 
 /** Every known install location — project and global, per tool — classified against the skill this tk ships. */
-export const skillLocations = (moduleDir: string, root: string): readonly SkillLocation[] => {
-  const shipped = readFileSync(findSkillFile(moduleDir), "utf8");
+export const skillLocations = (root: string): readonly SkillLocation[] => {
+  const shipped = SHIPPED_SKILL;
   const seen = new Set<string>();
   const rows: SkillLocation[] = [];
   for (const scope of ["project", "global"] as const) {
@@ -173,7 +191,7 @@ export const skillLocations = (moduleDir: string, root: string): readonly SkillL
 };
 
 export interface SkillResult {
-  /** Path of the installed skill file. */
+  /** Path of a file holding the shipped skill; empty only when a compiled binary could not write its extracted copy (everything but `path` reads the embedded one). */
   readonly path: string;
   /** Full SKILL.md content. */
   readonly skill: string;
@@ -232,10 +250,9 @@ const installSkill = async (args: ParsedArgs, skillFile: string, root: string): 
   const scope = explicit === undefined ? await chooseScope(args, root, tool) : undefined;
   const base = explicit !== undefined ? resolve(explicit) : scope === "global" ? join(homedir(), SKILL_TOOLS[tool].global) : join(root, SKILL_TOOLS[tool].project);
   const target = join(base, SKILL_SLUG);
-  const skillDir = resolve(skillFile, "..");
   const other = scope === undefined ? undefined : scope === "local" ? "global" : "local";
   const hint = other === undefined ? "" : ` (or --${other} for the other scope)`;
-  const shipped = readFileSync(skillFile, "utf8");
+  const shipped = SHIPPED_SKILL;
   const stamped = stampSkill(shipped);
   const installedFile = join(target, SKILL_FILENAME);
   const before = inspectSkill(target, shipped);
@@ -258,9 +275,9 @@ const installSkill = async (args: ParsedArgs, skillFile: string, root: string): 
       throw new Error(`tasks already exists at ${target}${before.state === "modified" ? " and was edited by hand" : before.state === "stale" ? " (installed before tk stamped skills, so local edits cannot be ruled out)" : ""}; re-run with --force to replace it${hint}`);
     }
   }
-  await mkdir(base, { recursive: true });
+  // The skill directory is the one file; it is written from the embedded copy, never copied from disk.
   await rm(target, { force: true, recursive: true });
-  await cp(skillDir, target, { recursive: true });
+  await mkdir(target, { recursive: true });
   await writeFile(installedFile, stamped);
   const action = before.state === "missing" ? "installed" : before.state === "current" ? "restamped" : "updated";
   return {
@@ -305,10 +322,10 @@ export interface InstallStatus {
  * against what the running tk ships. A file with no tk block reads as
  * `missing`; malformed markers read as `modified` with a note.
  */
-export const collectInstallStatus = async (moduleDir: string, root: string): Promise<InstallStatus> => {
-  const installs: InstallRow[] = skillLocations(moduleDir, root).map((row) => ({ kind: "skill", ...row }));
+export const collectInstallStatus = async (root: string): Promise<InstallStatus> => {
+  const installs: InstallRow[] = skillLocations(root).map((row) => ({ kind: "skill", ...row }));
   for (const { file, flag } of BLOCK_TARGETS) {
-    const block = await inspectBlockFile(join(root, file), moduleDir);
+    const block = await inspectBlockFile(join(root, file));
     const absent = block.state === "missing" || block.state === "no-section";
     const malformed = block.state === "malformed";
     const state: SkillState = absent ? "missing" : malformed ? "modified" : block.state as SkillState;
@@ -364,17 +381,23 @@ export const installWarning = (status: InstallStatus): string | null => {
   return `⚠ ${stale.length} tk installs are stale (${[...new Set(stale.map((row) => row.version ?? "unstamped"))].join(", ")} → ${status.tk_version}): ${stale.map(rowName).join(", ")} — run: ${fixes}`;
 };
 
-/** Install status for surfaces that must never fail on it (doctor, prime): null when the shipped skill or template cannot be read. */
-export const tryInstallStatus = async (moduleDir: string, root: string): Promise<InstallStatus | null> => collectInstallStatus(moduleDir, root).catch(() => null);
+/**
+ * Install status for surfaces that must never fail on it (doctor, prime):
+ * null when it cannot be collected. `_moduleDir` is unused — the shipped
+ * skill and template are embedded (assets.ts) — and kept for the callers.
+ */
+export const tryInstallStatus = async (_moduleDir: string, root: string): Promise<InstallStatus | null> => collectInstallStatus(root).catch(() => null);
 
 export const runSkill = async (args: ParsedArgs, moduleDir: string, root: string | null): Promise<SkillResult> => {
-  const skillPath = findSkillFile(moduleDir);
-  if (args.positionals[1] === "install" || stringFlag(args, "install") !== undefined) return installSkill(args, skillPath, root ?? process.cwd());
-  if (args.positionals[1] === "path") return { path: skillPath, skill: "", text: skillPath };
-  if (args.positionals[1] === "status") {
-    const status = await collectInstallStatus(moduleDir, root ?? process.cwd());
+  const sub = args.positionals[1];
+  if (sub === "path") { const skillPath = locateSkillFile(moduleDir); return { path: skillPath, skill: "", text: skillPath }; }
+  // Only `path` needs the file on disk; the rest read the embedded copy, so an unwritable cache dir must not fail them.
+  let skillPath = "";
+  try { skillPath = locateSkillFile(moduleDir); } catch { /* reported as an empty path */ }
+  if (sub === "install" || stringFlag(args, "install") !== undefined) return installSkill(args, skillPath, root ?? process.cwd());
+  if (sub === "status") {
+    const status = await collectInstallStatus(root ?? process.cwd());
     return { path: skillPath, skill: "", status, text: formatInstallStatus(status) };
   }
-  const skill = readFileSync(skillPath, "utf8");
-  return { path: skillPath, skill, text: skill };
+  return { path: skillPath, skill: SHIPPED_SKILL, text: SHIPPED_SKILL };
 };

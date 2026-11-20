@@ -6,6 +6,8 @@ node_modules/
 *.js.map
 *.d.ts
 *.d.ts.map
+# Hand-written ambient declaration (markdown text imports), not tsc output
+!packages/cli/src/text-assets.d.ts
 
 # Tasks
 .tasks/

@@ -21,7 +21,7 @@ const AGENT_HOOK_TIMEOUT_MS = 30_000;
 const markerDirOverride = (): string => process.env["TK_HOOK_MARKER_DIR"] ?? "";
 
 /** User cache dir per platform conventions (XDG_CACHE_HOME, ~/Library/Caches, ~/.cache). */
-function userCacheDir(): string {
+export function userCacheDir(): string {
   const xdg = process.env["XDG_CACHE_HOME"];
   if (xdg !== undefined && xdg !== "") return xdg;
   return process.platform === "darwin" ? join(homedir(), "Library", "Caches") : join(homedir(), ".cache");

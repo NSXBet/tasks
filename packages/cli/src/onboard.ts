@@ -31,10 +31,11 @@
  * - Writes are atomic (temp file in the target directory + rename) and refuse
  *   to write through a symlink (utils.go atomicWriteFile).
  */
-import { access, lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { stringFlag, type ParsedArgs } from "./args.js";
+import { SHIPPED_SECTION } from "./assets.js";
 import { output, VERSION } from "./presentation.js";
 
 const beginPrefix = "<!-- BEGIN TK INTEGRATION";
@@ -52,28 +53,15 @@ const TOOL_FILES: Readonly<Record<string, string>> = {
 };
 const TOOL_NAMES = Object.keys(TOOL_FILES).join(", ");
 
-/** Template lookup: src → ../templates/agents/, built tree one level deeper (mirrors skill.ts skillCandidates). */
-const templateCandidates = (moduleDir: string): readonly string[] => [
-  resolve(moduleDir, "../templates/agents/tk-section.md"),
-  resolve(moduleDir, "../../templates/agents/tk-section.md"),
-];
-
-const findTemplate = async (moduleDir: string): Promise<string> => {
-  for (const candidate of templateCandidates(moduleDir)) {
-    if (await access(candidate).then(() => true, () => false)) return candidate;
-  }
-  throw new Error(`tk-section.md template not found (looked in ${templateCandidates(moduleDir).join(", ")})`);
-};
-
 /**
- * Body of the managed section from the data file: CRLF normalized, trailing
- * newlines trimmed, legacy begin/end markers stripped (render.go
+ * Body of the managed section from the embedded data file (assets.ts — the
+ * same bytes in a compiled binary and a source checkout): CRLF normalized,
+ * trailing newlines trimmed, legacy begin/end markers stripped (render.go
  * templateBodyWithOpts; the marker-in-file convention keeps the file readable
  * standalone and lets render strip Windows CRLFs before the hash).
  */
-const templateBody = async (moduleDir: string): Promise<string> => {
-  const raw = await readFile(await findTemplate(moduleDir), "utf8");
-  const body = raw.replace(/\r\n/g, "\n").trimEnd();
+const templateBody = (): string => {
+  const body = SHIPPED_SECTION.replace(/\r\n/g, "\n").trimEnd();
   if (body.startsWith(legacyBeginMarker + "\n") && body.endsWith("\n" + endMarker)) {
     return body.slice(legacyBeginMarker.length + 1, -(endMarker.length + 1));
   }
@@ -233,14 +221,14 @@ export interface InstallResult {
   readonly previous_state: SectionState | null;
 }
 
-const installOnboard = async (args: ParsedArgs, start: string, moduleDir: string): Promise<InstallResult> => {
+const installOnboard = async (args: ParsedArgs, start: string): Promise<InstallResult> => {
   const file = targetFile(args, start);
   const info = await lstat(file).catch(() => null);
   if (info !== null && info.isSymbolicLink()) {
     // utils.go atomicWriteFile refuses symlink writes; warn and leave the file alone.
     return { file, action: "skipped-symlink", version: VERSION, previous_version: null, previous_state: null };
   }
-  const body = await templateBody(moduleDir);
+  const body = templateBody();
   const currentHash = computeHash(body);
   const rendered = renderSection(body);
   const content = await readOptional(file);
@@ -308,10 +296,10 @@ export interface BlockStatus {
 }
 
 /** State of the managed block in one instruction file, against the body this tk ships. */
-export const inspectBlockFile = async (file: string, moduleDir: string): Promise<BlockStatus> => {
+export const inspectBlockFile = async (file: string): Promise<BlockStatus> => {
   const content = await readOptional(file);
   if (content === null) return { file, state: "missing", version: null, current_version: VERSION };
-  const found = inspectSection(content, computeHash(await templateBody(moduleDir)));
+  const found = inspectSection(content, computeHash(templateBody()));
   if (found.outcome !== "section") return { file, state: found.outcome, version: null, current_version: VERSION };
   return { file, state: found.state, version: found.meta.version, current_version: VERSION };
 };
@@ -323,8 +311,8 @@ export const BLOCK_TARGETS: readonly { readonly file: string; readonly flag: str
   { file: "GEMINI.md", flag: " --tool gemini" },
 ];
 
-const checkOnboard = async (args: ParsedArgs, start: string, moduleDir: string): Promise<BlockStatus> => {
-  const result = await inspectBlockFile(targetFile(args, start), moduleDir);
+const checkOnboard = async (args: ParsedArgs, start: string): Promise<BlockStatus> => {
+  const result = await inspectBlockFile(targetFile(args, start));
   if (result.state !== "current") process.exitCode = 1;
   return result;
 };
@@ -378,16 +366,16 @@ const describeRemove = ({ file, removed }: { file: string; removed: boolean }): 
  * `check` mirrors beads: missing/no-section/stale exit 1, current exits 0
  * (set via process.exitCode so JSON output still flows).
  */
-export const runOnboard = async (args: ParsedArgs, start: string, json: boolean, moduleDir: string): Promise<void> => {
+export const runOnboard = async (args: ParsedArgs, start: string, json: boolean, _moduleDir?: string): Promise<void> => {
   const sub = args.positionals[1];
   if (sub === "install") {
-    const result = await installOnboard(args, start, moduleDir);
+    const result = await installOnboard(args, start);
     if (json) output(result, true);
     else console.log(describeInstall(result));
     return;
   }
   if (sub === "check") {
-    const result = await checkOnboard(args, start, moduleDir);
+    const result = await checkOnboard(args, start);
     if (json) output(result, true);
     else console.log(describeCheck(result));
     return;
@@ -399,7 +387,7 @@ export const runOnboard = async (args: ParsedArgs, start: string, json: boolean,
     return;
   }
   if (sub !== undefined) throw new Error(`unknown onboard subcommand: ${sub} (expected install, check, remove)`);
-  const body = await templateBody(moduleDir);
+  const body = templateBody();
   if (json) output({ text: body }, true);
   else process.stdout.write(`${body}\n`);
 };

@@ -42,7 +42,7 @@ order: 4
 
 **Build/Dev:**
 - `tsc` (TypeScript ^5.9.3) — per-package ESM build to `dist/` with `.d.ts` + source maps; packages build their workspace deps first via chained `bun run --filter` calls.
-- `bun build --compile` — single-file executables for 4 targets (linux-x64, linux-arm64, darwin-x64, darwin-arm64), defined in `.github/workflows/build-binaries.yml`.
+- `bun build --compile` — single-file executables for 4 targets (linux-x64, linux-arm64, darwin-x64, darwin-arm64), defined in `.github/workflows/build-binaries.yml`. Data files the binary needs at runtime must be imported, not read from a path next to the source: `packages/cli/src/assets.ts` imports `SKILL.md` and `tk-section.md` `with { type: "text" }`, so the bundler inlines them (`packages/cli/src/text-assets.d.ts` types `*.md` modules).
 
 ## Key Dependencies
 
