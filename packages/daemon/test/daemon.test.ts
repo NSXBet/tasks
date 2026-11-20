@@ -246,4 +246,39 @@ describe("tkd daemon", () => {
       await handle.stop();
     }
   });
+
+  // tasks-fug7: the daemon-hosted server binds loopback unless web.start names a host.
+  it("hosts the web server on 127.0.0.1 by default and reports the bind", async () => {
+    const root = workspace();
+    await init(root);
+    const handle = await startDaemon({ idleMs: 0 });
+    try {
+      const client = await connectOrSpawn(root, { spawnTimeoutMs: 2000 });
+      try {
+        // A value that is not an address is refused before anything binds.
+        await expect(client.call("web.start", { root, port: 0, host: "not a host" })).rejects.toThrow(/host must be an IP address or hostname/);
+        expect(await client.call("web.status")).toEqual({ hosting: false });
+
+        const started = (await client.call("web.start", { root, port: 0 })) as { readonly url: string; readonly port: number; readonly host: string };
+        expect(started.host).toBe("127.0.0.1");
+        expect(started.url).toBe(`http://localhost:${started.port}`);
+        expect(await client.call("web.status")).toMatchObject({ hosting: true, host: "127.0.0.1", url: started.url });
+        const status = (await (await fetch(`http://127.0.0.1:${started.port}/api/status`)).json()) as { readonly host?: string };
+        expect(status.host).toBe("127.0.0.1");
+
+        // A live host keeps its bind: a later web.start naming another address reports the one in use.
+        const again = (await client.call("web.start", { root, port: 0, host: "0.0.0.0" })) as { readonly port: number; readonly host: string };
+        expect(again).toMatchObject({ port: started.port, host: "127.0.0.1" });
+        expect(await client.call("web.stop")).toEqual({ stopped: true });
+
+        const wide = (await client.call("web.start", { root, port: 0, host: "0.0.0.0" })) as { readonly url: string; readonly port: number; readonly host: string };
+        expect(wide.host).toBe("0.0.0.0");
+        expect(wide.url).toBe(`http://localhost:${wide.port}`);
+      } finally {
+        client.close();
+      }
+    } finally {
+      await handle.stop();
+    }
+  });
 });

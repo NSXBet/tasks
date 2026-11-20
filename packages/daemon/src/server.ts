@@ -2,6 +2,7 @@ import net from 'node:net';
 import {
   createSurface,
   MessageError,
+  normalizeWebHost,
   rootFrom,
   type SurfaceStore,
   type TasksSurface,
@@ -143,8 +144,14 @@ export const startDaemon = async (options: DaemonOptions = {}): Promise<DaemonHa
         writeResponse(socket, { v: PROTOCOL_VERSION, ...(request.id === undefined ? {} : { id: request.id }), ok: false, error: { kind: 'param_invalid', message: 'web.start: root must be a non-empty workspace path' } });
         return;
       }
+      // The bind address decides who can reach an unauthenticated server: a value that is not an address is refused, never guessed at.
+      const host = params.host === undefined ? undefined : typeof params.host === 'string' ? normalizeWebHost(params.host) : null;
+      if (host === null) {
+        writeResponse(socket, { v: PROTOCOL_VERSION, ...(request.id === undefined ? {} : { id: request.id }), ok: false, error: { kind: 'param_invalid', message: 'web.start: host must be an IP address or hostname' } });
+        return;
+      }
       try {
-        writeResponse(socket, { v: PROTOCOL_VERSION, ...(request.id === undefined ? {} : { id: request.id }), ok: true, value: await web.start({ root: params.root, ...(params.port === undefined ? {} : { port: params.port }), ...(params.open === undefined ? {} : { open: params.open }) }) });
+        writeResponse(socket, { v: PROTOCOL_VERSION, ...(request.id === undefined ? {} : { id: request.id }), ok: true, value: await web.start({ root: params.root, ...(params.port === undefined ? {} : { port: params.port }), ...(host === undefined ? {} : { host }), ...(params.open === undefined ? {} : { open: params.open }) }) });
       } catch (error) {
         writeResponse(socket, {
           v: PROTOCOL_VERSION,

@@ -1,14 +1,15 @@
-import { readRuntimeRegistry, resolveWebPort, rootFrom } from "@tasks/surface";
+import { readRuntimeRegistry, resolveWebHost, resolveWebPort, rootFrom, webBindWarning } from "@tasks/surface";
 import { readWorkspaceConfig } from "@tasks/workspace";
 import { join } from "node:path";
 import { launchBrowser, PortBusyError, startWebServer, type WebServer } from "./server.js";
 
 /**
  * tk web entry: serves the web UI over the resolved workspace.
- * Usage: `bun packages/web/src/main.ts [workspace-root] [--dev] [--open] [--port N] [--daemon]`.
+ * Usage: `bun packages/web/src/main.ts [workspace-root] [--dev] [--open] [--port N] [--host ADDR] [--daemon]`.
  * Without a root the workspace is discovered from cwd like the tk CLI;
  * `--dev` live-reloads on shell edits, `--port N` (or TK_WEB_PORT) picks the
- * port, and `--daemon`/`--open` hand off to a detached child / launch the
+ * port, `--host ADDR` (or TK_WEB_HOST) the bind address (default 127.0.0.1 —
+ * this machine only), and `--daemon`/`--open` hand off to a detached child / launch the
  * browser. Interactive sessions can press `d` to daemonize or `w` to open the
  * browser at any time.
  */
@@ -20,8 +21,8 @@ const flagValue = (name: string): string | undefined => {
 };
 const has = (name: string): boolean => argv.includes(name);
 
-const portFlagIndex = argv.indexOf("--port");
-const rootArg = argv.find((token, index) => !token.startsWith("--") && index !== portFlagIndex + 1);
+const valueFlagIndexes = ["--port", "--host"].map((name) => argv.indexOf(name)).filter((index) => index >= 0);
+const rootArg = argv.find((token, index) => !token.startsWith("--") && !valueFlagIndexes.includes(index - 1));
 const root = rootArg ?? await rootFrom(process.cwd());
 if (root === null) {
   process.stderr.write("no tasks workspace found; run tk init\n");
@@ -38,6 +39,9 @@ const workspaceConfig = await readWorkspaceConfig(join(root, ".tasks")).catch((e
 });
 const { port, ignored } = resolveWebPort(flagValue("--port"), process.env["TK_WEB_PORT"], workspaceConfig?.webPort);
 for (const bad of ignored) process.stderr.write(`tk web: ignoring invalid port ${JSON.stringify(bad)}\n`);
+// Bind address, same precedence: --host, TK_WEB_HOST, config webHost, else loopback.
+const { host, ignored: ignoredHosts } = resolveWebHost(flagValue("--host"), process.env["TK_WEB_HOST"], workspaceConfig?.webHost);
+for (const bad of ignoredHosts) process.stderr.write(`tk web: ignoring invalid host ${JSON.stringify(bad)}\n`);
 
 let server: WebServer | undefined;
 let handingOff = false;
@@ -98,7 +102,7 @@ if (has("--daemon")) {
 
 const interactive = Boolean(process.stdin.isTTY);
 const options: Parameters<typeof startWebServer>[0] = {
-  root, dev,
+  root, dev, host,
   ...(port !== undefined ? { port } : {}),
 };
 
@@ -115,8 +119,12 @@ try {
     process.stderr.write(`${detail}\n`);
     process.exit(1);
   }
-  throw error;
+  // Anything else (a --host this machine does not have) is a message, not a stack trace.
+  process.stderr.write(`tk web: ${error instanceof Error ? error.message : String(error)}\n`);
+  process.exit(1);
 }
+const exposed = webBindWarning(server.host, server.port);
+if (exposed !== null) process.stderr.write(`${exposed}\n`);
 console.log(`tk web → ${server.url}${dev ? "  (dev: live reload on)" : ""}${interactive ? "  (press d to daemonize, w to open, Ctrl-C to quit)" : ""}`);
 
 const openBrowser = (): void => { if (server !== undefined) launchBrowser(server.url); };

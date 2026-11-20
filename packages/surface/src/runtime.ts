@@ -1,5 +1,6 @@
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import { join } from 'node:path';
 import type { Run } from '@tasks/domain';
 import type { WatchSubscription } from './watch/protocol.js';
@@ -35,6 +36,74 @@ export const resolveWebPort = (flag: string | undefined, env: string | undefined
   return { port: configured ?? WEB_DEFAULT_PORT, ignored };
 };
 
+/** tk web's default bind address: IPv4 loopback, so nothing off this machine can connect. */
+export const WEB_DEFAULT_HOST = '127.0.0.1';
+
+const HOSTNAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+
+/**
+ * Canonical form of a bind address the user wrote: trimmed, lower-cased,
+ * IPv6 brackets dropped, and `localhost` turned into `127.0.0.1` (the name
+ * resolves to both loopbacks; binding the IPv4 one keeps the default and the
+ * explicit spelling the same listener). Null when it is neither an IP
+ * literal nor a hostname.
+ */
+export const normalizeWebHost = (raw: string): string | null => {
+  const text = raw.trim().toLowerCase();
+  const host = text.startsWith('[') && text.endsWith(']') ? text.slice(1, -1) : text;
+  if (host === 'localhost') return WEB_DEFAULT_HOST;
+  if (isIP(host) !== 0) return host;
+  return HOSTNAME.test(host) && host.length <= 253 ? host : null;
+};
+
+/**
+ * tk web bind-address precedence, the same order as the port: the `--host`
+ * flag beats `TK_WEB_HOST`, which beats the workspace config's `webHost`,
+ * which beats the loopback default. Unusable values are skipped and reported
+ * via `ignored`.
+ */
+export const resolveWebHost = (flag: string | undefined, env: string | undefined, configured: string | undefined): { readonly host: string; readonly ignored: readonly string[] } => {
+  const ignored: string[] = [];
+  for (const raw of [flag, env, configured]) {
+    if (raw === undefined) continue;
+    const host = normalizeWebHost(raw);
+    if (host !== null) return { host, ignored };
+    ignored.push(raw);
+  }
+  return { host: WEB_DEFAULT_HOST, ignored };
+};
+
+/** True for `0.0.0.0` and `::` — "every interface", not an address anyone can connect to. */
+export const isWildcardHost = (host: string): boolean => host === '0.0.0.0' || host === '::' || host === '0:0:0:0:0:0:0:0';
+
+/** True when the bind address is reachable from this machine only (`127.0.0.0/8`, `::1`). */
+export const isLoopbackHost = (host: string): boolean => host === '::1' || host === 'localhost' || (isIP(host) === 4 && host.startsWith('127.'));
+
+const hostAuthority = (host: string, port: number): string => `${isIP(host) === 6 ? `[${host}]` : host}:${port}`;
+
+/**
+ * The URL tk prints, opens and records for a server bound to `host`. The
+ * default bind and a wildcard bind are addressed as `localhost` (the user is
+ * on this machine; a wildcard has no address of its own); any other host is
+ * its own address.
+ */
+export const webUrl = (host: string, port: number): string =>
+  `http://${host === WEB_DEFAULT_HOST || isWildcardHost(host) ? `localhost:${port}` : hostAuthority(host, port)}`;
+
+/**
+ * Where a process on this machine reaches a server bound to `host` — an IP
+ * literal wherever one exists, so a probe never depends on how `localhost`
+ * resolves: `127.0.0.1` for the default and `0.0.0.0`, `[::1]` for `::`.
+ */
+export const webProbeUrl = (host: string, port: number): string =>
+  `http://${host === WEB_DEFAULT_HOST || host === '0.0.0.0' ? `127.0.0.1:${port}` : isWildcardHost(host) ? `[::1]:${port}` : hostAuthority(host, port)}`;
+
+/** The one-line warning for a bind that leaves this machine; null for loopback. */
+export const webBindWarning = (host: string, port: number): string | null =>
+  isLoopbackHost(host)
+    ? null
+    : `tk web: listening on ${isWildcardHost(host) ? `every interface (${host})` : host}, port ${port} — tk web has no login, so anyone who can reach this address can read and change the workspace; drop --host / TK_WEB_HOST / webHost to stay on 127.0.0.1`;
+
 /** One live watcher row in `<tasksDir>/runtime.json`. */
 export interface WatchRuntimeRow {
   readonly id: string;
@@ -55,6 +124,8 @@ export interface WebRuntimeRow {
   readonly kind: 'web';
   readonly pid: number;
   readonly port: number;
+  /** Bind address (`127.0.0.1` unless `--host` moved it); absent on rows written by a tk that bound every interface. */
+  readonly host?: string;
   readonly url: string;
   readonly workspace: string;
   readonly startedAt: string;
@@ -166,6 +237,8 @@ export interface WebServerStatus {
   readonly workspaces: readonly string[];
   readonly pid: number;
   readonly port: number;
+  /** Bind address; absent from servers older than the loopback default, which listened on every interface. */
+  readonly host?: string;
   readonly url: string;
   readonly startedAt: string;
   readonly dev: boolean;
@@ -188,7 +261,7 @@ export const probeWebServer = async (url: string, timeoutMs = 800): Promise<WebS
     if (tk !== 'web' || typeof pid !== 'number' || typeof port !== 'number' || typeof workspace !== 'string' || typeof startedAt !== 'string') return null;
     // Older servers omit the list; fall back to the one workspace they serve.
     const known = Array.isArray(workspaces) && workspaces.every((path) => typeof path === 'string') ? workspaces : [workspace];
-    return { tk: 'web', workspace, workspaces: known, pid, port, startedAt, url: typeof record['url'] === 'string' ? record['url'] : url, dev: dev === true };
+    return { tk: 'web', workspace, workspaces: known, pid, port, ...(typeof record['host'] === 'string' ? { host: record['host'] } : {}), startedAt, url: typeof record['url'] === 'string' ? record['url'] : url, dev: dev === true };
   } catch { return null; }
 };
 
