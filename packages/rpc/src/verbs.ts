@@ -1,5 +1,5 @@
 import { Type, type Static, type TSchema } from 'typebox';
-import { listWorkspaces, type SprintStartOutcome, type TasksSurface } from '@tasks/surface';
+import { listWorkspaces, type FanoutEntry as SurfaceFanoutEntry, type FanoutEnvelope, type FanoutSkipped, type SprintStartOutcome, type TasksSurface } from '@tasks/surface';
 import { PROTOCOL_VERSION, VERBS_VERSION, type HelloResult, type RpcWireError } from './protocol.js';
 
 /**
@@ -44,25 +44,18 @@ export interface RpcVerb<P = any, R = unknown> {
   readonly machine?: true;
 }
 
-/** One workspace's slice of a fan-out result: the verb's normal value, tagged with the workspace. */
-export interface FanoutEntry<T = unknown> {
-  readonly key: string;
-  readonly path: string;
-  readonly value: T;
-}
-
-/** A workspace a fan-out call could not read: skipped, never fatal. */
-export interface FanoutSkip {
-  readonly key: string;
-  readonly path: string;
-  readonly error: RpcWireError;
-}
-
-/** Value of a rootless call to a `fanout` verb. `workspaces` is ordered like the registry (most recently seen first). */
-export interface FanoutResult<T = unknown> {
-  readonly workspaces: readonly FanoutEntry<T>[];
-  readonly skipped: readonly FanoutSkip[];
-}
+/**
+ * The fan-out envelope types are defined once, in `@tasks/surface` (which cannot
+ * depend on this package); the wire names are aliases of them.
+ *
+ * - {@link FanoutEntry}: one workspace's slice, the verb's normal value tagged with the workspace.
+ * - {@link FanoutSkip}: a workspace a fan-out call could not read: skipped, never fatal.
+ * - {@link FanoutResult}: value of a rootless call to a `fanout` verb; `workspaces` is ordered like
+ *   the registry (most recently seen first).
+ */
+export type FanoutEntry<T = unknown> = SurfaceFanoutEntry<T>;
+export type FanoutSkip = FanoutSkipped;
+export type FanoutResult<T = unknown> = FanoutEnvelope<T>;
 
 const str = () => Type.String();
 const optStr = () => Type.Optional(Type.String());
