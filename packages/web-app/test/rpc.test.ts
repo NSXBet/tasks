@@ -1,6 +1,7 @@
-import { PROTOCOL_VERSION, verbNames } from "@tasks/rpc";
+import { PROTOCOL_VERSION } from "@tasks/rpc";
 import { describe, expect, it, vi } from "vitest";
-import { CONTRACT_METHODS, PROJECT_HEADER, rpc, RpcError } from "../src/lib/rpc";
+import type { VerbResult } from "@tasks/rpc/types";
+import { PROJECT_HEADER, rpc, RpcError, type RpcParams, type RpcResult } from "../src/lib/rpc";
 import { rpcKey } from "../src/lib/queries";
 
 const reply = (body: unknown, status = 200): typeof fetch =>
@@ -33,9 +34,18 @@ describe("rpc client", () => {
     await expect(rpc("issue.show", { id: "x" }, { fetch: failing })).rejects.toBeInstanceOf(RpcError);
   });
 
-  it("only names verbs the server really has", () => {
-    const known = new Set(verbNames());
-    for (const method of CONTRACT_METHODS) expect(known.has(method), method).toBe(true);
+  it("infers per-verb params and results from the verb table (type-level)", () => {
+    type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+    const showParams: Equal<RpcParams<"issue.show">, { id: string }> = true;
+    const showTitle: RpcResult<"issue.show"> extends { title: unknown } ? true : never = true;
+    // Fan-out verbs: rooted is the plain list, rootless is the envelope.
+    const rooted: RpcResult<"issue.list"> extends readonly unknown[] ? true : never = true;
+    const rootless: VerbResult<"issue.list", "rootless"> extends { workspaces: readonly unknown[]; skipped: readonly unknown[] } ? true : never = true;
+    // @ts-expect-error an unknown verb is not a method
+    const unknownVerb: RpcParams<"issue.nope"> = {};
+    // @ts-expect-error params are checked per verb
+    void (() => rpc("issue.show", { idd: "x" }));
+    expect([showParams, showTitle, rooted, rootless, unknownVerb]).toBeTruthy();
   });
 
   it("keys queries by project first so one prefix invalidates a whole project", () => {

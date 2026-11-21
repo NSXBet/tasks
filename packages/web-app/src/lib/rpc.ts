@@ -1,37 +1,29 @@
 /**
  * Typed RPC client for `POST /api/rpc` (W9). One function, `rpc(method, params,
- * {project})`; the wire types come straight from `@tasks/rpc` (type-only
- * imports: the browser never loads server code) and the protocol version from
- * its dependency-free `protocol.ts`.
+ * {project})`; per-verb params and results are inferred from the verb table in
+ * `@tasks/rpc` (`VerbContract`, derived from `packages/rpc/src/verbs.ts`: no
+ * codegen, nothing hand-written here). Only `import type` from
+ * `@tasks/rpc/types` (a type-only entry point), so the browser never loads
+ * server code; the protocol version comes from its dependency-free
+ * `protocol.ts`.
  *
  * Project addressing (W10): `{ project }` is sent as the `x-tk-project`
  * request header. Without it the server answers for its active workspace,
- * which is what the legacy page relies on.
- *
- * `RpcContract` lists the verbs the app calls with their params and result.
- * `VERB_TABLE` in `@tasks/rpc` is a `Record<string, RpcVerb>` (handlers return
- * `unknown`), so per-verb types cannot be inferred from it yet; the contract
- * is hand-written beside the call sites and `test/rpc.test.ts` pins every
- * method in it to a real verb.
+ * which is what the legacy page relies on. `/api/rpc` always resolves one
+ * workspace, so results are the rooted type; the rootless fan-out envelope
+ * (`VerbResult<M, "rootless">`) only exists on the daemon.
  */
-import type { RpcRequest, RpcResponse, RpcWireError } from "@tasks/rpc";
-import type { TasksSurface } from "@tasks/surface";
+import type { RpcRequest, RpcResponse, RpcWireError, VerbContract, VerbMethod, VerbParams, VerbResult } from "@tasks/rpc/types";
 import { PROTOCOL_VERSION } from "@tasks/rpc-protocol";
 
 /** The request header that names the project a call is for. Mirrors `PROJECT_HEADER` in `packages/web/src/server.ts`. */
 export const PROJECT_HEADER = "x-tk-project";
 
-/** `issue.show`: the surface returns a Result; the wire carries its `value` (failures come back as RpcError). */
-type ShowResult = Extract<Awaited<ReturnType<TasksSurface["show"]>>, { ok: true }>["value"];
-
-/** Verbs the app calls: `params` in, `result` out. Add a line when a screen needs a verb. */
-export interface RpcContract {
-  "issue.show": { params: { id: string }; result: ShowResult };
-  "board.get": { params: Record<string, never>; result: { issues: readonly ShowResult[] } & Record<string, unknown> };
-}
-export type RpcMethod = keyof RpcContract;
-/** Every method named in {@link RpcContract}, for conformance tests against the server's verb list. */
-export const CONTRACT_METHODS: readonly RpcMethod[] = ["issue.show", "board.get"];
+/** Every verb the server serves; the contract is the verb table's own types. */
+export type RpcMethod = VerbMethod;
+export type RpcContract = VerbContract;
+export type RpcParams<M extends RpcMethod> = VerbParams<M>;
+export type RpcResult<M extends RpcMethod> = VerbResult<M>;
 
 export class RpcError extends Error {
   constructor(readonly kind: string, message: string, readonly status: number) {
@@ -50,9 +42,9 @@ export interface RpcOptions {
 
 export const rpc = async <M extends RpcMethod>(
   method: M,
-  params: RpcContract[M]["params"],
+  params: RpcParams<M>,
   options: RpcOptions = {},
-): Promise<RpcContract[M]["result"]> => {
+): Promise<RpcResult<M>> => {
   const request: Pick<RpcRequest, "v" | "method" | "params"> = { v: PROTOCOL_VERSION, method, params };
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (options.project !== undefined && options.project !== "") headers[PROJECT_HEADER] = options.project;
@@ -64,6 +56,6 @@ export const rpc = async <M extends RpcMethod>(
   });
   let body: Partial<RpcResponse> & { error?: RpcWireError };
   try { body = await response.json(); } catch { throw new RpcError("transport", `HTTP ${response.status}: not JSON`, response.status); }
-  if (body.ok === true) return body.value as RpcContract[M]["result"];
+  if (body.ok === true) return body.value as RpcResult<M>;
   throw new RpcError(body.error?.kind ?? "transport", body.error?.message ?? `HTTP ${response.status}`, response.status);
 };

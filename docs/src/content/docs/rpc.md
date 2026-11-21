@@ -313,6 +313,20 @@ broker. tk serializes access by convention, not by proxying the resource.
 
 The table is the single source of truth: if a verb isn't in it, no transport serves it.
 
+## Typed clients
+
+`verbs.ts` is also the type source: `verb(description, schema, handler)` records the typebox schema's static type as the entry's params and the handler's value type as its result, so the table needs no second declaration and no codegen. Type-only exports (`Wire`, `VerbMethod`, `VerbParams<M>`, `VerbResult<M, Mode>`, `VerbContract`, `FanoutResult<T>`) are available from `@tasks/rpc` and from the type-only entry point `@tasks/rpc/types`, which has no runtime exports; a browser bundle uses `import type` from it, so Vite never bundles the verb table or `@tasks/surface`.
+
+```ts
+import type { VerbParams, VerbResult } from "@tasks/rpc/types";
+
+type P = VerbParams<"issue.show">;                  // { id: string }
+type R = VerbResult<"issue.show">;                  // the issue as it arrives as JSON (Dates are strings)
+type L = VerbResult<"issue.list", "rootless">;      // FanoutResult<issue[]>: the daemon's envelope without root
+```
+
+`VerbResult<M>` is the rooted value (a call with `root`, and every call on the web `/api/rpc`, which always resolves one project). `VerbResult<M, "rootless">` wraps a fan-out verb's value in `FanoutResult` and is the plain value for other verbs. Results go through `Wire<T>` (what `JSON.stringify` then `JSON.parse` makes of a value). Handlers are typed from the surface methods they call, so a result is only as precise as the surface operation (some views return `Record<string, unknown>` wire objects). The web app's `rpc(method, params, { project })` and `useRpcQuery` (`packages/web-app/src/lib/rpc.ts`) are typed from these exports; adding or changing a verb updates the client types with no further edit.
+
 ## Consuming from code
 
 ```ts

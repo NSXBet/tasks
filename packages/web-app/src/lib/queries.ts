@@ -1,5 +1,5 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { rpc, type RpcContract, type RpcMethod } from "./rpc";
+import { rpc, type RpcMethod, type RpcParams, type RpcResult } from "./rpc";
 
 /**
  * Query keys are `["rpc", <project>, <method>, <params>]`. The project is the
@@ -9,12 +9,12 @@ import { rpc, type RpcContract, type RpcMethod } from "./rpc";
 export const rpcKey = (project: string | undefined, method: string, params?: unknown): readonly unknown[] =>
   params === undefined ? ["rpc", project ?? "", method] : ["rpc", project ?? "", method, params];
 
-/** TanStack Query wrapper over {@link rpc}: typed by the contract, keyed by project + method + params. */
+/** TanStack Query wrapper over {@link rpc}: typed by the verb table, keyed by project + method + params. */
 export const useRpcQuery = <M extends RpcMethod>(
   method: M,
-  params: RpcContract[M]["params"],
+  params: RpcParams<M>,
   options: { readonly project?: string | undefined; readonly enabled?: boolean } = {},
-): UseQueryResult<RpcContract[M]["result"]> =>
+): UseQueryResult<RpcResult<M>> =>
   useQuery({
     queryKey: rpcKey(options.project, method, params),
     queryFn: ({ signal }) => rpc(method, params, { project: options.project, signal }),

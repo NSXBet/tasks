@@ -1,6 +1,6 @@
-import { Type, type TSchema } from 'typebox';
-import { listWorkspaces, type TasksSurface } from '@tasks/surface';
-import { PROTOCOL_VERSION, VERBS_VERSION, type RpcWireError } from './protocol.js';
+import { Type, type Static, type TSchema } from 'typebox';
+import { listWorkspaces, type SprintStartOutcome, type TasksSurface } from '@tasks/surface';
+import { PROTOCOL_VERSION, VERBS_VERSION, type HelloResult, type RpcWireError } from './protocol.js';
 
 /**
  * The single verb table: every RPC method tk serves, one entry each. The CLI,
@@ -19,20 +19,20 @@ import { PROTOCOL_VERSION, VERBS_VERSION, type RpcWireError } from './protocol.j
  *   (slice 4), not a request/response verb.
  */
 
-export type RpcOutcome = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly error: RpcWireError };
+export type RpcOutcome<T = unknown> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: RpcWireError };
 
 /** Per-call context injected by the transport (who is acting, clock). */
 export interface RpcContext {
   readonly actor: string;
 }
 
-export interface RpcVerb {
+export interface RpcVerb<P = any, R = unknown> {
   /** One-line, model-facing description: what the verb does, key params, what it returns. Metadata only — not part of the wire contract. */
   readonly description: string;
   /** Typebox schema for `params`; undefined = no params ({} accepted). */
   readonly params: TSchema | undefined;
   /** Validates-and-cast params in dispatch; handler receives checked params. */
-  readonly handler: (surface: TasksSurface, params: any, ctx: RpcContext) => Promise<RpcOutcome>;
+  readonly handler: (surface: TasksSurface, params: P, ctx: RpcContext) => Promise<RpcOutcome<R>>;
   /**
    * Read verb that, called without `root` on a transport that can enumerate
    * workspaces (the daemon), runs against every registered workspace and returns a
@@ -45,10 +45,10 @@ export interface RpcVerb {
 }
 
 /** One workspace's slice of a fan-out result: the verb's normal value, tagged with the workspace. */
-export interface FanoutEntry {
+export interface FanoutEntry<T = unknown> {
   readonly key: string;
   readonly path: string;
-  readonly value: unknown;
+  readonly value: T;
 }
 
 /** A workspace a fan-out call could not read: skipped, never fatal. */
@@ -59,8 +59,8 @@ export interface FanoutSkip {
 }
 
 /** Value of a rootless call to a `fanout` verb. `workspaces` is ordered like the registry (most recently seen first). */
-export interface FanoutResult {
-  readonly workspaces: readonly FanoutEntry[];
+export interface FanoutResult<T = unknown> {
+  readonly workspaces: readonly FanoutEntry<T>[];
   readonly skipped: readonly FanoutSkip[];
 }
 
@@ -138,12 +138,17 @@ const UpdateParams = Type.Object({
   metadata: Type.Optional(metadata()),
 });
 
-/** Verbs whose params are exactly the schema (no unpacking) pass it straight through. */
-const verb = (description: string, params: TSchema, handler: RpcVerb['handler']): RpcVerb => ({ description, params, handler });
-const noParams = (description: string, handler: RpcVerb['handler'], machine = false): RpcVerb => ({ description, params: undefined, handler, ...(machine ? { machine: true as const } : {}) });
+/**
+ * Verb constructors. They carry the typebox schema's static type (`params`) and the
+ * handler's value type (`result`) into the entry's type, so `typeof VERBS` is the
+ * per-verb contract clients derive from (see {@link VerbContract}).
+ */
+/* The handler sees `params: any`: dispatch has already validated them against `S`, and the surface's own (stricter, exactOptional) input types are not the wire's. */
+const verb = <S extends TSchema, R>(description: string, params: S, handler: (surface: TasksSurface, params: any, ctx: RpcContext) => Promise<RpcOutcome<R>>): RpcVerb<Static<S>, R> => ({ description, params, handler });
+const noParams = <R>(description: string, handler: (surface: TasksSurface, params: Record<string, never>, ctx: RpcContext) => Promise<RpcOutcome<R>>, machine = false): RpcVerb<Record<string, never>, R> => ({ description, params: undefined, handler, ...(machine ? { machine: true as const } : {}) });
 const FANOUT_NOTE = ' Without root (daemon): runs on every registered workspace; accepts workspaces (key filter) and returns { workspaces: [{ key, path, value }], skipped: [{ key, path, error }] }.';
 /** Marks a read verb as fanning out across registered workspaces when called without root; its params schema must include `workspaces`. */
-const fanout = (v: RpcVerb): RpcVerb => ({ ...v, description: v.description + FANOUT_NOTE, fanout: true });
+const fanout = <P, R>(v: RpcVerb<P, R>): RpcVerb<P, R> & { readonly fanout: true } => ({ ...v, description: v.description + FANOUT_NOTE, fanout: true });
 
 const LeaseAcquireParams = Type.Object({
   name: str(),
@@ -162,8 +167,8 @@ const LeaseRenewParams = Type.Object({
   ttlMs: Type.Optional(Type.Number()),
 });
 
-export const VERB_TABLE: Readonly<Record<string, RpcVerb>> = {
-  hello: noParams('Handshake: returns the tk identity, protocol and verbs versions, and the sorted list of served method names.', async () => ({
+const VERBS = {
+  hello: noParams('Handshake: returns the tk identity, protocol and verbs versions, and the sorted list of served method names.', async (): Promise<RpcOutcome<HelloResult>> => ({
     ok: true,
     value: { tk: 'tk', protocol: PROTOCOL_VERSION, verbs: VERBS_VERSION, methods: Object.keys(VERB_TABLE).sort() },
   }), true),
@@ -232,7 +237,7 @@ export const VERB_TABLE: Readonly<Record<string, RpcVerb>> = {
   'deps.link': verb('Link two issues (id1, id2) with an optional relation type. Returns the link.', Type.Object({ id1: str(), id2: str(), type: Type.Optional(str()) }), (surface, p) => surface.link(p.id1, p.id2, p.type)),
 
   'sprint.list': noParams('List all sprints. Returns an array of sprints.', (surface) => surface.sprintList()),
-  'sprint.start': verb('Start a new sprint by name; optionally carry over unfinished issues. Returns the sprint.', Type.Object({ name: str(), carry: Type.Optional(Type.Boolean()) }), (surface, p) => surface.sprintStart(p.name, { carry: p.carry })),
+  'sprint.start': verb('Start a new sprint by name; optionally carry over unfinished issues. Returns the sprint.', Type.Object({ name: str(), carry: Type.Optional(Type.Boolean()) }), (surface, p): Promise<RpcOutcome<SprintStartOutcome>> => surface.sprintStart(p.name, { carry: p.carry })),
   'sprint.close': noParams('Close the active sprint. Returns the closed sprint.', (surface) => surface.sprintClose()),
   'sprint.add': verb('Add an issue by id to the active sprint. Returns the updated issue.', Type.Object({ id }), (surface, p) => surface.sprintAdd(p.id)),
   'sprint.remove': verb('Remove an issue by id from its sprint. Returns the updated issue.', Type.Object({ id }), (surface, p) => surface.sprintRemove(p.id)),
@@ -252,12 +257,58 @@ export const VERB_TABLE: Readonly<Record<string, RpcVerb>> = {
   'inbox.read': verb('Read one inbox entry by runId. Returns the entry.', Type.Object({ runId: str() }), (surface, p) => surface.inboxRead(p.runId).then((value) => ({ ok: true as const, value }))),
   'inbox.archive': verb('Archive an inbox entry by runId.', Type.Object({ runId: str() }), (surface, p) => surface.inboxArchive(p.runId).then((value) => ({ ok: true as const, value }))),
 
-  'workspaces.list': noParams('List the machine-level registry of tk workspaces, most recently seen first. Returns { workspaces: [{ key, path, lastSeen }] }. Needs no root.', async () => ({ ok: true, value: { workspaces: await listWorkspaces() } }), true),
+  'workspaces.list': noParams('List the machine-level registry of tk workspaces, most recently seen first. Returns { workspaces: [{ key, path, lastSeen }] }. Needs no root.', async (): Promise<RpcOutcome<{ readonly workspaces: Awaited<ReturnType<typeof listWorkspaces>> }>> => ({ ok: true, value: { workspaces: await listWorkspaces() } }), true),
 
   'lease.acquire': verb('Acquire a named lease for a holder, optionally with purpose, ttlMs, waitMs, and issue. Returns the lease.', LeaseAcquireParams, (surface, p) => surface.leaseAcquire(p)),
   'lease.list': noParams('List the active leases. Returns an array of leases.', (surface) => surface.leaseList()),
   'lease.release': verb('Release a named lease held by holder.', LeaseReleaseParams, (surface, p) => surface.leaseRelease(p)),
   'lease.renew': verb('Renew a named lease held by holder, optionally with a new ttlMs. Returns the lease.', LeaseRenewParams, (surface, p) => surface.leaseRenew(p)),
-};
+} satisfies Record<string, RpcVerb>;
+
+/** Runtime view of the table: string-indexed, for the dispatcher and listings. */
+export const VERB_TABLE: Readonly<Record<string, RpcVerb>> = VERBS;
 
 export const verbNames = (): readonly string[] => Object.keys(VERB_TABLE).sort();
+
+/**
+ * Type-level contract, derived from the table above (no codegen, nothing to keep
+ * in sync): per verb, `params` is the typebox schema's static type and `result` the
+ * handler's value type as it crosses the wire (see {@link Wire}: Dates arrive as ISO
+ * strings). Handlers whose surface method returns a loose shape (e.g. `Record<string,
+ * unknown>` wire objects) keep exactly that type; nothing here is hand-written.
+ */
+type VerbTable = typeof VERBS;
+
+/** What `JSON.stringify` + `JSON.parse` make of a value: Dates become ISO strings, primitives (branded ones included) stay as they are, everything else is structural. */
+export type Wire<T> =
+  T extends string | number | boolean | bigint | null | undefined ? T
+  : T extends Date ? string
+  : T extends (...args: never[]) => unknown ? never
+  : T extends readonly (infer U)[] ? Wire<U>[]
+  : T extends object ? { [K in keyof T]: Wire<T[K]> }
+  : T;
+
+/** Every method name in the table. */
+export type VerbMethod = keyof VerbTable & string;
+
+type FanoutMethods = { [M in VerbMethod]: VerbTable[M] extends { readonly fanout: true } ? M : never }[VerbMethod];
+
+/** Methods that fan out across workspaces when called without a root. */
+export type FanoutMethod = FanoutMethods;
+
+/** `rooted`: a call carrying a root (or any call on the web `/api/rpc`, which always resolves a project). `rootless`: a daemon call without root. */
+export type VerbMode = 'rooted' | 'rootless';
+
+/** Params of one verb as a client sends them. */
+export type VerbParams<M extends VerbMethod> = VerbTable[M] extends RpcVerb<infer P, unknown> ? P : never;
+
+type RootedValue<M extends VerbMethod> = VerbTable[M] extends RpcVerb<never, infer R> ? Wire<R> : never;
+
+/** Value of one verb on the wire. A fan-out verb called rootless returns the {@link FanoutResult} envelope of its rooted value. */
+export type VerbResult<M extends VerbMethod, Mode extends VerbMode = 'rooted'> =
+  Mode extends 'rootless' ? (M extends FanoutMethod ? FanoutResult<RootedValue<M>> : RootedValue<M>) : RootedValue<M>;
+
+/** The whole contract: method name to `{ params; result }` (rooted) plus `rootless` for the daemon's no-root form. */
+export type VerbContract = {
+  readonly [M in VerbMethod]: { readonly params: VerbParams<M>; readonly result: VerbResult<M>; readonly rootless: VerbResult<M, 'rootless'> };
+};
