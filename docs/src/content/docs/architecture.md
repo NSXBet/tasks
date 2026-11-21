@@ -138,7 +138,7 @@ Side actors:
 ### Primary Request Path (CLI mutation)
 
 1. `tk update tk-abc --status in_progress` — shebang entry, arg parsing, command dispatch (`packages/cli/src/tk.ts:1`).
-2. `rootFrom(cwd)` — upward walk for `.tasks/`, falling back to the main git worktree (`packages/surface/src/discover.ts:11`).
+2. `rootFrom(cwd)` — upward walk for `.tasks/`, falling back to the main git worktree (`packages/surface/src/discover.ts`; the single implementation, shared by the CLI, TUI, web, daemon and pi extension). The resolved root is then recorded in the machine-level [workspace registry](#workspace-registry).
 3. `createSurface({ root })` → `openSurfaceStore` reads `.tasks/config.json`, resolves backend config, calls `openStorage()` (`packages/surface/src/store.ts:70`, `packages/workspace/src/storage.ts:66`).
 4. Operation runs inside `SurfaceStoreImpl.transact()` → `adapter.withinTransaction(uow => ...)`; thrown errors are classified into `SurfaceError` kinds (`packages/surface/src/store.ts:38-64`, `packages/surface/src/errors.ts` `classifyMessage`).
 5. Adapter persists (file: JSONL rewrite `packages/file/src/index.ts`; sqlite: SQL + audit row `packages/sqlite/src/index.ts`).
@@ -354,3 +354,14 @@ The allowlist grows only by what the bind adds, so a rebinding attacker's domain
 ---
 
 *Architecture analysis: 2026-11-12*
+
+## Workspace registry
+
+Everything else tk writes lives inside a workspace's `.tasks/`. The one exception is the machine-level registry (`packages/surface/src/registry.ts`): a JSON list of every workspace root a tk process has resolved, so cross-project views can enumerate workspaces.
+
+- **Location:** `$TK_STATE_DIR/workspaces.json`, else `$XDG_STATE_HOME/tk/workspaces.json`, else `~/.local/state/tk/workspaces.json`. Tests set `TK_STATE_DIR` (the repo's `bunfig.toml` preload does) so they never touch the real home folder.
+- **Entry:** `{ key, path, lastSeen }`. `key` is `<folder-name>-<6 hex of sha256(absolute root)>` — stable across runs, distinct for same-named folders.
+- **API (`@tasks/surface`):** `recordWorkspace(root)`, `listWorkspaces()` (most recently seen first), `pruneWorkspaces()` (drops entries whose folder has no `.tasks/`), `workspaceKey(root)`, `registryPath()`.
+- **Recording** happens wherever a root is resolved: the CLI (every command run inside a workspace), `tk-tui`, `tk-web`, and the daemon when it opens a workspace surface. It is best-effort: any failure (read-only home, lock timeout) returns `false` and never fails the command.
+- **Writes** take a `mkdir` lock (`workspaces.lock`, stolen after 10 s), then write a temp file and `rename` it over `workspaces.json`, so concurrent tk processes neither lose entries nor expose a partial file.
+- **CLI:** `tk workspaces` lists key, path and last seen; `--json` emits `{ workspaces: [{ key, path, last_seen }], pruned }`; `--prune` first removes entries whose folder no longer has `.tasks/`.

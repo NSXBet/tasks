@@ -1,5 +1,6 @@
 export * from './errors.js';
 export { rootFrom } from './discover.js';
+export * from './registry.js';
 export * from './store.js';
 export * from './envelope.js';
 export * from './tree.js';

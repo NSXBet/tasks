@@ -4,7 +4,7 @@ import { fstatSync } from "node:fs";
 import { cwd, exit, stdin } from "node:process";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { findBeadsWorkspace, inferPrefix, migrateBeadsJsonl, resolveBeadsJsonl, searchPath, type MigrationSummary } from "@tasks/beads";
+import { findBeadsWorkspace, inferPrefix, migrateBeadsJsonl, resolveBeadsJsonl, type MigrationSummary } from "@tasks/beads";
 import { AgentAccessSchema, AgentModeSchema, AgentSchema, RunSchema, RunStateSchema, agentId, agentName, agentSlug, dependencyTarget, isBlobAttachment, issueDescription, issueFromBdWire, issueId, issuePriority, issueTitle, issueToBdWire, runId, reviewDoors, reviewIds, reviewLink, handoffFor, sessionReviewIds, reviewTarget, readReportStat, readPrRecord, detectHarness, SprintSchema, type PrRecord, sprintSlug, sprintToBdWire, type Agent, type AgentAccess, type AgentMode, type Issue, type IssueAttachment, type IssueId, type IssuePathAttachment, type Metadata, type Run, type Sprint } from "@tasks/domain";
 import { applyRunSideEffects, canonicalTimestampCodec, err, isActiveRunState, nextRunId, ok, type IssueUnitOfWork, type Result } from "@tasks/application";
 import { DEFAULT_STORAGE, describeStorage, openEphemeralScratch, openStorage, readWorkspaceConfig, resolveStorageConfig, writeWorkspaceConfig, type StorageAdapter, type StorageConfig, type WorkspaceConfig } from "@tasks/workspace";
@@ -19,7 +19,7 @@ import {
   HUMAN_HELP, INIT_HELP, LINT_SECTIONS, PRIME, QUICKSTART, SWITCH_BACKEND_HELP, VERSION, cyan, dim, duration, formatError, formatMarkdown, green, issueWire, output, rasterizeSvgImages, treeNodeWire,
 } from "./presentation.js";
 import { withEventLog, resolveChanges, changesWire, prCreate, prSync, prShow, prClose, prMerge, PR_MERGE_METHODS, attachEvidenceUow, attachPathUow, detachBlobUow, deriveChangeset, pruneIssueWorktree, evidenceReadUow, finishIssueUow, freezeChangesetUow, readChangesetBase, readChangesetSnapshot, reviewComments, reviewCommentListUow, reviewCommentSendUow, reviewCommentSetStatusUow, inboxEntries, markInboxArchived, markInboxRead, openSurfaceStore, probeWebServer, readActivity, readInboxMarkers, readRuntimeRegistry, resolveWebBase, resolveWebPort, unregisterRuntime, WEB_DEFAULT_PORT, type ActivityRow, type BlobContent, type BlobSource, type InboxEntry, type RuntimeRow, acquirePolling, clampTtl, LeaseBusyError, LeaseStateError, readLeases, releaseLeaseFile, renewLeaseFile, waitDeadline, getOrThrow, type LeaseRequest, type LeaseRow } from "@tasks/surface";
-import { resolveWebHost, webBindWarning, webProbeUrl } from "@tasks/surface";
+import { listWorkspaces, pruneWorkspaces, recordWorkspace, resolveWebHost, rootFrom, webBindWarning, webProbeUrl } from "@tasks/surface";
 import { bridgeStdio, cleanStaleSocket, connectDaemon, connectOrSpawn, daemonSocketPath, probeDaemon, RpcCallError, socketAlive, type DaemonStatus } from "@tasks/daemon";
 import { buildTree, type TreeOptions } from "./tree.js";
 import { checkGitHooks, installHooks, managedHookNames, runHookCommand, uninstallHooks } from "./hooks.js";
@@ -155,22 +155,6 @@ const switchBackendTarget = (args: ParsedArgs): StorageConfig => {
   const backend = args.positionals[1] ?? fail("switch-backend requires a target backend: file, sqlite, or postgres");
   return storageConfigFromParts(backend, stringFlag(args, "filename"), stringFlag(args, "url-env"));
 };
-/** Only `.tasks/` is a tasks workspace; a `.beads/` directory is a migration source, not a root. */
-async function rootFrom(from: string): Promise<string | null> {
-  // A missing start directory can't be a workspace, and a git spawn with it as
-  // cwd fails posix_spawn ENOENT before git can report anything. `tk init`
-  // creates the directory below; every other command gets the workspace hint.
-  try { await stat(from); } catch { return null; }
-  for (const path of await searchPath(from)) { try { await access(join(path, ".tasks")); return path; } catch { /* keep searching */ } }
-  // The upward walk stops at the first enclosing `.git`, which is exactly
-  // where a linked worktree's own tree ends — it has no `.tasks/` of its
-  // own by design. Fall back to the main worktree sharing this repo's
-  // `.git`, the same discovery `git worktree` itself uses.
-  const commonDir = await gitCommonDir(from);
-  if (commonDir === null) return null;
-  const mainRoot = mainWorktreeRoot(commonDir);
-  try { await access(join(mainRoot, ".tasks")); return mainRoot; } catch { return null; }
-}
 /**
  * Beads workspaces are never renamed or moved: beads keeps its issues in an
  * embedded Dolt database that only `bd` can read, so moving `.beads/` breaks
@@ -962,6 +946,7 @@ SETUP
   worktree info           Show tasks-workspace state for the current worktree
   worktree remove <name>  Remove a worktree (with safety checks)
   worktree clean          Prune merged, clean worktrees of closed tasks (dry-run by default; --yes removes)
+  workspaces [--prune]    List every tk workspace seen on this machine (--json; --prune drops folders without .tasks/)
   hooks install [--tasks|--shared]  Install git hooks (markers preserve user content)
   hooks uninstall         Remove tk git hooks
   hooks list              Show hook install status
@@ -1405,6 +1390,16 @@ async function runDaemon(args: ParsedArgs, start: string): Promise<void> {
     client.close();
   }
 }
+/** `tk workspaces [--prune] [--json]` — machine-level registry of every workspace tk has resolved. */
+async function runWorkspaces(args: ParsedArgs, json: boolean): Promise<void> {
+  const pruned = booleanFlag(args, "prune") ? await pruneWorkspaces() : [];
+  const rows = await listWorkspaces();
+  if (json) { output({ workspaces: rows.map((w) => ({ key: w.key, path: w.path, last_seen: w.lastSeen })), pruned: pruned.map((w) => w.key) }, true); return; }
+  for (const w of pruned) console.log(`${dim("pruned")} ${w.key} ${dim(w.path)}`);
+  if (rows.length === 0) { console.log(dim("No workspaces registered yet; run any tk command inside a workspace.")); return; }
+  const width = Math.max(...rows.map((w) => w.key.length));
+  for (const w of rows) console.log(`${cyan(w.key.padEnd(width))}  ${w.path}  ${dim(w.lastSeen)}`);
+}
 async function runWatch(args: ParsedArgs, start: string): Promise<void> {
   const root = await rootFrom(start);
   if (root === null) fail(await beadsHint(start));
@@ -1545,7 +1540,7 @@ async function runHooks(args: ParsedArgs, start: string, json: boolean): Promise
 }
 
 async function main(): Promise<void> { const rawTokens = process.argv.slice(2); // `-d` after the `web` token is daemon mode, not the global description alias (covers `tk web -d` and `tk -C ws web -d`)
-  const webIdx = rawTokens.indexOf("web"); const args = parseArgs(webIdx === -1 ? rawTokens : rawTokens.map((token, index) => index > webIdx && token === "-d" && rawTokens[index - 1] !== "-d" && rawTokens[index - 1] !== "--description" ? "--daemon" : token)); const command = args.positionals[0] ?? "help"; const json = booleanFlag(args, "json"); const markdown = !json && (booleanFlag(args, "markdown") || booleanFlag(args, "md")); const start = directory(args, cwd()); let root = await rootFrom(start);
+  const webIdx = rawTokens.indexOf("web"); const args = parseArgs(webIdx === -1 ? rawTokens : rawTokens.map((token, index) => index > webIdx && token === "-d" && rawTokens[index - 1] !== "-d" && rawTokens[index - 1] !== "--description" ? "--daemon" : token)); const command = args.positionals[0] ?? "help"; const json = booleanFlag(args, "json"); const markdown = !json && (booleanFlag(args, "markdown") || booleanFlag(args, "md")); const start = directory(args, cwd()); let root = await rootFrom(start); if (root !== null) await recordWorkspace(root);
   if (command === "init" && (booleanFlag(args, "help") || booleanFlag(args, "h"))) { process.stdout.write(INIT_HELP); return; }
   if (command === "help" && args.positionals[1] === "init") { process.stdout.write(INIT_HELP); return; }
   if (command === "switch-backend" && (booleanFlag(args, "help") || booleanFlag(args, "h"))) { process.stdout.write(SWITCH_BACKEND_HELP); return; }
@@ -1587,6 +1582,7 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
   if (command === "init") { if (booleanFlag(args, "readonly")) fail("readonly mode blocks writes"); const initRoot = start; root = initRoot; const prefix = stringFlag(args, "prefix") ?? "tk"; const storageConfig = initStorageConfig(args); await mkdir(join(initRoot, ".tasks"), { recursive: true }); const initConfig: Config = { prefix, storage: storageConfig }; await writeWorkspaceConfig(join(initRoot, ".tasks"), initConfig); const storage = await openStorage(join(initRoot, ".tasks"), initConfig.storage ?? DEFAULT_STORAGE); try { unwrap(await storage.adapter.migrate()); } finally { await storage.close(); } if (json) output({ workspace: initRoot, prefix, backend: storage.backend, initialized: true }, true); else console.log(`${green("✓ Initialized")} tasks workspace at ${join(initRoot, ".tasks")}`); return; }
   // Hook commands work without a .tasks workspace (install/run must work in
   // any git repo, like bd hooks). Dispatch before workspace resolution.
+  if (command === "workspaces") { await runWorkspaces(args, json); return; }
   if (command === "hooks") { await runHooks(args, start, json); return; }
   if (command === "setup") { await runAgentHooksSetup(args, start, json); return; }
   if (command === "skill") { const result = await runSkill(args, import.meta.dir, root ?? start); if (json) output(result.status ?? { path: result.path, skill: result.skill, target: result.target, scope: result.scope, action: result.action, version: result.version, previous_version: result.previous_version }, true); else if (markdown) process.stdout.write(formatMarkdown(result, false)); else console.log(result.text); return; }

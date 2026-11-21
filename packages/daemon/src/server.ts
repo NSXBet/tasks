@@ -3,6 +3,7 @@ import {
   createSurface,
   MessageError,
   normalizeWebHost,
+  recordWorkspace,
   rootFrom,
   type SurfaceStore,
   type TasksSurface,
@@ -83,6 +84,7 @@ export const startDaemon = async (options: DaemonOptions = {}): Promise<DaemonHa
     if ((await rootFrom(root)) !== root) {
       throw new MessageError(`not a tasks workspace: ${root}`);
     }
+    await recordWorkspace(root);
     const cached = surfaces.get(root);
     if (cached !== undefined) return cached;
     const pending = opening.get(root);

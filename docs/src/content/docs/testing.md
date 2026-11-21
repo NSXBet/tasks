@@ -179,3 +179,5 @@ await expect(readWorkspaceConfig(dir)).rejects.toThrow();
 ---
 
 *Testing analysis: 2026-11-12*
+
+- **Machine state isolation.** The repo's `bunfig.toml` preloads `test-setup.ts`, which points `TK_STATE_DIR` at a temp directory so no test (or spawned `tk` child) writes the real workspace registry. Tests of the registry itself pass an explicit `env`.
