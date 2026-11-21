@@ -23,8 +23,11 @@ export const PROTOCOL_VERSION = 2;
  * evidence blob.
  * 8: `issue.attachEvidence` takes an optional `kind` (mock | before | after),
  * stored as the blob's `metadata.evidence_kind`.
+ * 9: `issue.status` takes `noMerge`, `force` and `strategy`; closing an
+ * approved task now lands its branch first, and closing a task that is not
+ * approved is refused while its branch has unmerged commits (unless `force`).
  */
-export const VERBS_VERSION = 8;
+export const VERBS_VERSION = 9;
 
 export type RpcErrorCode =
   | 'method_unknown' // method not in the table (client too new, or typo)

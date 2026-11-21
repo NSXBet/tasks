@@ -1,3 +1,4 @@
+import type { MergeStrategy } from '@tasks/git';
 import type { AgentId, Issue, IssueAttachment, Run } from '@tasks/domain';
 import { issuePriority, issueTitle, issueDescription, issueId, dependencyTarget, isBlobAttachment, IssueAttachmentSchema } from '@tasks/domain';
 import { activeRun, applyRunSideEffects, err, nextRunId, ok, type IssueUnitOfWork, type Result } from '@tasks/application';
@@ -6,6 +7,7 @@ import { getOrThrow } from '../store.js';
 import { MessageError } from '../errors.js';
 import { freezeChangesetUow } from './changeset.js';
 import { pruneIssueWorktree } from './prune.js';
+import { landOnClose, refuseUnlandedClose } from './merge.js';
 
 const now = (): Date => new Date();
 const changed = (issue: Issue, patch: Partial<Issue>): Issue => ({ ...issue, ...patch, updatedAt: now() });
@@ -100,12 +102,26 @@ export const updateIssue = (store: SurfaceStore, id: string, patch: UpdatePatch)
 export interface StatusChange {
   readonly status: string;
   readonly reason?: string;
+  /** Close of an approved task skips landing the branch (`tk close --no-merge`). */
+  readonly noMerge?: boolean;
+  /** Land with this strategy instead of `merge.strategy` (`tk close --strategy`). */
+  readonly strategy?: MergeStrategy;
+  /** Close a not-approved task even though its branch has unmerged commits (`tk close --force`). */
+  readonly force?: boolean;
 }
 
 /** close/reopen/set-state: sets status plus startedAt/closedAt side effects. */
 export const changeStatus = (store: SurfaceStore, id: string, change: StatusChange) => store.transact(async (uow) => {
-  const issue = await getOrThrow(uow, id);
+  let issue = await getOrThrow(uow, id);
   const status = change.status;
+  // Closing an approved task lands its branch first (`merge.onClose`, default on);
+  // a refusal throws, rolling back the transaction so the task stays approved.
+  if (status === 'closed') {
+    const ctx = { root: store.root, tasksDir: store.tasksDir };
+    await refuseUnlandedClose(ctx, issue, { force: change.force === true });
+    const landed = await landOnClose(uow, ctx, issue, { ...(change.noMerge === true ? { noMerge: true } : {}), ...(change.strategy !== undefined ? { strategy: change.strategy } : {}) });
+    if (landed !== null) issue = landed.issue;
+  }
   let next = changed(issue, {
     status,
     closedAt: status === 'closed' ? now() : null,

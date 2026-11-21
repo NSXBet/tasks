@@ -64,7 +64,7 @@ One JSON object per line (NDJSON). Requests and responses both carry `v: 2` (`PR
 Call `hello` first. It returns the contract versions and the full method list:
 
 ```jsonc
-{ "tk": "tk", "protocol": 2, "verbs": 8, "methods": ["board.get", "comments.list", …] }
+{ "tk": "tk", "protocol": 2, "verbs": 9, "methods": ["board.get", "comments.list", …] }
 ```
 
 Clients must fail loudly on drift — `expectContract()` throws `ContractMismatch` when either version differs. `protocol` bumps on envelope changes (fields, error kinds); `verbs` bumps when methods, params, or result shapes change.
@@ -191,7 +191,7 @@ Shared param schemas:
 | `issue.search` | `{ text }` |
 | `issue.query` | `{ expression }` |
 | `issue.stale` | `{ days }` |
-| `issue.status` | `{ id, status, reason? }` |
+| `issue.status` | `{ id, status, reason?, noMerge?, force?, strategy? }` — closing an `approved` task lands its branch first (config `merge.strategy` / `merge.onClose`; `strategy` overrides the strategy, `noMerge: true` skips landing); a landing refusal or conflict fails the call and the task stays `approved`. Closing a task that is *not* approved fails while its branch has commits not on its base, unless `force: true`. `noMerge`, `force`, `strategy` added in `verbs: 9`. |
 | `issue.finish` | `{ id, session }` |
 | `issue.defer` | `{ id, until? }` |
 | `issue.assign` | `{ id, assignee }` |

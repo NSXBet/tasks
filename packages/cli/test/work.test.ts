@@ -261,7 +261,7 @@ describe("worktree lifecycle (gw port)", () => {
     const kept = repoWorkspace();
     const keptTree = json<{ path: string; base: string }>(kept.repo, ["work", kept.id]);
     commitFile(keptTree.path, "wip.txt", "wip");
-    const keptOut = run(kept.repo, ["close", kept.id]);
+    const keptOut = run(kept.repo, ["close", kept.id, "--force"]);
     expect(keptOut.status, keptOut.stderr).toBe(0);
     expect(keptOut.stdout).toContain(`worktree kept: branch tk/${kept.id} is not fully merged into ${keptTree.base}`);
 
@@ -277,7 +277,7 @@ describe("worktree lifecycle (gw port)", () => {
     writeFileSync(join(worktree, "wip.txt"), "");
     git(worktree, "add", "wip.txt");
     git(worktree, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", "wip");
-    const closed = json<{ metadata: Record<string, unknown>; status: string }>(repo, ["close", id]);
+    const closed = json<{ metadata: Record<string, unknown>; status: string }>(repo, ["close", id, "--force"]);
     expect(closed.status).toBe("closed");
     expect(existsSync(worktree)).toBe(true);
     expect((closed.metadata["worktreePruned"] as Record<string, unknown>)["pruned"]).toBe(false);
@@ -290,7 +290,7 @@ describe("worktree lifecycle (gw port)", () => {
     writeFileSync(join(worktree, "wip.txt"), "");
     git(worktree, "add", "wip.txt");
     git(worktree, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", "wip");
-    json<unknown>(repo, ["close", id]); // unmerged → refused, worktree kept
+    json<unknown>(repo, ["close", id, "--force"]); // unmerged → refused, worktree kept
     mergeTaskBranch(repo, id);
     const dry = json<{ eligible: ReadonlyArray<{ id: string }>; refused: ReadonlyArray<unknown> }>(repo, ["worktree", "clean"]);
     expect(dry.eligible.map((entry) => entry.id)).toEqual([id]);
@@ -314,8 +314,8 @@ describe("tk worktree clean lifecycle", () => {
     mergeTaskBranch(repo, c);
     json(repo, ["close", c]); // pruned at close → never listed again
     expect(existsSync(trees[c]!)).toBe(false);
-    json(repo, ["close", a]); // unmerged at close → kept
-    json(repo, ["close", b]);
+    json(repo, ["close", a, "--force"]); // unmerged at close → kept
+    json(repo, ["close", b, "--force"]);
     mergeTaskBranch(repo, a);
     mergeTaskBranch(repo, d); // merged but open → not a candidate
     withHooks(repo, { preEnd: `echo "$PWD" >> "${log}"` });
