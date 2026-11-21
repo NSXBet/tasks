@@ -6,9 +6,13 @@ import { join } from 'node:path';
 /**
  * One global daemon per user. The socket lives under the OS temp dir with a
  * fixed name (short enough for macOS's ~104-char bind limit and stable across
- * repo moves); `TKD_SOCKET` overrides it so tests never share a namespace.
+ * repo moves). `TK_RUNTIME_DIR` relocates the whole per-user runtime dir (the
+ * test preload points it at a per-run temp dir so a suite never reaches the
+ * user's live daemon); `TKD_SOCKET` overrides just the socket path.
  */
-export const daemonSocketPath = (): string => process.env['TKD_SOCKET'] ?? join(tmpdir(), 'tkd.sock');
+export const runtimeDir = (): string => process.env['TK_RUNTIME_DIR'] || tmpdir();
+
+export const daemonSocketPath = (): string => process.env['TKD_SOCKET'] ?? join(runtimeDir(), 'tkd.sock');
 
 /** Removes a leftover socket file; ENOENT is fine, anything else is real. */
 export const cleanStaleSocket = async (socketPath: string): Promise<void> => {

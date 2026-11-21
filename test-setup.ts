@@ -3,6 +3,9 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+// Same for the per-user daemon: socket dir (short path: unix sockets cap ~104 bytes) and tk web port.
+process.env["TK_RUNTIME_DIR"] ??= mkdtempSync(join(tmpdir(), "tkr-"));
+if (process.env["TK_WEB_PORT"] === undefined) { const probe = Bun.serve({ port: 0, fetch: () => new Response() }); process.env["TK_WEB_PORT"] = String(probe.port); void probe.stop(true); }
 process.env["TK_STATE_DIR"] ??= mkdtempSync(join(tmpdir(), "tk-state-"));
 
 // Bun.spawn/spawnSync called without `env` hand the child the process's

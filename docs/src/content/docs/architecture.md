@@ -64,7 +64,7 @@ Side actors:
 - **Blobs/attachments** flow through `BlobStore` ports: fs (`packages/workspace/src/attachments.ts` `FsBlobStore`), S3 (`packages/s3/src/index.ts`), or in-postgres (`packages/postgres/src/blob.ts`).
 - **beads interop** (`packages/beads/src/index.ts`) migrates legacy beads `.beads/*.jsonl` workspaces into tasks storage (`migrateBeadsJsonl`) and powers workspace discovery (`searchPath`).
 - **git** is reached only through `@tasks/git` (`packages/git`): worktrees, the derived changeset and diff, the merge predicate, commit and push. `gh` is reached only through `packages/surface/src/gh.ts` (the PR sidecar).
-- **RPC + daemon**: `@tasks/rpc` holds the one verb table every transport dispatches through; `@tasks/daemon` (`tkd`) serves it over a unix socket and hosts `tk web`. See [RPC API](#rpc).
+- **RPC + daemon**: `@tasks/rpc` holds the one verb table every transport dispatches through; `@tasks/daemon` (`tkd`) serves it over a unix socket (`tkd.sock` in `$TK_RUNTIME_DIR`, default the OS temp dir) and hosts `tk web`. See [RPC API](#rpc).
 - **Review component**: `@tasks/review` (vendored from Hunk) renders the diff in the TUI and supplies the git-free models (comment lifecycle, task-view rail) the web island shares.
 
 ## Component Responsibilities

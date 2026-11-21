@@ -1040,6 +1040,7 @@ EXAMPLES
 ENVIRONMENT
   NO_COLOR                Disable colored output
   TK_WEB_PORT             Port for tk web when --port is absent (beats config webPort; default 21579)
+  TK_RUNTIME_DIR          Directory holding the per-user tkd socket (tkd.sock); default: OS temp dir (tests point it at a temp dir)
   TK_WEB_HOST             Bind address for tk web when --host is absent (beats config webHost; default 127.0.0.1)
   TK_SESSION              Agent session id (tk finish); also names the default tk watch subscriber
   FORCE_HYPERLINK         1 = tk finish prints its handoff line as a terminal hyperlink, 0 = as a markdown link

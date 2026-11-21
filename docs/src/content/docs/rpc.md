@@ -15,7 +15,7 @@ Every tk client — the CLI, the web UI, the pi extension, the Luau client — t
 | In-process dispatcher | web server routes | Web server owns a memoized surface lease per workspace |
 | Web HTTP (`POST /api/rpc`, `GET /api/events`) | `@tasks/lua` Luau client (`packages/lua/luau/tk`) — lune scripts and Tern plugins such as `examples/tern/tk-board` | Talks to whatever `tk web` hosts; discovery reads the hosted-web row from `<root>/.tasks/runtime.json` |
 
-The socket is `tkd.sock` in the OS temp directory (`TKD_SOCKET` overrides it) — never inside the repo, since macOS caps unix socket paths at ~104 chars. `tk web` bootstraps the daemon automatically; `tk daemon status` and `tk daemon stop` (plus `start` / `restart`) inspect or manage it without the web server.
+The socket is `tkd.sock` in the OS temp directory (`TK_RUNTIME_DIR` relocates the directory, `TKD_SOCKET` overrides the full path) — never inside the repo, since macOS caps unix socket paths at ~104 chars. `tk web` bootstraps the daemon automatically; `tk daemon status` and `tk daemon stop` (plus `start` / `restart`) inspect or manage it without the web server.
 
 ## Web HTTP endpoints
 
