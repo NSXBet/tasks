@@ -6,3 +6,4 @@ export * from "./resolver.js";
 export * from "./hooks.js";
 export * from "./prune.js";
 export * from "./merge.js";
+export * from "./rebase.js";

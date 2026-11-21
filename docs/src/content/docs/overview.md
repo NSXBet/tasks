@@ -113,6 +113,7 @@ tk show <id>                  # PR-shaped record: agent line, review doors (tk r
 tk work <id>                  # Claim + create/re-enter the task worktree on tk/<id> (base pinned)
 tk finish <id> --session <sid> [--harness omp|codex|cursor]  # Hand over for review; records agent session + harness
 tk close <id> [--no-merge] [--strategy s] [--force]  # Close issue (an approved task is landed on its base first, then pruned)
+tk sync <id> [--check|--continue|--abort]  # How tk/<id> stands vs its base; update it by rebasing in its worktree
 tk update <id> [--branch <name>]  # Update fields; link the issue branch
 tk dep <id> add <target>      # Add dependency
 tk attach <id> <path>        # Attach a file path (--attach-metadata k=v,k2=v2)
@@ -189,6 +190,20 @@ tk worktree clean [--yes]      # prune merged, clean worktrees of closed tasks (
   is not landed again. Because tk recorded the landing, prune accepts a squash-landed branch
   (not an ancestor of the base) as merged while the branch tip is still the one tk landed.
   Config: `{ "merge": { "strategy": "rebase", "onClose": true } }`.
+- **`tk sync <id>`.** Keeps a task branch current with its base (the recorded `changeset.baseBranch`) without
+  ever touching the base. `--check` is read-only: it reports commits ahead/behind, whether an update
+  would conflict (a trial `git merge-tree --write-tree`, so no working tree is touched; it predicts a
+  merge and the rebase itself is the authority), and whether a sync rebase is in progress. Without
+  `--check` it rebases `tk/<id>` onto the base tip inside the task worktree and re-pins
+  `changeset.base` to that tip, so the changeset shows only the task's own work (a frozen, closed
+  changeset is never re-pinned). It refuses a dirty worktree. On a conflict the rebase is left in
+  progress in the worktree with the conflicted files listed: resolve and `git add` them, then
+  `tk sync <id> --continue` (or a hand-run `git rebase --continue` followed by `tk sync <id>`, which
+  re-pins) or `tk sync <id> --abort`. While a sync rebase is in progress `tk close` and `tk finish`
+  refuse, naming `--continue`/`--abort`. A task whose worktree is gone still reports; updating is
+  refused (`tk work <id>` recreates it). `tk finish`, `tk show` and `tk changes` print a
+  `behind <base> by N commits; run tk sync <id>` line (and `behind` in `--json`) when the branch is
+  behind, and a close refused for a landing conflict points at `tk sync`.
 - **Auto-prune on close.** `tk close` (and `duplicate`, `supersede`, `todo done`) removes a merged,
   clean worktree and its `tk/<id>` branch and records the outcome in `metadata.worktreePruned`. A
   refusal (unmerged, dirty, stashed) never fails the close; the human line ends in

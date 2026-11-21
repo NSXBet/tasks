@@ -156,7 +156,7 @@ Every agent working in a tk repo gets the same contract, from whichever surface 
 
 > Work in `tk work <id>` and commit there; finish with `tk finish <id> --session <sid>`; never mark done — the recorded worktree, branch, and derived diff are the evidence; wait for the verdict with `tk watch <id> --until "status=approved|rejected"`; review with `tk review <id>` and `tk comments <id>`.
 
-The surfaces also carry one lifecycle line: `tk close` on an approved task lands its branch on the base first (strategy from `merge.strategy`; a conflict refuses the close) and then prunes the worktree and `tk/<id>` branch; agents never run `git merge`, `git rebase` onto main, or `git worktree` by hand. Closing a non-approved task is refused while its branch has commits not on the base (`--force` overrides), else prunes only when merged and clean (a refusal is a note; the close still succeeds), and `tk worktree clean` lists leftovers (`--yes` removes them).
+The surfaces also carry one lifecycle line: `tk close` on an approved task lands its branch on the base first (strategy from `merge.strategy`; a conflict refuses the close, and `tk sync <id>` rebases the branch onto the base in its worktree and re-pins the changeset base; resolving a sync conflict in the task worktree is the one place an agent runs `git rebase --continue`) and then prunes the worktree and `tk/<id>` branch; agents never run `git merge`, `git rebase` onto main, or `git worktree` by hand. Closing a non-approved task is refused while its branch has commits not on the base (`--force` overrides), else prunes only when merged and clean (a refusal is a note; the close still succeeds), and `tk worktree clean` lists leftovers (`--yes` removes them).
 
 | Surface | How it reaches the agent |
 |---|---|

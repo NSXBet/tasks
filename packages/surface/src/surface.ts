@@ -27,6 +27,7 @@ import {
   closeMany, renameIssue, deleteIssues, attachFile, detachFile, archiveIssue, unarchiveIssue,
   type UpdatePatch, type StatusChange,
 } from './operations/mutate.js';
+import { syncReportOf } from './operations/sync-store.js';
 import { finishIssue, type FinishIssueResult } from './operations/finish.js';
 import { changesOf } from './operations/changes.js';
 import {
@@ -90,6 +91,8 @@ export interface TasksSurface {
   epic(id: string): ReturnType<typeof epicView>;
   /** Counts-only stat card data (`resolveChanges` ladder) or null; never a diff. Not-found like `show`. */
   changes(id: string): ReturnType<typeof changesOf>;
+  /** Read-only branch standing against the base (ahead/behind, predicted conflict, sync in progress). Never touches a working tree. */
+  syncReport(id: string): ReturnType<typeof syncReportOf>;
   // mutate
   update(id: string, patch: UpdatePatch): ReturnType<typeof updateIssue>;
   status(id: string, change: StatusChange): ReturnType<typeof changeStatus>;
@@ -184,6 +187,7 @@ export const createSurface = async (options: SurfaceOptions = {}): Promise<Tasks
     children: (id) => childrenOf(store, id),
     epic: (id) => epicView(store, id),
     changes: (id) => changesOf(store, id),
+    syncReport: (id) => syncReportOf(store, id),
     update: (id, patch) => updateIssue(store, id, patch),
     status: (id, change) => changeStatus(store, id, change),
     finish: (id, session) => finishIssue(store, id, session),

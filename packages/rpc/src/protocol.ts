@@ -26,8 +26,10 @@ export const PROTOCOL_VERSION = 2;
  * 9: `issue.status` takes `noMerge`, `force` and `strategy`; closing an
  * approved task now lands its branch first, and closing a task that is not
  * approved is refused while its branch has unmerged commits (unless `force`).
+ * 10: `issue.syncReport` — read-only branch standing against the base
+ * (ahead/behind, predicted conflict, sync in progress).
  */
-export const VERBS_VERSION = 9;
+export const VERBS_VERSION = 10;
 
 export type RpcErrorCode =
   | 'method_unknown' // method not in the table (client too new, or typo)

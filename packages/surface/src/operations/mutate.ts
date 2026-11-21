@@ -8,6 +8,7 @@ import { MessageError } from '../errors.js';
 import { freezeChangesetUow } from './changeset.js';
 import { pruneIssueWorktree } from './prune.js';
 import { landOnClose, refuseUnlandedClose } from './merge.js';
+import { refuseSyncInProgress } from './sync.js';
 
 const now = (): Date => new Date();
 const changed = (issue: Issue, patch: Partial<Issue>): Issue => ({ ...issue, ...patch, updatedAt: now() });
@@ -118,6 +119,7 @@ export const changeStatus = (store: SurfaceStore, id: string, change: StatusChan
   // a refusal throws, rolling back the transaction so the task stays approved.
   if (status === 'closed') {
     const ctx = { root: store.root, tasksDir: store.tasksDir };
+    await refuseSyncInProgress(ctx, issue, 'close');
     await refuseUnlandedClose(ctx, issue, { force: change.force === true });
     const landed = await landOnClose(uow, ctx, issue, { ...(change.noMerge === true ? { noMerge: true } : {}), ...(change.strategy !== undefined ? { strategy: change.strategy } : {}) });
     if (landed !== null) issue = landed.issue;

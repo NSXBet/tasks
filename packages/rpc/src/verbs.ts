@@ -150,6 +150,7 @@ export const VERB_TABLE: Readonly<Record<string, RpcVerb>> = {
 
   'issue.create': verb('Create an issue. Requires title; optional description, status, priority, type, assignee, parent, labels, deps, and more. Returns the created issue.', CreateParams, (surface, p) => surface.create(p)),
   'issue.show': verb('Show one issue by id with its full detail (fields, dependencies, comments). Returns the issue.', Type.Object({ id }), (surface, p) => surface.show(p.id)),
+  'issue.syncReport': verb('Report how a task branch stands against its base branch: ahead/behind counts, predicted rebase conflict (with files), and whether a sync rebase is in progress. Read-only; never touches a working tree. Requires id. Returns the report.', Type.Object({ id }), (surface, p) => surface.syncReport(p.id)),
   'issue.list': verb('List issues, optionally filtered by status, parent, assignee, type, priority, label, sprint, or archived; supports limit. Returns an array of issues.', ListOptionsSchema, (surface, p) => surface.list(p)),
   'issue.ready': verb('List issues that are ready to work on (open, unblocked); accepts the same filters as issue.list. Returns an array of issues.', ListOptionsSchema, (surface, p) => surface.ready(p)),
   'issue.blocked': noParams('List issues that are blocked by unresolved dependencies. Returns an array of issues.', (surface) => surface.blocked()),

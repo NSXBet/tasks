@@ -20,6 +20,7 @@ import type { SurfaceError } from '../errors.js';
 import { MessageError } from '../errors.js';
 import { bunRunner, type ProcessRunner } from '@tasks/git';
 import { reportStampFor } from './changes.js';
+import { refuseSyncInProgress } from './sync.js';
 
 const now = (): Date => new Date();
 const changed = (issue: Issue, patch: Partial<Issue>): Issue => ({ ...issue, ...patch, updatedAt: now() });
@@ -58,6 +59,7 @@ export const finishIssueUow = async (
   const pinned = meta !== null && typeof meta === 'object' && !Array.isArray(meta) && typeof (meta as Record<string, unknown>)['base'] === 'string' && (meta as Record<string, unknown>)['base'] !== '';
   if (issue.branch === null || issue.branch === '' || !pinned)
     throw new MessageError(`finish requires a branch and pinned changeset base (no worktree record for ${id}); run \`tk work ${id}\` first`);
+  await refuseSyncInProgress({ root: ctx.cwd, tasksDir: '' }, issue, 'finish', runner);
   // Counts-only report stamp (PR-03); derivation reads git only, never freezes (D-09).
   const report = await reportStampFor(ctx, issue, runner, at);
   const record = { agent_session: session, finished_at: at.toISOString(), ...(harness !== null && harness.trim() !== '' ? { agent_harness: harness.trim() } : {}), ...(report !== null ? { report } : {}) };

@@ -77,13 +77,13 @@ export const readMergeSettings = async (tasksDir: string): Promise<MergeSettings
   return { strategy: config?.merge?.strategy ?? DEFAULT_MERGE_STRATEGY, onClose: config?.merge?.onClose ?? true };
 };
 
-const mainRootOf = async (root: string, runner: ProcessRunner): Promise<string> => {
+export const mainRootOf = async (root: string, runner: ProcessRunner): Promise<string> => {
   const commonDir = await gitCommonDir(root, runner);
   return commonDir === null ? root : mainWorktreeRoot(commonDir);
 };
 
 /** Local base branch: the one `tk work` recorded, else the repo's default branch (remote prefix stripped to the local branch). */
-const baseBranchOf = async (mainRoot: string, issue: Issue, runner: ProcessRunner): Promise<string | null> => {
+export const baseBranchOf = async (mainRoot: string, issue: Issue, runner: ProcessRunner): Promise<string | null> => {
   const recorded = text(record(issue.metadata['changeset'])?.['baseBranch']);
   if (recorded !== null) return recorded;
   const fallback = await gitDefaultBranch(mainRoot, runner);
@@ -118,7 +118,7 @@ export const landIssueUow = async (
   }, runner);
   if (!outcome.ok) {
     throw new MessageError(outcome.kind === 'conflict'
-      ? `merge conflict landing ${issue.id} onto ${baseBranch} (${strategy}); nothing was changed. Conflicted files: ${outcome.files.join(', ') || '(unknown)'}`
+      ? `merge conflict landing ${issue.id} onto ${baseBranch} (${strategy}); nothing was changed. Conflicted files: ${outcome.files.join(', ') || '(unknown)'}. Run \`tk sync ${issue.id}\` to rebase the branch onto ${baseBranch} and resolve the conflicts in the task worktree, then close again`
       : `cannot land ${issue.id}: ${outcome.reason}`);
   }
   const landing: LandingRecord = { strategy, baseBranch, commit: outcome.landed, branchHead: outcome.branchHead, baseBefore: outcome.baseBefore, at: new Date().toISOString() };

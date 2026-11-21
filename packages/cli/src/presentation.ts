@@ -308,9 +308,34 @@ export function formatReviewStatus(op: "resolve" | "dismiss" | "reopen", cid: st
  * then the recorded PR (`PR #7 · open · <url>`) or the `next: tk pr create <id>` hint (11-03). Reads the local
  * mirror only; never runs gh.
  */
-export const formatFinish = (issue: Issue, view: ChangesView | null = null, handoff: Handoff | null = null, io?: HyperlinkIO): string => {
+/** A branch behind its base: `{ behind, baseBranch }` (only ever built when behind > 0). */
+export interface BehindNote { readonly behind: number; readonly baseBranch: string }
+/** One dim line telling a reader the branch is behind its base and how to update it. */
+export const behindLine = (id: string, note: BehindNote): string => dim(`behind ${note.baseBranch} by ${note.behind} commit${note.behind === 1 ? "" : "s"}; run \`tk sync ${id}\` to update`);
+
+/** `tk sync <id>`: the report (--check) or the outcome of an update/continue/abort. */
+export const formatSyncReport = (r: { readonly id: string; readonly branch: string; readonly baseBranch: string; readonly ahead: number; readonly behind: number; readonly conflicts: boolean; readonly conflictFiles: readonly string[]; readonly worktree: string | null; readonly inProgress: boolean }): string => {
+  const head = `${cyan(r.id)} ${dim(r.branch)} vs ${r.baseBranch}: ${r.ahead} ahead, ${r.behind} behind`;
+  if (r.inProgress) return `${head}\n${yellow("sync rebase in progress")} in ${r.worktree ?? "(worktree)"}; resolve and \`git add\` the files, then \`tk sync ${r.id} --continue\` (or \`tk sync ${r.id} --abort\`)`;
+  const next = r.behind === 0 ? green("up to date") : r.conflicts ? `${yellow("update would conflict")} in ${r.conflictFiles.join(", ") || "(unknown files)"}` : `${green("update is clean")}; run \`tk sync ${r.id}\``;
+  return `${head}\n${next}${r.worktree === null ? `\n${yellow("worktree is gone")}; \`tk work ${r.id}\` recreates it before an update` : ""}`;
+};
+
+export const formatSyncResult = (r: { readonly issue: Issue; readonly state: string; readonly baseBranch: string; readonly worktree: string; readonly behindBefore: number; readonly conflictFiles: readonly string[]; readonly base: string | null }): string => {
+  const id = r.issue.id;
+  if (r.state === "current") return `${green("\u2713")} ${cyan(id)} is already up to date with ${r.baseBranch}`;
+  if (r.state === "aborted") return `${green("\u2713")} aborted the sync of ${cyan(id)}; the branch is back where it was`;
+  if (r.state === "done") return `${green("\u2713 Synced")} ${cyan(id)} onto ${r.baseBranch}${r.base === null ? "" : dim(` (base ${r.base.slice(0, 9)})`)}`;
+  return [
+    `${yellow("conflict")} syncing ${cyan(id)} onto ${r.baseBranch}; the rebase is left in progress in ${r.worktree}`,
+    ...r.conflictFiles.map((file) => `  ${file}`),
+    `next: resolve the files and \`git add\` them, then \`git rebase --continue\` (or \`tk sync ${id} --continue\`, which also re-pins); or \`tk sync ${id} --abort\``,
+  ].join("\n");
+};
+
+export const formatFinish = (issue: Issue, view: ChangesView | null = null, handoff: Handoff | null = null, io?: HyperlinkIO, behind: BehindNote | null = null): string => {
   const pr = readPrRecord(issue.metadata);
-  return confirmation("Finished", issue) + (view === null ? "" : `\n${dim(statCardLine(view))}`) + `\n${pr !== null ? prLine(pr) : dim(`next: tk pr create ${issue.id}`)}`
+  return confirmation("Finished", issue) + (view === null ? "" : `\n${dim(statCardLine(view))}`) + (behind === null ? "" : `\n${behindLine(issue.id, behind)}`) + `\n${pr !== null ? prLine(pr) : dim(`next: tk pr create ${issue.id}`)}`
     + (handoff === null ? "" : `\n${formatHandoff(handoff, io)}`);
 };
 
@@ -824,7 +849,7 @@ export const PRIME = `# tk workflow context
 - Typical loop: ${cyan("tk ready")} → ${cyan("tk work <id>")} (worktree + branch, recorded on the task) → commit there → ${cyan("tk finish <id> --session <sid>")} (hand over to review) → ${cyan('tk watch <id> --until "status=approved|rejected"')} (blocks for the verdict; ${cyan("--drain")} at session start prints what you missed) → ${cyan("tk close <id>")}.
 - Use ${cyan("tk dep add <id> <blocker>")} to record blockers; ${cyan("tk tree")} renders the tree; ${cyan("tk stale")}/${cyan("tk orphans")}/${cyan("tk duplicates")}/${cyan("tk lint")} for hygiene.
 - Review rides the record: ${cyan("tk review <id>")} reviews the recorded worktree, branch, and derived diff; reviewer comments land on the task (${cyan("tk comments <id>")} lists them; ${cyan("tk comments resolve <id> <cid>")} once addressed). Never mark done — only \`tk finish <id> --session <sid>\` moves work to ${cyan("ready-to-review")}; the recorded evidence is the proof of work. Finish prints a stat card (commits · +adds −dels · files + changes-view link) — never paste a diff into chat; ${cyan("tk changes <id>")} reprints it. Finish then ends with the handoff line, a markdown link naming every task this session has in ready-to-review — end your message with it, unchanged and outside code blocks, e.g. done, tasks to review → [tk review tk-a1b2 tk-c3d4](http://localhost:21579/tasks/tk-a1b2?review=tk-a1b2,tk-c3d4&ws=/path/to/repo) (${cyan("tk review a b c")} reviews that list as one bundle; ${cyan("tk review")} with no ids = all ready-to-review, provisional). One PR per task: ${cyan("tk pr create <id>")} pushes the branch and opens it via gh (recorded on the task); ${cyan("tk pr sync <id>")} pulls its state — only when asked, never polled; ${cyan("tk pr merge <id>")} / ${cyan("tk pr close <id>")} act on it via gh and keep the branch (${cyan("tk close <id>")} prunes).
-- Lifecycle: ${cyan("tk close")} on an approved task first lands its branch on the base (strategy from ${cyan("merge.strategy")}, default rebase; ${cyan("--strategy")} overrides, ${cyan("--no-merge")} skips) and then prunes the worktree and ${cyan("tk/<id>")} branch; a conflict or dirty tree refuses the close and the task stays approved. Never run ${cyan("git merge")}, ${cyan("git rebase")} onto main, or ${cyan("git worktree")} by hand. Closing a task that is not approved is refused while its branch has commits not on the base (${cyan("--force")} overrides), else prunes only when merged and clean (a refusal is a note; the close still succeeds); ${cyan("tk worktree clean")} lists leftovers, ${cyan("--yes")} removes them.
+- Lifecycle: ${cyan("tk close")} on an approved task first lands its branch on the base (strategy from ${cyan("merge.strategy")}, default rebase; ${cyan("--strategy")} overrides, ${cyan("--no-merge")} skips) and then prunes the worktree and ${cyan("tk/<id>")} branch; a conflict or dirty tree refuses the close and the task stays approved. Never run ${cyan("git merge")}, ${cyan("git rebase")} onto main, or ${cyan("git worktree")} by hand. On a refused close or a branch behind its base run ${cyan("tk sync <id>")} (${cyan("--check")} reports only): it rebases the branch onto the base in the task worktree and re-pins the changeset base; on a conflict resolve the files, ${cyan("git add")}, then ${cyan("git rebase --continue")} (or ${cyan("tk sync <id> --continue")}) or ${cyan("tk sync <id> --abort")} — the one place an agent runs ${cyan("git rebase")}. Closing a task that is not approved is refused while its branch has commits not on the base (${cyan("--force")} overrides), else prunes only when merged and clean (a refusal is a note; the close still succeeds); ${cyan("tk worktree clean")} lists leftovers, ${cyan("--yes")} removes them.
 - File references attach to issues: ${cyan("tk attach <id> <path>")} (paths are stored workspace-relative; bare name = repo root). ${cyan("tk attach <id> --evidence <file>...")} ingests bytes instead — the blob lands under ${cyan(".tasks/attachments/")} (mime-sniffed, deduped by name, re-attach replaces), referenced from comments as ${cyan("evidence:<id>")}. ${cyan("tk detach <id> <path|name|id>")} removes either kind (evidence bytes go with it). ${cyan("--plan <path>")} on create/update sets the issue's plan through the same system (replaces prior plan). ${cyan("tk skill")} prints the full agent skill; ${cyan("tk skill status")} lists installed skills and AGENTS.md blocks as current/stale/modified with the refresh command.
 - Run ${cyan("tk help")} for the full command list; ${cyan("tk <cmd> -h")} for a single command's flags.
 `;

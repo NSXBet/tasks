@@ -15,6 +15,7 @@ export * from './gh.js';
 export * from './operations/mutate.js';
 export * from './operations/prune.js';
 export * from './operations/merge.js';
+export * from './operations/sync.js';
 export * from './operations/deps.js';
 export * from './operations/comments.js';
 export * from './operations/review-comments.js';
