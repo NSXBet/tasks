@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseReviewParam, REVIEW_PARAM, reviewLink } from "@tasks/domain";
 import { PROTOCOL_VERSION } from "@tasks/rpc";
-import { readRuntimeRegistry } from "@tasks/surface";
+import { listWorkspaces, readRuntimeRegistry, recordWorkspace } from "@tasks/surface";
 import { EVENTS_PAGE_LIMIT, PortBusyError, startWebServer } from "../src/server";
 
 const workspaces: string[] = [];
@@ -340,6 +340,51 @@ describe("tk web server", () => {
       expect(body).toContain("<!doctype html");
       expect(body).toContain('params.get("review")');
       expect(body).toContain("state.reviewFilter = route.review;");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("qualified addresses: /p/<key>/tasks/<id> and review=<key>:<id> settle the workspace, then redirect to the plain route", async () => {
+    const first = workspace();
+    await init(first);
+    const second = workspace();
+    await init(second);
+    const keyOf = async (root: string): Promise<string> => {
+      await recordWorkspace(root); // `init` runs before any workspace exists, so it records nothing
+      const found = (await listWorkspaces()).find((w) => realpathSync(w.path) === realpathSync(root));
+      expect(found, `registry has ${root}`).toBeDefined();
+      return found!.key;
+    };
+    const [k1, k2] = [await keyOf(first), await keyOf(second)];
+    const server = await startWebServer({ root: first, port: 0 });
+    const served = async (): Promise<string> => realpathSync(((await (await fetch(`${server.url}/api/status`)).json()) as { readonly workspace: string }).workspace);
+    const nav = { redirect: "manual", headers: { "sec-fetch-site": "none" } } as const;
+    try {
+      const opened = await fetch(`${server.url}/p/${k2}/tasks/tk-1/diff?file=a.ts`, nav);
+      expect(opened.status).toBe(303);
+      expect(opened.headers.get("location")).toBe("/tasks/tk-1/diff?file=a.ts");
+      expect(await served()).toBe(realpathSync(second));
+
+      // review=<key>:<id>,... : same-workspace entries become plain ids, other workspaces' entries drop, plain stay.
+      const review = await fetch(`${server.url}/tasks/tk-1?review=${k1}:tk-1,${k2}:tk-2,tk-3`, nav);
+      expect(review.status).toBe(303);
+      expect(review.headers.get("location")).toBe("/tasks/tk-1?review=tk-1%2Ctk-3");
+      expect(await served()).toBe(realpathSync(first));
+      const viaPath = await fetch(`${server.url}/p/${k2}/tasks/tk-1?review=${k2}:tk-1,${k2}:tk-2`, nav);
+      expect(viaPath.headers.get("location")).toBe("/tasks/tk-1?review=tk-1%2Ctk-2");
+      expect(await served()).toBe(realpathSync(second));
+
+      // Unknown key: a clear 400 page, no switch.
+      const unknown = await fetch(`${server.url}/p/nope-000000/tasks/tk-1`, nav);
+      expect(unknown.status).toBe(400);
+      expect(await unknown.text()).toContain("unknown workspace key");
+      expect(await served()).toBe(realpathSync(second));
+
+      // Plain ids and ?ws= links are unchanged.
+      expect((await fetch(`${server.url}/tasks/tk-1`, { redirect: "manual" })).status).toBe(200);
+      expect((await fetch(`${server.url}/tasks/tk-1?ws=${encodeURIComponent(first)}`, nav)).headers.get("location")).toBe("/tasks/tk-1");
+      expect(await served()).toBe(realpathSync(first));
     } finally {
       await server.close();
     }

@@ -19,7 +19,7 @@ import {
   HUMAN_HELP, INIT_HELP, LINT_SECTIONS, PRIME, QUICKSTART, SWITCH_BACKEND_HELP, VERSION, cyan, dim, duration, formatError, formatMarkdown, green, issueWire, output, rasterizeSvgImages, treeNodeWire,
 } from "./presentation.js";
 import { withEventLog, resolveChanges, changesWire, prCreate, prSync, prShow, prClose, prMerge, PR_MERGE_METHODS, attachEvidenceUow, attachPathUow, detachBlobUow, deriveChangeset, pruneIssueWorktree, evidenceReadUow, finishIssueUow, freezeChangesetUow, readChangesetBase, readChangesetSnapshot, reviewComments, reviewCommentListUow, reviewCommentSendUow, reviewCommentSetStatusUow, inboxEntries, markInboxArchived, markInboxRead, openSurfaceStore, probeWebServer, readActivity, readInboxMarkers, readRuntimeRegistry, resolveWebBase, resolveWebPort, unregisterRuntime, WEB_DEFAULT_PORT, type ActivityRow, type BlobContent, type BlobSource, type InboxEntry, type RuntimeRow, acquirePolling, clampTtl, LeaseBusyError, LeaseStateError, readLeases, releaseLeaseFile, renewLeaseFile, waitDeadline, getOrThrow, landOnClose, readLanding, refuseUnlandedClose, refuseSyncInProgress, syncIssueUow, syncReport, branchBehind, type SyncResult, type SyncReport, type LeaseRequest, type LeaseRow } from "@tasks/surface";
-import { listWorkspaces, pruneWorkspaces, recordWorkspace, resolveWebHost, rootFrom, webBindWarning, webProbeUrl } from "@tasks/surface";
+import { QualifiedIdError, tryResolveQualified, listWorkspaces, pruneWorkspaces, recordWorkspace, resolveWebHost, rootFrom, webBindWarning, webProbeUrl } from "@tasks/surface";
 import { bridgeStdio, cleanStaleSocket, connectDaemon, connectOrSpawn, daemonSocketPath, probeDaemon, RpcCallError, socketAlive, type DaemonStatus } from "@tasks/daemon";
 import { isMergeStrategy, MERGE_STRATEGIES, type MergeStrategy } from "@tasks/git";
 import { buildTree, type TreeOptions } from "./tree.js";
@@ -203,6 +203,33 @@ async function provisionHooks(path: string, mainRoot: string, worktreeConfig: Wo
     if (setup.ran && !setup.ok) notes.push(`package install failed (${setup.pm ?? "unknown"})`);
   }
   return notes;
+}
+
+/** Commands whose positionals after the verb are free text or paths, never task ids. */
+const NO_QUALIFIED_IDS = new Set(["create", "q", "init", "help", "migrate", "workspaces", "rename-prefix", "setup", "update", "completion"]);
+/**
+ * Rewrites `<key>:<id>` positionals to plain ids and names the workspace they
+ * belong to. All qualified ids in one command must share a workspace. `note`
+ * and `comment` text (after the id) is never touched. Null when nothing is qualified.
+ */
+async function applyQualifiedIds(args: ParsedArgs, command: string): Promise<{ readonly args: ParsedArgs; readonly workspace: string } | null> {
+  if (NO_QUALIFIED_IDS.has(command)) return null;
+  const last = command === "note" || command === "comment" ? 1 : args.positionals.length - 1;
+  let workspace: string | null = null;
+  const positionals = [...args.positionals];
+  try {
+    for (let i = 1; i <= Math.min(last, positionals.length - 1); i += 1) {
+      const resolved = await tryResolveQualified(positionals[i]!);
+      if (resolved === null) continue;
+      if (workspace !== null && workspace !== resolved.workspace.path) fail(`ids span workspaces (${workspace} and ${resolved.workspace.path}); a command runs against one workspace`);
+      workspace = resolved.workspace.path;
+      positionals[i] = resolved.id;
+    }
+  } catch (error) {
+    if (error instanceof QualifiedIdError) fail(error.message);
+    throw error;
+  }
+  return workspace === null ? null : { args: { ...args, positionals }, workspace };
 }
 
 async function runWorktree(args: ParsedArgs, start: string, json: boolean): Promise<void> {
@@ -1563,7 +1590,11 @@ async function runHooks(args: ParsedArgs, start: string, json: boolean): Promise
 }
 
 async function main(): Promise<void> { const rawTokens = process.argv.slice(2); // `-d` after the `web` token is daemon mode, not the global description alias (covers `tk web -d` and `tk -C ws web -d`)
-  const webIdx = rawTokens.indexOf("web"); const args = parseArgs(webIdx === -1 ? rawTokens : rawTokens.map((token, index) => index > webIdx && token === "-d" && rawTokens[index - 1] !== "-d" && rawTokens[index - 1] !== "--description" ? "--daemon" : token)); const command = args.positionals[0] ?? "help"; const json = booleanFlag(args, "json"); const markdown = !json && (booleanFlag(args, "markdown") || booleanFlag(args, "md")); const start = directory(args, cwd()); let root = await rootFrom(start); if (root !== null) await recordWorkspace(root);
+  const webIdx = rawTokens.indexOf("web"); let args = parseArgs(webIdx === -1 ? rawTokens : rawTokens.map((token, index) => index > webIdx && token === "-d" && rawTokens[index - 1] !== "-d" && rawTokens[index - 1] !== "--description" ? "--daemon" : token)); const command = args.positionals[0] ?? "help"; const json = booleanFlag(args, "json"); const markdown = !json && (booleanFlag(args, "markdown") || booleanFlag(args, "md")); let start = directory(args, cwd());
+  // Qualified ids (tasks-c2g8): `<key>:<id>` positionals run the command against that workspace, whatever the cwd.
+  const qualifiedRun = await applyQualifiedIds(args, command);
+  if (qualifiedRun !== null) { args = qualifiedRun.args; start = qualifiedRun.workspace; }
+  let root = await rootFrom(start); if (root !== null) await recordWorkspace(root);
   if (command === "init" && (booleanFlag(args, "help") || booleanFlag(args, "h"))) { process.stdout.write(INIT_HELP); return; }
   if (command === "help" && args.positionals[1] === "init") { process.stdout.write(INIT_HELP); return; }
   if (command === "switch-backend" && (booleanFlag(args, "help") || booleanFlag(args, "h"))) { process.stdout.write(SWITCH_BACKEND_HELP); return; }

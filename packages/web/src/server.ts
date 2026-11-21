@@ -22,9 +22,9 @@ import {
 import { ReviewCommentStoreError } from "@tasks/review";
 import { isDocPath } from "@tasks/review/taskview";
 import { gitBranchHead, gitCommonDir } from "@tasks/git";
-import { HARNESS_REGISTRY, WORKSPACE_PARAM } from "@tasks/domain";
+import { HARNESS_REGISTRY, REVIEW_PARAM, WORKSPACE_PARAM } from "@tasks/domain";
 import {
-  createSurface, pidAlive, probeWebServer, readRuntimeRegistry, readWebWorkspaces, rootFrom,
+  createSurface, parseQualifiedId, pidAlive, QualifiedIdError, resolveWorkspaceKey, probeWebServer, readRuntimeRegistry, readWebWorkspaces, rootFrom,
   isLoopbackHost, isWildcardHost, registerRuntime, unregisterRuntime, WEB_DEFAULT_HOST, WEB_DEFAULT_PORT, WEB_RUNTIME_ID, webProbeUrl, webUrl, writeWebWorkspaces,
   type SurfaceError, type TasksSurface, type WebRuntimeRow, type WebServerStatus,
 } from "@tasks/surface";
@@ -467,6 +467,13 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
         setTimeout(() => { void stopServer(); }, 50);
         return json({ ok: true, stopped: status() });
       }
+      // Qualified addresses (tasks-c2g8): `/p/<key>/tasks/<id>[/diff|file]` and `review=<key>:<id>,…` name their
+      // workspace; settle it like a `?ws=` link and redirect to the plain route the client already renders.
+      const qualified = await qualifiedAddress(url);
+      if (request.method === "GET" && qualified !== null) {
+        if ("error" in qualified) return workspacePage(400, rejectedWorkspaceBody(url.pathname, qualified.error, active.root));
+        return workspaceLink(request, qualified.url, qualified.root, false);
+      }
       const viewRoute = url.pathname === "/" || /^\/(?:list|board|graph|insights|review)\/?$/.test(url.pathname);
       if (request.method === "GET" && (viewRoute || /^\/tasks\/[^/]+(?:\/(?:diff|file))?\/?$/.test(url.pathname))) {
         // Client-routed shell: the views (/list, /board, /graph, /insights, /review; "?task=<id>" opens the
@@ -776,6 +783,44 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
     const discovered = await rootFrom(root);
     if (discovered === null) return { ok: false, message: `not a tasks workspace: no .tasks at or above ${root}` };
     return { ok: true, root: discovered };
+  };
+
+  /**
+   * Rewrites a qualified address to a plain `?ws=` one: `/p/<key>/tasks/<id>…`, `/tasks/<key>:<id>`, or any
+   * `review=<key>:<id>,…`. Review entries for the addressed workspace become plain ids; entries naming another
+   * workspace are dropped (one page shows one workspace). Null when the address is not qualified.
+   */
+  const qualifiedAddress = async (url: URL): Promise<{ url: URL; root: string } | { error: string } | null> => {
+    const project = /^\/p\/([^/]+)(\/tasks\/[^/]+(?:\/(?:diff|file))?\/?)$/.exec(url.pathname);
+    const inPath = /^\/tasks\/([^/]+?)(\/(?:diff|file))?\/?$/.exec(url.pathname);
+    const pathQualified = inPath === null ? null : parseQualifiedId(decodeURIComponent(inPath[1]!));
+    const reviewRaw = url.searchParams.get(REVIEW_PARAM);
+    const reviewQualified = reviewRaw !== null && reviewRaw.split(",").some((entry) => parseQualifiedId(entry.trim()) !== null);
+    if (project === null && pathQualified === null && !reviewQualified) return null;
+    try {
+      let key: string | null = project === null ? null : decodeURIComponent(project[1]!);
+      const next = new URL(url);
+      if (project !== null) next.pathname = project[2]!;
+      else if (pathQualified !== null) { key = pathQualified.key; next.pathname = `/tasks/${encodeURIComponent(pathQualified.id)}${inPath![2] ?? ""}`; }
+      if (key === null && reviewRaw !== null) key = reviewRaw.split(",").map((entry) => parseQualifiedId(entry.trim())).find((q) => q !== null)?.key ?? null;
+      if (key === null) return null;
+      const workspace = await resolveWorkspaceKey(key);
+      if (reviewRaw !== null) {
+        const kept: string[] = [];
+        for (const entry of reviewRaw.split(",").map((e) => e.trim()).filter((e) => e !== "")) {
+          const q = parseQualifiedId(entry);
+          if (q === null) kept.push(entry);
+          else if ((await resolveWorkspaceKey(q.key)).path === workspace.path) kept.push(q.id);
+        }
+        if (kept.length > 0) next.searchParams.set(REVIEW_PARAM, kept.join(","));
+        else next.searchParams.delete(REVIEW_PARAM);
+      }
+      next.searchParams.set(WORKSPACE_PARAM, workspace.path);
+      return { url: next, root: workspace.path };
+    } catch (error) {
+      if (error instanceof QualifiedIdError) return { error: error.message };
+      throw error;
+    }
   };
 
   /** Repoints the server at another tasks workspace. Invalid paths are rejected; the current one is a no-op ack. */
