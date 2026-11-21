@@ -346,7 +346,7 @@ describe("tk web server", () => {
     }
   });
 
-  it("qualified addresses: /p/<key>/tasks/<id> and review=<key>:<id> settle the workspace, then redirect to the plain route", async () => {
+  it("qualified addresses: /p/<key>/tasks/<id>/diff, /tasks/<key>:<id> and review=<key>:<id> settle the workspace, then land on the legacy page", async () => {
     const first = workspace();
     await init(first);
     const second = workspace();
@@ -358,22 +358,28 @@ describe("tk web server", () => {
       return found!.key;
     };
     const [k1, k2] = [await keyOf(first), await keyOf(second)];
-    const server = await startWebServer({ root: first, port: 0 });
+    const server = await startWebServer({ root: first, port: 0, appDist: null });
     const served = async (): Promise<string> => realpathSync(((await (await fetch(`${server.url}/api/status`)).json()) as { readonly workspace: string }).workspace);
     const nav = { redirect: "manual", headers: { "sec-fetch-site": "none" } } as const;
     try {
       const opened = await fetch(`${server.url}/p/${k2}/tasks/tk-1/diff?file=a.ts`, nav);
       expect(opened.status).toBe(303);
-      expect(opened.headers.get("location")).toBe("/tasks/tk-1/diff?file=a.ts");
+      expect(opened.headers.get("location")).toBe("/legacy/tasks/tk-1/diff?file=a.ts");
       expect(await served()).toBe(realpathSync(second));
 
       // review=<key>:<id>,... : same-workspace entries become plain ids, other workspaces' entries drop, plain stay.
       const review = await fetch(`${server.url}/tasks/tk-1?review=${k1}:tk-1,${k2}:tk-2,tk-3`, nav);
       expect(review.status).toBe(303);
-      expect(review.headers.get("location")).toBe("/tasks/tk-1?review=tk-1%2Ctk-3");
+      expect(review.headers.get("location")).toBe("/legacy/tasks/tk-1?review=tk-1%2Ctk-3");
       expect(await served()).toBe(realpathSync(first));
+      // Without the new app built, the app route falls back to the legacy task page of that workspace.
       const viaPath = await fetch(`${server.url}/p/${k2}/tasks/tk-1?review=${k2}:tk-1,${k2}:tk-2`, nav);
-      expect(viaPath.headers.get("location")).toBe("/tasks/tk-1?review=tk-1%2Ctk-2");
+      expect(viaPath.headers.get("location")).toBe("/legacy/tasks/tk-1?review=tk-1%2Ctk-2");
+      expect(await served()).toBe(realpathSync(second));
+
+      // `/tasks/<key>:<id>` is the same page by another spelling; a unique key prefix resolves too.
+      const colon = await fetch(`${server.url}/tasks/${k2}:tk-1/file?path=a.ts`, nav);
+      expect(colon.headers.get("location")).toBe("/legacy/tasks/tk-1/file?path=a.ts");
       expect(await served()).toBe(realpathSync(second));
 
       // Unknown key: a clear 400 page, no switch.
@@ -382,9 +388,9 @@ describe("tk web server", () => {
       expect(await unknown.text()).toContain("unknown workspace key");
       expect(await served()).toBe(realpathSync(second));
 
-      // Plain ids and ?ws= links are unchanged.
-      expect((await fetch(`${server.url}/tasks/tk-1`, { redirect: "manual" })).status).toBe(200);
-      expect((await fetch(`${server.url}/tasks/tk-1?ws=${encodeURIComponent(first)}`, nav)).headers.get("location")).toBe("/tasks/tk-1");
+      // Plain ids and ?ws= links keep opening the legacy page.
+      expect((await fetch(`${server.url}/tasks/tk-1`, { redirect: "manual" })).headers.get("location")).toBe("/legacy/tasks/tk-1");
+      expect((await fetch(`${server.url}/tasks/tk-1?ws=${encodeURIComponent(first)}`, nav)).headers.get("location")).toBe("/legacy/tasks/tk-1");
       expect(await served()).toBe(realpathSync(first));
     } finally {
       await server.close();

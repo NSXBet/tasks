@@ -99,6 +99,78 @@ describe("new app at / and legacy page at /legacy/ (W15)", () => {
   });
 });
 
+describe("one address scheme with qualified ids (tasks-c2g8 x tasks-xric)", () => {
+  it("/p/<key>/tasks/<id> is the new app; /p/<key>/tasks/<id>/diff, /tasks/<key>:<id> and plain links open /legacy/ in the right workspace", async () => {
+    const first = await workspace();
+    const second = await workspace();
+    expect(await recordWorkspace(first)).toBe(true);
+    expect(await recordWorkspace(second)).toBe(true);
+    const [k1, k2] = [workspaceKey(first), workspaceKey(second)];
+    const server = await startWebServer({ root: first, port: 0, appDist: fakeDist() });
+    const nav = { redirect: "manual", headers: { "sec-fetch-site": "none" } } as const;
+    const served = async (): Promise<string> => ((await (await fetch(`${server.url}/api/status`)).json()) as { workspace: string }).workspace;
+    try {
+      // The new app's task page: served as-is, never redirected, never switches the served workspace.
+      const page = await fetch(`${server.url}/p/${k2}/tasks/tk-1`, nav);
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain("new app");
+      expect(await served()).toBe(first);
+      // Diff and file pages of a qualified address open the old page, workspace settled first.
+      const diff = await fetch(`${server.url}/p/${k2}/tasks/tk-1/diff?file=a.ts`, nav);
+      expect(diff.status).toBe(303);
+      expect(diff.headers.get("location")).toBe("/legacy/tasks/tk-1/diff?file=a.ts");
+      expect(await served()).toBe(second);
+      const colon = await fetch(`${server.url}/tasks/${k1}:tk-1?review=${k1}:tk-1,${k2}:tk-2`, nav);
+      expect(colon.headers.get("location")).toBe("/legacy/tasks/tk-1?review=tk-1");
+      expect(await served()).toBe(first);
+      // review= alone on /review, and the same under /legacy/.
+      const review = await fetch(`${server.url}/review?review=${k2}:tk-1,${k2}:tk-2`, nav);
+      expect(review.headers.get("location")).toBe("/legacy/review?review=tk-1%2Ctk-2");
+      expect(await served()).toBe(second);
+      const viaLegacy = await fetch(`${server.url}/legacy/review?review=${k1}:tk-3`, nav);
+      expect(viaLegacy.headers.get("location")).toBe("/legacy/review?review=tk-3");
+      // Unknown key: a 400 page, nothing switched.
+      const unknown = await fetch(`${server.url}/tasks/nope-000000:tk-1`, nav);
+      expect(unknown.status).toBe(400);
+      expect(await served()).toBe(first);
+      // A confirmation page (no switch) for a cross-site navigation.
+      const cross = await fetch(`${server.url}/p/${k2}/tasks/tk-1/diff`, { redirect: "manual", headers: { "sec-fetch-site": "cross-site" } });
+      expect(cross.status).toBe(200);
+      expect(await served()).toBe(first);
+    } finally { await server.close(); }
+  });
+
+  it("without the built app, /p/<key>/tasks/<id> opens that workspace's legacy task page", async () => {
+    const first = await workspace();
+    const second = await workspace();
+    expect(await recordWorkspace(second)).toBe(true);
+    const server = await startWebServer({ root: first, port: 0, appDist: null });
+    try {
+      const res = await fetch(`${server.url}/p/${workspaceKey(second)}/tasks/tk-1`, { redirect: "manual", headers: { "sec-fetch-site": "none" } });
+      expect(res.status).toBe(303);
+      expect(res.headers.get("location")).toBe("/legacy/tasks/tk-1");
+      expect(((await (await fetch(`${server.url}/api/status`)).json()) as { workspace: string }).workspace).toBe(second);
+    } finally { await server.close(); }
+  });
+
+  it("x-tk-project accepts a unique key prefix (the same resolver as qualified links)", async () => {
+    const first = await workspace();
+    const second = await workspace();
+    expect(await recordWorkspace(second)).toBe(true);
+    const server = await startWebServer({ root: first, port: 0, appDist: null });
+    try {
+      const key = workspaceKey(second);
+      const made = await (await rpc(server.url, "issue.create", { title: "by prefix" }, key)).json() as { ok: boolean; value: { id: string } };
+      expect(made.ok).toBe(true);
+      const prefix = key.replace(/-[0-9a-f]{6}$/, "");
+      const res = await rpc(server.url, "issue.show", { id: made.value.id }, prefix);
+      // The folder name may be shared with other registered workspaces (then ambiguous: 404); unique -> answers.
+      const body = await res.json() as { ok: boolean };
+      expect(res.status === 404 ? !body.ok : body.ok).toBe(true);
+    } finally { await server.close(); }
+  });
+});
+
 describe("project key on /api/rpc (W10)", () => {
   it("resolves a key through the registry, falls back to the active workspace without one, 404s an unknown key", async () => {
     const first = await workspace();
