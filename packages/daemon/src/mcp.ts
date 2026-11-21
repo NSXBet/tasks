@@ -9,7 +9,7 @@ import {
   type Transport,
 } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { dispatchRpc, mcpToolName, PROTOCOL_VERSION, VERB_TABLE, type RpcContext, type SurfaceLease } from '@tasks/rpc';
+import { dispatchRpc, mcpToolName, type DispatchOptions, PROTOCOL_VERSION, VERB_TABLE, type RpcContext, type SurfaceLease } from '@tasks/rpc';
 
 /**
  * MCP transport over an already-accepted unix socket: newline-delimited
@@ -69,6 +69,8 @@ export interface McpServerDeps {
   /** Connection's bound default root (`transport.bind`), read per call; undefined when unbound. */
   readonly root: () => string | undefined;
   readonly provide: (root: string) => Promise<SurfaceLease>;
+  /** Rootless fan-out of read verbs (see `DispatchOptions.workspaces`); absent = rootless calls fail `root_invalid`. */
+  readonly fanout?: { readonly provide: (root: string) => Promise<SurfaceLease>; readonly options: DispatchOptions };
   readonly ctx: RpcContext;
 }
 
@@ -99,7 +101,10 @@ export const createMcpServer = (deps: McpServerDeps): McpServer => {
       async (args: Record<string, unknown>) => {
         const { root: override, ...params } = args ?? {};
         const root = typeof override === 'string' && override !== '' ? override : deps.root();
-        const outcome = await dispatchRpc({ v: PROTOCOL_VERSION, method, params, ...(root === undefined ? {} : { root }) }, deps.provide, deps.ctx);
+        const frame = { v: PROTOCOL_VERSION, method, params, ...(root === undefined ? {} : { root }) };
+        const outcome = root === undefined && deps.fanout !== undefined
+          ? await dispatchRpc(frame, deps.fanout.provide, deps.ctx, deps.fanout.options)
+          : await dispatchRpc(frame, deps.provide, deps.ctx);
         if (!outcome.ok) {
           return { content: [{ type: 'text' as const, text: `error ${outcome.error.kind}: ${outcome.error.message}` }], isError: true };
         }

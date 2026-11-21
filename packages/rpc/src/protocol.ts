@@ -28,8 +28,11 @@ export const PROTOCOL_VERSION = 2;
  * approved is refused while its branch has unmerged commits (unless `force`).
  * 10: `issue.syncReport` — read-only branch standing against the base
  * (ahead/behind, predicted conflict, sync in progress).
+ * 11: list/read verbs (`board.get`, `issue.list|ready|blocked|search|query|stale|orphans`,
+ * `views.*`) take an optional `workspaces` key filter and, called without `root`
+ * on the daemon, fan out across every registered workspace; new `workspaces.list`.
  */
-export const VERBS_VERSION = 10;
+export const VERBS_VERSION = 11;
 
 export type RpcErrorCode =
   | 'method_unknown' // method not in the table (client too new, or typo)
@@ -49,9 +52,10 @@ export interface RpcRequest {
   /** Correlation id; echoed on the response. Transports assign one when absent. */
   readonly id?: string;
   /**
-   * Workspace root (absolute path). Required for every method except `hello`;
-   * dispatch fails with `root_invalid` when absent. The global daemon serves
-   * whichever root each request names.
+   * Workspace root (absolute path). Required for every method except `hello`
+   * and `workspaces.list`; dispatch fails with `root_invalid` when absent,
+   * except that the daemon fans a read verb out across every registered
+   * workspace instead. The global daemon serves whichever root each request names.
    */
   readonly root?: string;
   readonly method: string;

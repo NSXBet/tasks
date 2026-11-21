@@ -1,5 +1,5 @@
 import { Type, type TSchema } from 'typebox';
-import type { TasksSurface } from '@tasks/surface';
+import { listWorkspaces, type TasksSurface } from '@tasks/surface';
 import { PROTOCOL_VERSION, VERBS_VERSION, type RpcWireError } from './protocol.js';
 
 /**
@@ -33,6 +33,35 @@ export interface RpcVerb {
   readonly params: TSchema | undefined;
   /** Validates-and-cast params in dispatch; handler receives checked params. */
   readonly handler: (surface: TasksSurface, params: any, ctx: RpcContext) => Promise<RpcOutcome>;
+  /**
+   * Read verb that, called without `root` on a transport that can enumerate
+   * workspaces (the daemon), runs against every registered workspace and returns a
+   * {@link FanoutResult}. Accepts an optional `workspaces` key filter; with `root` it
+   * behaves as a plain single-workspace call.
+   */
+  readonly fanout?: true;
+  /** Needs no workspace: dispatched without a root, the handler receives no surface (hello, workspaces.list). */
+  readonly machine?: true;
+}
+
+/** One workspace's slice of a fan-out result: the verb's normal value, tagged with the workspace. */
+export interface FanoutEntry {
+  readonly key: string;
+  readonly path: string;
+  readonly value: unknown;
+}
+
+/** A workspace a fan-out call could not read: skipped, never fatal. */
+export interface FanoutSkip {
+  readonly key: string;
+  readonly path: string;
+  readonly error: RpcWireError;
+}
+
+/** Value of a rootless call to a `fanout` verb. `workspaces` is ordered like the registry (most recently seen first). */
+export interface FanoutResult {
+  readonly workspaces: readonly FanoutEntry[];
+  readonly skipped: readonly FanoutSkip[];
 }
 
 const str = () => Type.String();
@@ -44,7 +73,12 @@ const metadata = () => Type.Record(Type.String(), Type.Unknown());
 const decodeContent = (content: string, encoding: 'utf8' | 'base64' | undefined): Uint8Array =>
   encoding === 'base64' ? new Uint8Array(Buffer.from(content, 'base64')) : new TextEncoder().encode(content);
 
+/** Optional registry-key filter accepted by every `fanout` verb (ignored when `root` is given). */
+const workspacesFilter = () => Type.Optional(Type.Array(Type.String()));
+const FanoutParams = Type.Object({ workspaces: workspacesFilter() });
+
 const ListOptionsSchema = Type.Object({
+  workspaces: workspacesFilter(),
   status: optStr(),
   parent: optStr(),
   assignee: optStr(),
@@ -106,7 +140,10 @@ const UpdateParams = Type.Object({
 
 /** Verbs whose params are exactly the schema (no unpacking) pass it straight through. */
 const verb = (description: string, params: TSchema, handler: RpcVerb['handler']): RpcVerb => ({ description, params, handler });
-const noParams = (description: string, handler: RpcVerb['handler']): RpcVerb => ({ description, params: undefined, handler });
+const noParams = (description: string, handler: RpcVerb['handler'], machine = false): RpcVerb => ({ description, params: undefined, handler, ...(machine ? { machine: true as const } : {}) });
+const FANOUT_NOTE = ' Without root (daemon): runs on every registered workspace; accepts workspaces (key filter) and returns { workspaces: [{ key, path, value }], skipped: [{ key, path, error }] }.';
+/** Marks a read verb as fanning out across registered workspaces when called without root; its params schema must include `workspaces`. */
+const fanout = (v: RpcVerb): RpcVerb => ({ ...v, description: v.description + FANOUT_NOTE, fanout: true });
 
 const LeaseAcquireParams = Type.Object({
   name: str(),
@@ -129,9 +166,9 @@ export const VERB_TABLE: Readonly<Record<string, RpcVerb>> = {
   hello: noParams('Handshake: returns the tk identity, protocol and verbs versions, and the sorted list of served method names.', async () => ({
     ok: true,
     value: { tk: 'tk', protocol: PROTOCOL_VERSION, verbs: VERBS_VERSION, methods: Object.keys(VERB_TABLE).sort() },
-  })),
+  }), true),
 
-  'board.get': noParams('Get the whole board in one call: all issues, the acting user, the current time, all sprints, and the active sprint (or null).', async (surface, _params, ctx) => {
+  'board.get': fanout(verb('Get the whole board in one call: all issues, the acting user, the current time, all sprints, and the active sprint (or null).', FanoutParams, async (surface, _params, ctx) => {
     const page = await surface.all();
     if (!page.ok) return page;
     const sprints = await surface.sprintList();
@@ -146,18 +183,18 @@ export const VERB_TABLE: Readonly<Record<string, RpcVerb>> = {
         activeSprint: list.find((sprint) => sprint.status === 'active') ?? null,
       },
     };
-  }),
+  })),
 
   'issue.create': verb('Create an issue. Requires title; optional description, status, priority, type, assignee, parent, labels, deps, and more. Returns the created issue.', CreateParams, (surface, p) => surface.create(p)),
   'issue.show': verb('Show one issue by id with its full detail (fields, dependencies, comments). Returns the issue.', Type.Object({ id }), (surface, p) => surface.show(p.id)),
   'issue.syncReport': verb('Report how a task branch stands against its base branch: ahead/behind counts, predicted rebase conflict (with files), and whether a sync rebase is in progress. Read-only; never touches a working tree. Requires id. Returns the report.', Type.Object({ id }), (surface, p) => surface.syncReport(p.id)),
-  'issue.list': verb('List issues, optionally filtered by status, parent, assignee, type, priority, label, sprint, or archived; supports limit. Returns an array of issues.', ListOptionsSchema, (surface, p) => surface.list(p)),
-  'issue.ready': verb('List issues that are ready to work on (open, unblocked); accepts the same filters as issue.list. Returns an array of issues.', ListOptionsSchema, (surface, p) => surface.ready(p)),
-  'issue.blocked': noParams('List issues that are blocked by unresolved dependencies. Returns an array of issues.', (surface) => surface.blocked()),
-  'issue.search': verb('Full-text search issues by text. Returns matching issues.', Type.Object({ text: str() }), (surface, p) => surface.search(p.text)),
-  'issue.query': verb('Query issues with a filter expression string. Returns matching issues.', Type.Object({ expression: str() }), (surface, p) => surface.query(p.expression)),
-  'issue.stale': verb('List issues not updated in the given number of days. Returns an array of issues.', Type.Object({ days: Type.Number() }), (surface, p) => surface.stale(p.days)),
-  'issue.orphans': noParams('List issues with no parent epic and no dependencies. Returns an array of issues.', (surface) => surface.orphans()),
+  'issue.list': fanout(verb('List issues, optionally filtered by status, parent, assignee, type, priority, label, sprint, or archived; supports limit. Returns an array of issues.', ListOptionsSchema, (surface, p) => surface.list(p))),
+  'issue.ready': fanout(verb('List issues that are ready to work on (open, unblocked); accepts the same filters as issue.list. Returns an array of issues.', ListOptionsSchema, (surface, p) => surface.ready(p))),
+  'issue.blocked': fanout(verb('List issues that are blocked by unresolved dependencies. Returns an array of issues.', FanoutParams, (surface) => surface.blocked())),
+  'issue.search': fanout(verb('Full-text search issues by text. Returns matching issues.', Type.Object({ workspaces: workspacesFilter(), text: str() }), (surface, p) => surface.search(p.text))),
+  'issue.query': fanout(verb('Query issues with a filter expression string. Returns matching issues.', Type.Object({ workspaces: workspacesFilter(), expression: str() }), (surface, p) => surface.query(p.expression))),
+  'issue.stale': fanout(verb('List issues not updated in the given number of days. Returns an array of issues.', Type.Object({ workspaces: workspacesFilter(), days: Type.Number() }), (surface, p) => surface.stale(p.days))),
+  'issue.orphans': fanout(verb('List issues with no parent epic and no dependencies. Returns an array of issues.', FanoutParams, (surface) => surface.orphans())),
   'issue.children': verb('List the direct child issues of an issue by id. Returns an array of issues.', Type.Object({ id }), (surface, p) => surface.children(p.id)),
   'issue.epic': verb('Show an epic by id with its children and progress. Returns the epic summary.', Type.Object({ id }), (surface, p) => surface.epic(p.id)),
   'issue.update': verb('Update fields of an issue by id (title, description, status, priority, type, assignee, parent, labels, notes, and more). Only supplied fields change. Returns the updated issue.', UpdateParams, (surface, { id: issueId, ...patch }) => surface.update(issueId, patch)),
@@ -201,19 +238,21 @@ export const VERB_TABLE: Readonly<Record<string, RpcVerb>> = {
   'sprint.remove': verb('Remove an issue by id from its sprint. Returns the updated issue.', Type.Object({ id }), (surface, p) => surface.sprintRemove(p.id)),
   'sprint.move': verb('Move an issue by id to a target sprint. Returns the updated issue.', Type.Object({ id, target: str() }), (surface, p) => surface.sprintMove(p.id, p.target)),
 
-  'views.all': noParams('List every issue on the board. Returns an array of issues.', (surface) => surface.all()),
-  'views.counts': noParams('Count issues grouped by status. Returns the counts.', (surface) => surface.counts()),
-  'views.stats': noParams('Compute board statistics (totals, breakdowns by status, type, priority). Returns the stats.', (surface) => surface.stats()),
-  'views.tree': verb('Render the issue hierarchy as a tree; optional all, status filter, and depth. Returns the tree.', Type.Object({ all: Type.Optional(Type.Boolean()), status: optStr(), depth: Type.Optional(Type.Number()) }), (surface, p) => surface.tree({ all: p.all, status: p.status, depth: p.depth })),
-  'views.graph': noParams('Return the dependency graph of all issues (nodes and edges).', (surface) => surface.graph()),
-  'views.duplicates': verb('Find likely duplicate issues; optional minSimilarity threshold. Returns groups of similar issues.', Type.Object({ minSimilarity: Type.Optional(Type.Number()) }), (surface, p) => surface.duplicates(p.minSimilarity)),
-  'views.lint': verb('Lint issues for missing or inconsistent fields; optionally restrict by ids, type, or status. Returns the findings.', Type.Object({ ids: Type.Optional(Type.Array(str())), type: optStr(), status: optStr() }), (surface, p) => surface.lint({ ids: p.ids, type: p.type, status: p.status })),
+  'views.all': fanout(verb('List every issue on the board. Returns an array of issues.', FanoutParams, (surface) => surface.all())),
+  'views.counts': fanout(verb('Count issues grouped by status. Returns the counts.', FanoutParams, (surface) => surface.counts())),
+  'views.stats': fanout(verb('Compute board statistics (totals, breakdowns by status, type, priority). Returns the stats.', FanoutParams, (surface) => surface.stats())),
+  'views.tree': fanout(verb('Render the issue hierarchy as a tree; optional all, status filter, and depth. Returns the tree.', Type.Object({ workspaces: workspacesFilter(), all: Type.Optional(Type.Boolean()), status: optStr(), depth: Type.Optional(Type.Number()) }), (surface, p) => surface.tree({ all: p.all, status: p.status, depth: p.depth }))),
+  'views.graph': fanout(verb('Return the dependency graph of all issues (nodes and edges).', FanoutParams, (surface) => surface.graph())),
+  'views.duplicates': fanout(verb('Find likely duplicate issues; optional minSimilarity threshold. Returns groups of similar issues.', Type.Object({ workspaces: workspacesFilter(), minSimilarity: Type.Optional(Type.Number()) }), (surface, p) => surface.duplicates(p.minSimilarity))),
+  'views.lint': fanout(verb('Lint issues for missing or inconsistent fields; optionally restrict by ids, type, or status. Returns the findings.', Type.Object({ workspaces: workspacesFilter(), ids: Type.Optional(Type.Array(str())), type: optStr(), status: optStr() }), (surface, p) => surface.lint({ ids: p.ids, type: p.type, status: p.status }))),
 
   'runtime.list': noParams('List the running agent runtimes (sessions) known to tk. Returns an array of runs.', (surface) => surface.runtimeList().then((value) => ({ ok: true as const, value }))),
   'runtime.activity': verb('List recent runtime activity; optional limit. Returns an array of activity entries.', Type.Object({ limit: Type.Optional(Type.Number()) }), (surface, p) => surface.runtimeActivity({ limit: p.limit }).then((value) => ({ ok: true as const, value }))),
   'inbox.list': verb('List inbox entries from agent runs; optionally include already archived ones (all). Returns an array of entries.', Type.Object({ all: Type.Optional(Type.Boolean()) }), (surface, p) => surface.inbox({ all: p.all }).then((value) => ({ ok: true as const, value }))),
   'inbox.read': verb('Read one inbox entry by runId. Returns the entry.', Type.Object({ runId: str() }), (surface, p) => surface.inboxRead(p.runId).then((value) => ({ ok: true as const, value }))),
   'inbox.archive': verb('Archive an inbox entry by runId.', Type.Object({ runId: str() }), (surface, p) => surface.inboxArchive(p.runId).then((value) => ({ ok: true as const, value }))),
+
+  'workspaces.list': noParams('List the machine-level registry of tk workspaces, most recently seen first. Returns { workspaces: [{ key, path, lastSeen }] }. Needs no root.', async () => ({ ok: true, value: { workspaces: await listWorkspaces() } }), true),
 
   'lease.acquire': verb('Acquire a named lease for a holder, optionally with purpose, ttlMs, waitMs, and issue. Returns the lease.', LeaseAcquireParams, (surface, p) => surface.leaseAcquire(p)),
   'lease.list': noParams('List the active leases. Returns an array of leases.', (surface) => surface.leaseList()),

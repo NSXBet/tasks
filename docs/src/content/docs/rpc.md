@@ -11,7 +11,7 @@ Every tk client — the CLI, the web UI, the pi extension, the Luau client — t
 
 | Transport | Used by | Lifetime |
 |---|---|---|
-| `tkd` unix-socket daemon | CLI (`tk web`, `tk daemon`), pi extension with `TK_EVENTS=daemon`, MCP clients (see [MCP on the daemon](#mcp-on-the-daemon)) | One daemon per user, serving any workspace (each frame names its `root`; one cached surface per root); spawned on first connect, idles out after 10 min with zero connections and nothing hosted (`idleMs: 0` disables) |
+| `tkd` unix-socket daemon | CLI (`tk web`, `tk daemon`), pi extension with `TK_EVENTS=daemon`, MCP clients (see [MCP on the daemon](#mcp-on-the-daemon)) | One daemon per user, serving any workspace (each frame names its `root`, or omits it for a [fan-out](#cross-workspace-fan-out) read; one cached surface per root); spawned on first connect, idles out after 10 min with zero connections and nothing hosted (`idleMs: 0` disables) |
 | In-process dispatcher | web server routes | Web server owns a memoized surface lease per workspace |
 | Web HTTP (`POST /api/rpc`, `GET /api/events`) | `@tasks/lua` Luau client (`packages/lua/luau/tk`) — lune scripts and Tern plugins such as `examples/tern/tk-board` | Talks to whatever `tk web` hosts; discovery reads the hosted-web row from `<root>/.tasks/runtime.json` |
 
@@ -56,7 +56,7 @@ One JSON object per line (NDJSON). Requests and responses both carry `v: 2` (`PR
 ```
 
 - `id` is optional; the response echoes it when present. Transports assign one when the client omits it.
-- `root` is required on every frame except `hello`: dispatch rejects a missing or empty one with `root_invalid`. On the socket transport the daemon opens (and caches) a surface for that workspace, rejecting a path that is not a tasks workspace; the in-process web dispatcher resolves it to the served workspace.
+- `root` is required on every frame except `hello` and `workspaces.list`: dispatch rejects a missing or empty one with `root_invalid` — except that on the daemon a read verb marked **fan-out** in the [verb table](#verb-table) runs on every registered workspace instead (see [Cross-workspace fan-out](#cross-workspace-fan-out)). On the socket transport the daemon opens (and caches) a surface for that workspace, rejecting a path that is not a tasks workspace; the in-process web dispatcher resolves it to the served workspace.
 - Result values are the surface's `Result` type verbatim: `{ ok: true, value }` nests inside the envelope's `value`, and `SurfaceError` kinds surface as wire errors unchanged.
 
 ## Handshake
@@ -173,7 +173,7 @@ Every verb entry carries `params` (schema), `handler`, and a one-line model-faci
 
 MCP tool names: `mcpToolName(method)` replaces `.` with `_` (`issue.create` → `issue_create`; `hello` is unchanged), since MCP tool names must match `[A-Za-z0-9_-]`. `rpcMethodName(toolName)` is the reverse lookup against the verb table keys and returns `null` for an unknown name. Both are exported from `@tasks/rpc`; `verbNames()` is sorted, so a derived tool list has a deterministic order.
 
-Shared param schemas:
+Verbs marked **fan-out** also accept `workspaces?: string[]` (registry keys); see below. Shared param schemas:
 
 - **ListOptions** (`issue.list`, `issue.ready`): `status?`, `parent?`, `assignee?`, `type?`, `priority?`, `label?`, `sprint?`, `archived?`, `limit?`, `claim?`
 - **CreateParams** (`issue.create`): `title` plus `description?`, `status?`, `priority?`, `type?`, `owner?`, `assignee?`, `due?`, `deferUntil?`, `parent?`, `labels?`, `notes?`, `design?`, `acceptanceCriteria?`, `estimate?`, `specId?`, `externalRef?`, `branch?`, `metadata?`, `attachments?` (`{path, metadata?}`), `deps?`
@@ -182,15 +182,15 @@ Shared param schemas:
 | Verb | Params |
 |---|---|
 | `hello` | — → `{ tk, protocol, verbs, methods }` |
-| `board.get` | — → issues, sprints, active sprint, actor, now (composed) |
+| `board.get` | fan-out; `{ workspaces? }` → issues, sprints, active sprint, actor, now (composed) |
 | `issue.show` / `issue.children` / `issue.epic` / `issue.comments` / `issue.claim` / `issue.archive` / `issue.unarchive` / `issue.undefer` | `{ id }` |
 | `issue.create` | CreateParams |
 | `issue.update` | UpdateParams |
-| `issue.list` / `issue.ready` | ListOptions |
-| `issue.blocked` / `issue.orphans` | — |
-| `issue.search` | `{ text }` |
-| `issue.query` | `{ expression }` |
-| `issue.stale` | `{ days }` |
+| `issue.list` / `issue.ready` | fan-out; ListOptions |
+| `issue.blocked` / `issue.orphans` | fan-out; — |
+| `issue.search` | fan-out; `{ text }` |
+| `issue.query` | fan-out; `{ expression }` |
+| `issue.stale` | fan-out; `{ days }` |
 | `issue.status` | `{ id, status, reason?, noMerge?, force?, strategy? }` — closing an `approved` task lands its branch first (config `merge.strategy` / `merge.onClose`; `strategy` overrides the strategy, `noMerge: true` skips landing); a landing refusal or conflict fails the call and the task stays `approved`. Closing a task that is *not* approved fails while its branch has commits not on its base, unless `force: true`. `noMerge`, `force`, `strategy` added in `verbs: 9`. |
 | `issue.finish` | `{ id, session }` |
 | `issue.syncReport` | `{ id }` → `{ id, branch, baseBranch, pinnedBase, baseTip, ahead, behind, conflicts, conflictFiles, worktree, inProgress }` — read-only (`git rev-list` + `git merge-tree --write-tree`; no working tree is touched). Added in `verbs: 10`; the update itself is CLI-only (`tk sync`). |
@@ -219,10 +219,11 @@ Shared param schemas:
 | `sprint.start` | `{ name, carry? }` |
 | `sprint.add` / `sprint.remove` | `{ id }` |
 | `sprint.move` | `{ id, target }` |
-| `views.all` / `views.counts` / `views.stats` / `views.graph` | — |
-| `views.tree` | `{ all?, status?, depth? }` |
-| `views.duplicates` | `{ minSimilarity? }` |
-| `views.lint` | `{ ids?, type?, status? }` |
+| `views.all` / `views.counts` / `views.stats` / `views.graph` | fan-out; — |
+| `views.tree` | fan-out; `{ all?, status?, depth? }` |
+| `views.duplicates` | fan-out; `{ minSimilarity? }` |
+| `views.lint` | fan-out; `{ ids?, type?, status? }` |
+| `workspaces.list` | — (no root needed) → `{ workspaces: [{ key, path, lastSeen }] }` — the machine-level [workspace registry](/architecture/#workspace-registry), most recently seen first. Named `workspaces.*` because `inbox.*` is taken by agent-run inbox entries |
 | `runtime.list` | — |
 | `runtime.activity` | `{ limit? }` |
 | `inbox.list` | `{ all? }` |
@@ -231,6 +232,25 @@ Shared param schemas:
 | `lease.list` | — |
 | `lease.release` | `{ name, holder }` |
 | `lease.renew` | `{ name, holder, ttlMs? }` |
+
+### Cross-workspace fan-out
+
+The read verbs marked **fan-out** (`board.get`, `issue.list|ready|blocked|search|query|stale|orphans`, `views.*`) answer for every registered workspace when a daemon request carries no `root` (over MCP: no `transport.bind` root and no `root` argument). With a `root` they behave exactly as before and return the verb's bare value. Write verbs and id-addressed reads (`issue.show`, `issue.children`, `issue.epic`, …) are not fanned out: without `root` they still fail `root_invalid`. The in-process web dispatcher always injects a root, so it never fans out.
+
+```jsonc
+// request: no root
+{ "v": 2, "id": "r1", "method": "issue.ready", "params": { "limit": 5, "workspaces": ["tasks-1a2b3c"] } }
+// response
+{ "v": 2, "id": "r1", "ok": true, "value": {
+    "workspaces": [ { "key": "tasks-1a2b3c", "path": "/path/to/tasks", "value": [ /* what a rooted issue.ready returns */ ] } ],
+    "skipped":    [ { "key": "old-9f8e7d", "path": "/path/to/old", "error": { "kind": "root_invalid", "message": "not a tasks workspace: /path/to/old" } } ]
+} }
+```
+
+- `workspaces` (optional) limits the call to those registry keys; unknown keys are ignored, so the result can be empty. It is removed before the verb handler runs and is ignored when `root` is given.
+- Each `workspaces[]` entry holds the verb's normal value under `value` (an array of issues for list verbs, the board object for `board.get`, …), tagged with the workspace `key` and `path`. Entries follow registry order (most recently seen first). Issue ids are only unique within a workspace; pair them with `key`.
+- A workspace that cannot be opened (folder gone, no `.tasks/`, unreadable store) or whose verb fails lands in `skipped` with the wire `error`; it never fails the call. Once params validate the result is always `ok: true`.
+- Surfaces open lazily and in parallel through the daemon's existing cache, so a workspace is opened the first time something reads it and is reused by later rooted or rootless calls. Fan-out reads do not re-stamp the registry's `lastSeen`. Open surfaces live until the daemon exits (idle shutdown closes them all); there is no per-surface eviction.
 
 The actor identity for mutations comes from the workspace (the daemon's store actor, `process.env.USER ?? 'unknown'`), not from the frame.
 

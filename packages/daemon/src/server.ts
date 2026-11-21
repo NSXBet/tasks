@@ -1,6 +1,7 @@
 import net from 'node:net';
 import {
   createSurface,
+  listWorkspaces,
   MessageError,
   normalizeWebHost,
   recordWorkspace,
@@ -78,13 +79,13 @@ export const startDaemon = async (options: DaemonOptions = {}): Promise<DaemonHa
   /** In-flight openSurface promises so concurrent provide() calls share one open. */
   const opening = new Map<string, Promise<TasksSurface>>();
 
-  const surfaceFor = async (root: string): Promise<TasksSurface> => {
+  const surfaceFor = async (root: string, options: { readonly record?: boolean } = {}): Promise<TasksSurface> => {
     // Only actual tasks workspaces (a `.tasks/` directory) get surfaces; the
     // store would otherwise happily open an empty one and mask the bad root.
     if ((await rootFrom(root)) !== root) {
       throw new MessageError(`not a tasks workspace: ${root}`);
     }
-    await recordWorkspace(root);
+    if (options.record !== false) await recordWorkspace(root);
     const cached = surfaces.get(root);
     if (cached !== undefined) return cached;
     const pending = opening.get(root);
@@ -105,6 +106,18 @@ export const startDaemon = async (options: DaemonOptions = {}): Promise<DaemonHa
     surface: await surfaceFor(root),
     dispose: async () => {},
   });
+
+  /**
+   * Fan-out provider: the same cached surfaces (opened lazily on first use, shared with rooted
+   * calls, closed at shutdown) but without re-recording the registry entry on every read.
+   */
+  const provideForFanout = async (root: string): Promise<SurfaceLease> => ({
+    surface: await surfaceFor(root, { record: false }),
+    dispose: async () => {},
+  });
+  const dispatchOptions = { workspaces: async () => (await listWorkspaces()).map(({ key, path }) => ({ key, path })) };
+  /** Rooted calls keep `provide`; a rootless fan-out verb opens each registered workspace through the non-recording provider. */
+  const provideFor = (request: RpcRequest) => (request.root === undefined || request.root.trim() === '' ? provideForFanout : provide);
 
   const events = createEventsHost(storeFor);
   const web = createWebHost(surfaceFor);
@@ -210,7 +223,7 @@ export const startDaemon = async (options: DaemonOptions = {}): Promise<DaemonHa
       void shutdown();
       return;
     }
-    const outcome = await dispatchRpc(request, provide, { actor: process.env['USER'] ?? 'unknown' });
+    const outcome = await dispatchRpc(request, provideFor(request), { actor: process.env['USER'] ?? 'unknown' }, dispatchOptions);
     writeResponse(socket, rpcResponse(request, outcome));
   };
 
@@ -237,7 +250,7 @@ export const startDaemon = async (options: DaemonOptions = {}): Promise<DaemonHa
             // such as the `transport.bind` establishment step, were served as RPC). Hand the socket
             // over with this line and anything buffered after it.
             socket.off('data', onData);
-            serveMcp(socket, buffer, { root: () => boundRoots.get(socket), provide, ctx: { actor: process.env['USER'] ?? 'unknown' } });
+            serveMcp(socket, buffer, { root: () => boundRoots.get(socket), provide, fanout: { provide: provideForFanout, options: dispatchOptions }, ctx: { actor: process.env['USER'] ?? 'unknown' } });
             buffer = '';
             return;
           }
