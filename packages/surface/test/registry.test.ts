@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { listWorkspaces, pruneWorkspaces, recordWorkspace, registryPath, workspaceKey } from "../src/registry";
+import { isUnderTempDir, listWorkspaces, pruneWorkspaces, recordWorkspace, registryPath, workspaceKey } from "../src/registry";
 
 const dirs: string[] = [];
 const tmp = (): string => { const d = mkdtempSync(join(tmpdir(), "tk-registry-")); dirs.push(d); return d; };
@@ -60,5 +60,36 @@ describe("workspace registry", () => {
     await Bun.write(join(bad, "workspaces.json"), "{not json");
     expect(await listWorkspaces({ TK_STATE_DIR: bad })).toEqual([]);
     expect(await recordWorkspace("/x", { TK_STATE_DIR: bad })).toBe(true);
+  });
+
+  it("skips temp-dir roots unless TK_STATE_DIR is explicit, resolving /var vs /private/var", async () => {
+    const state = tmp();
+    const root = workspace("scratch");
+    const implicit = { XDG_STATE_HOME: state };
+    expect(isUnderTempDir(root)).toBe(true);
+    expect(isUnderTempDir(realpathSync(root))).toBe(true);
+    expect(isUnderTempDir(join(process.env["HOME"] ?? "/nonexistent-home", "project"))).toBe(false);
+    expect(await recordWorkspace(root, implicit)).toBe(false);
+    expect(await listWorkspaces(implicit)).toEqual([]);
+    expect(await recordWorkspace(realpathSync(root), implicit)).toBe(false);
+    expect(await recordWorkspace(root, { TK_STATE_DIR: state })).toBe(true);
+  });
+
+  it("records the primary workspace root for a linked git worktree, not the worktree", async () => {
+    const env = { TK_STATE_DIR: tmp() };
+    const primary = workspace("primary");
+    const git = (cwd: string, ...args: string[]) => {
+      const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@e", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+      if (r.exitCode !== 0) throw new Error(new TextDecoder().decode(r.stderr));
+    };
+    git(primary, "init", "-q");
+    writeFileSync(join(primary, "f"), "x");
+    git(primary, "add", "f");
+    git(primary, "commit", "-qm", "init");
+    const worktree = join(tmp(), "wt");
+    git(primary, "worktree", "add", "-q", "-b", "wt-branch", worktree);
+    mkdirSync(join(worktree, ".tasks"), { recursive: true }); // tracked stub, as in real task worktrees
+    expect(await recordWorkspace(worktree, env)).toBe(true);
+    expect((await listWorkspaces(env)).map((w) => w.path)).toEqual([realpathSync(primary)]);
   });
 });

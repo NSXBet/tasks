@@ -180,4 +180,4 @@ await expect(readWorkspaceConfig(dir)).rejects.toThrow();
 
 *Testing analysis: 2026-11-12*
 
-- **Machine state isolation.** The repo's `bunfig.toml` preloads `test-setup.ts`, which points `TK_STATE_DIR` at a temp directory so no test (or spawned `tk` child) writes the real workspace registry. Tests of the registry itself pass an explicit `env`.
+- **Machine state isolation.** The repo's `bunfig.toml` preloads `test-setup.ts`, which points `TK_STATE_DIR` at a temp directory so no test (or spawned `tk` child) writes the real workspace registry. Tests of the registry itself pass an explicit `env`. `Bun.spawn`/`spawnSync` called without `env` hand children Bun's *original* environment (not runtime `process.env` assignments), so the preload also defaults those calls' `env` to the live `process.env`; without that, spawned `tk` children wrote the real registry. `packages/cli/test/registry-guard.test.ts` proves it: it fingerprints the real registry (safe if absent), spawns `tk` with no explicit env, and asserts the real file is unchanged. As defence in depth, `recordWorkspace` ignores temp-dir roots unless `TK_STATE_DIR` is set.

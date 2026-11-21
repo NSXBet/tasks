@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { access, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { basename, join, resolve, sep } from 'node:path';
+import { gitCommonDir, mainWorktreeRoot } from '@tasks/git';
 
 /**
  * Machine-level workspace registry: the one place tk keeps state outside a
@@ -82,10 +84,32 @@ const mutate = async (env: NodeJS.ProcessEnv, change: (current: RegisteredWorksp
   });
 };
 
-/** Record that `root` was just resolved. Never throws; returns whether the registry was updated. */
+const real = (path: string): string => { try { return realpathSync(path); } catch { return resolve(path); } };
+
+/** True when `path` lives under the OS temp dir; symlinks resolved so macOS `/var` and `/private/var` compare equal. */
+export const isUnderTempDir = (path: string): boolean => {
+  const base = real(tmpdir());
+  const target = real(path);
+  return target === base || target.startsWith(base.endsWith(sep) ? base : base + sep);
+};
+
+/** A linked task worktree shares the primary checkout's `.tasks/`; register that primary root, not the worktree. */
+const primaryRoot = async (path: string): Promise<string> => {
+  const commonDir = await gitCommonDir(path);
+  if (commonDir === null) return path;
+  const main = mainWorktreeRoot(commonDir);
+  if (real(main) === real(path)) return path;
+  try { await access(join(main, '.tasks')); return main; } catch { return path; }
+};
+
+/**
+ * Record that `root` was just resolved. Never throws; returns whether the registry was updated.
+ * Temp-dir roots are skipped unless `TK_STATE_DIR` is set explicitly (scratch workspaces from tests/demos).
+ */
 export const recordWorkspace = async (root: string, env: NodeJS.ProcessEnv = process.env, now: Date = new Date()): Promise<boolean> => {
   try {
-    const path = resolve(root);
+    const path = await primaryRoot(resolve(root));
+    if (!env['TK_STATE_DIR'] && isUnderTempDir(path)) return false;
     const entry: RegisteredWorkspace = { key: workspaceKey(path), path, lastSeen: now.toISOString() };
     await mutate(env, (current) => [...current.filter((w) => w.path !== path), entry]);
     return true;
