@@ -189,6 +189,21 @@ const confirmWorkspaceBody = (root: string, active: string, location: string): s
 const localAddresses = (): ReadonlySet<string> =>
   new Set(Object.values(networkInterfaces()).flatMap((list) => list ?? []).map((entry) => entry.address.split("%", 1)[0]!.toLowerCase()));
 
+/**
+ * THE redirect table for page URLs that existed before the new app (W15), in one place.
+ * `key` is the workspace key when the link named a workspace (`?ws=`), else null.
+ * Until the Review screen moves into the new app (tasks-rmvi) every task page and `/review`
+ * keep opening the legacy page, so nothing in Review is lost: `/tasks/<id>[/diff|/file]`
+ * and `/review` go to the same path under `/legacy/`, with or without `ws`. When tasks-rmvi
+ * lands, flip the `/tasks/<id>` and `/review` rows here to `/p/<key>/…`.
+ * Only `/` moves to the new app (`/p/<key>` when the link named a workspace).
+ */
+export const pageRedirect = (path: string, rest: string, key: string | null, built: boolean): string => {
+  if (path === "/") return built ? (key !== null ? `/p/${key}${rest}` : `/${rest}`) : `/legacy/${rest}`;
+  if (path.startsWith("/p/") || path === "/inbox") return `${path}${rest}`;
+  return `/legacy${path}${rest}`;
+};
+
 /** Request header naming the project (workspace key, `<folder>-<6hex>`) an `/api/rpc` call is for. */
 export const PROJECT_HEADER = "x-tk-project";
 
@@ -1532,8 +1547,8 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
       const wsParam = url.searchParams.get(WORKSPACE_PARAM);
       const viewPath = legacyPath ?? url.pathname;
       const isLegacyView = legacyPath !== null && isPageRoute(legacyPath);
-      const isOldForm = legacyPath === null && url.pathname !== "/" && isPageRoute(url.pathname) && !/^\/review\/?$/.test(url.pathname);
-      const isNewApp = legacyPath === null && (url.pathname === "/" || /^\/(?:review|inbox)\/?$/.test(url.pathname) || url.pathname.startsWith("/p/"));
+      const isOldForm = legacyPath === null && url.pathname !== "/" && isPageRoute(url.pathname);
+      const isNewApp = legacyPath === null && (url.pathname === "/" || /^\/inbox\/?$/.test(url.pathname) || url.pathname.startsWith("/p/"));
       if (request.method === "GET" && (isLegacyView || isOldForm || isNewApp)) {
         // `?ws=<workspace>` (and the legacy `?path=` on the views — on /tasks/:id/file it is the file) names the
         // workspace the link was printed in: settle it before anything loads so the first data fetch already
@@ -1543,16 +1558,10 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
         const wanted = wsParam ?? (legacy ? url.searchParams.get("path") : null);
         const built = await appBuilt(appDist);
         if (wanted !== null) {
-          return workspaceLink(request, url, wanted, legacy, (root, rest) => {
-            const key = workspaceKey(root);
-            const task = /^\/tasks\/([^/]+)\/?$/.exec(viewPath);
-            if (built && task !== null) return `/p/${key}/tasks/${task[1]}${rest}`;
-            if (built && viewPath === "/") return `/p/${key}${rest}`;
-            if (viewPath.startsWith("/p/")) return `${viewPath}${rest}`;
-            return `/legacy${viewPath === "/" ? "/" : viewPath}${rest}`;
-          });
+          return workspaceLink(request, url, wanted, legacy, (root, rest) =>
+            legacyPath !== null ? `${url.pathname}${rest}` : pageRedirect(viewPath, rest, workspaceKey(root), built));
         }
-        if (isOldForm) return seeOther(`/legacy${url.pathname}${url.search}`);
+        if (isOldForm) return seeOther(pageRedirect(url.pathname, url.search, null, built));
         if (isNewApp) {
           if (built) {
             const asset = url.pathname === "/" ? null : await appFile(url.pathname, appDist);

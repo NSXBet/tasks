@@ -35,11 +35,10 @@ describe("project key in the address", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shell: Inbox and Review are routes; List, Board, Graph, Insights link to /legacy", async () => {
+  it("shell: Inbox is a route; Review, List, Board, Graph, Insights link to /legacy", async () => {
     await mount("/");
     expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute("href", "/inbox");
-    expect(screen.getByRole("link", { name: "Review" })).toHaveAttribute("href", "/review");
-    for (const view of ["List", "Board", "Graph", "Insights"]) {
+    for (const view of ["Review", "List", "Board", "Graph", "Insights"]) {
       expect(screen.getByRole("link", { name: view })).toHaveAttribute("href", `/legacy/${view.toLowerCase()}`);
     }
   });

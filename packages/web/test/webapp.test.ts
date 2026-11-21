@@ -37,7 +37,7 @@ describe("new app at / and legacy page at /legacy/ (W15)", () => {
     const root = await workspace();
     const server = await startWebServer({ root, port: 0, appDist: fakeDist() });
     try {
-      for (const path of ["/", "/review", "/inbox", "/p/some-key-abc123/tasks/tk-1", "/p/some-key-abc123"]) {
+      for (const path of ["/", "/inbox", "/p/some-key-abc123/tasks/tk-1", "/p/some-key-abc123"]) {
         const res = await fetch(`${server.url}${path}`);
         expect(res.status, path).toBe(200);
         expect(await res.text(), path).toContain("<title>new app</title>");
@@ -69,7 +69,7 @@ describe("new app at / and legacy page at /legacy/ (W15)", () => {
     } finally { await server.close(); }
   });
 
-  it("old links keep resolving: un-prefixed page URLs redirect under /legacy/, ?ws= links to /p/<key>/…", async () => {
+  it("old links keep resolving: task pages and /review open the legacy page, / goes to /p/<key>", async () => {
     const root = await workspace();
     const server = await startWebServer({ root, port: 0, appDist: fakeDist() });
     const key = workspaceKey(root);
@@ -78,7 +78,14 @@ describe("new app at / and legacy page at /legacy/ (W15)", () => {
       // What `tk finish` / `tk review` print: /tasks/<id>?review=…&ws=<root>.
       const handoff = await fetch(`${server.url}/tasks/tk-1?review=tk-1,tk-2&ws=${root}`, manual);
       expect(handoff.status).toBe(303);
-      expect(handoff.headers.get("location")).toBe(`/p/${key}/tasks/tk-1?review=tk-1%2Ctk-2`);
+      // Until Review moves over (tasks-rmvi) task links open the legacy page, workspace settled first.
+      expect(handoff.headers.get("location")).toBe("/legacy/tasks/tk-1?review=tk-1%2Ctk-2");
+      const single = await fetch(`${server.url}/tasks/tk-1?ws=${root}`, manual);
+      expect(single.headers.get("location")).toBe("/legacy/tasks/tk-1");
+      const review = await fetch(`${server.url}/review?ws=${root}`, manual);
+      expect(review.headers.get("location")).toBe("/legacy/review");
+      expect((await fetch(`${server.url}/review`, { redirect: "manual" })).headers.get("location")).toBe("/legacy/review");
+      expect((await fetch(`${server.url}/inbox?ws=${root}`, manual)).headers.get("location")).toBe("/inbox");
       const home = await fetch(`${server.url}/?ws=${root}`, manual);
       expect(home.headers.get("location")).toBe(`/p/${key}`);
       // Views and diff/file pages are not in the new app yet: they land on the old page.

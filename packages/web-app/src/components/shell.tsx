@@ -17,7 +17,7 @@ export const Shell = ({ children }: { readonly children: ReactNode }) => {
       <nav aria-label="tk web" className="flex w-52 shrink-0 flex-col gap-1 border-r border-border bg-muted p-3">
         <Link to="/" className="mb-3 px-3 text-sm font-semibold">tk web</Link>
         <Link to="/inbox" className={item} activeProps={{ className: `${item} bg-accent text-accent-foreground` }}><Inbox size={16} />Inbox</Link>
-        <Link to="/review" className={item} activeProps={{ className: `${item} bg-accent text-accent-foreground` }}><GitPullRequest size={16} />Review</Link>
+        <a className={item} href="/legacy/review"><GitPullRequest size={16} />Review</a>
         <div className="my-2 border-t border-border" />
         <a className={item} href="/legacy/list"><LayoutList size={16} />List</a>
         <a className={item} href="/legacy/board"><Columns3 size={16} />Board</a>
