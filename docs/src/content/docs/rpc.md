@@ -80,7 +80,7 @@ One JSON object per line (NDJSON). Requests and responses both carry `v: 2` (`PR
 Call `hello` first. It returns the contract versions and the full method list:
 
 ```jsonc
-{ "tk": "tk", "protocol": 2, "verbs": 11, "methods": ["board.get", "comments.list", …] }
+{ "tk": "tk", "protocol": 2, "verbs": 12, "methods": ["board.get", "comments.list", …] }
 ```
 
 Clients must fail loudly on drift — `expectContract()` throws `ContractMismatch` when either version differs. `protocol` bumps on envelope changes (fields, error kinds); `verbs` bumps when methods, params, or result shapes change.
@@ -117,11 +117,12 @@ The daemon intercepts these frames itself; everything else falls through to the 
 ```jsonc
 {
   "subscription": "my-tag",        // required, non-empty; re-subscribing replaces the old loop
-  "root": "/path/to/repo",         // required: the workspace whose event log to tail
+  "root": "/path/to/repo",         // the workspace whose event log to tail; omit for the merged cross-project stream (below)
   "kinds": ["task.status"],        // optional filter: log types, or legacy aliases (below)
   "ids": ["tasks-1"],              // optional filter, issue ids
   "label": "session-x",            // optional, issues carrying this label
-  "after": 120,                    // optional: replay every log line with seq > after first
+  "after": 120,                    // optional: replay every log line with seq > after first (rootless: a cursor map, see below)
+  "workspaces": ["tasks-1a2b3c"],  // optional, rootless only: limit the stream to these registry keys
   "interval": 5000                 // optional fallback poll interval, positive integer ms
 }
 ```
@@ -149,6 +150,29 @@ Event frames share the connection, one per line:
 | `run.changed` | a run is created or changes state | `runId`, `from`, `to` |
 
 `seq` is the log's sequence number: monotonic and gap-free in the log, so a filtered subscription sees gaps — that is normal. Ordering authority is `seq`, never timestamps. A subscription starts at the log's current end (the start cursor is pinned before the `events.subscribe` reply, so a later write is never missed); pass `after` to replay first. A subscription's loop restarts automatically if it exits on its own, resuming after the last delivered `seq`; dropping the socket ends it.
+
+### Cross-project event stream
+
+`events.subscribe` **without `root`** tails every registered workspace's event log as one stream (`mergedTail` in `@tasks/surface`). With a `root` it behaves exactly as above.
+
+```jsonc
+// request: no root
+{ "v": 2, "id": "s1", "method": "events.subscribe", "params": { "subscription": "inbox", "after": { "tasks-1a2b3c": 40 }, "workspaces": ["tasks-1a2b3c", "web-9f8e7d"], "kinds": ["task.status"] } }
+// event frame: the single-workspace event plus its origin
+{ "v": 1, "subscription": "inbox", "event": { "project": "tasks-1a2b3c", "path": "/path/to/tasks", "seq": 41, "type": "task.status", "kind": "task.status", "at": "2026-11-21T10:00:00.000Z", "issueId": "tasks-1", "data": { "from": "in-progress", "to": "ready-to-review", "actor": "yuri" } } }
+// unreadable workspaces (sent whenever the set changes)
+{ "v": 1, "subscription": "inbox", "skipped": [ { "key": "old-9f8e7d", "path": "/path/to/old", "error": { "kind": "root_invalid", "message": "..." } } ] }
+```
+
+- **Tag and identity.** Each event carries `project` (the registry key) and `path`; `seq` stays the workspace's own log seq, so `(project, seq)` identifies an event. `type` and `kind` hold the same log type. Issue ids are workspace-local: pair `issueId` with `project`. `counts` is not attached (board counters are per workspace).
+- **Cursor.** A cursor is a map `{ "<key>": <seq> }` of the last seq seen per workspace. `after` takes that map to resume: a workspace in the map replays lines past its seq, one absent from it replays from seq 0, so `after: {}` replays everything. Without `after` the stream is live only: each workspace present at subscribe time starts at its log end (cursors pinned before the reply). A client keeps the map by recording `(project, seq)` of what it receives. Rootless `after` must be a map (a number is `param_invalid`), and a rooted `after` must stay a number.
+- **Order.** Per-workspace order is `seq`. Across workspaces, events delivered together are merged by event time (`at`); events delivered in different wakeups arrive in wake order, so the stream is not globally time-sorted.
+- **Registry changes.** The registry is watched: a workspace registered after subscribing joins and replays from seq 0 (everything in it is new to the subscriber), a removed one is dropped. A registered workspace that cannot be read (folder gone, no `.tasks/`) is reported in a `skipped` frame and retried on the fallback tick; it never fails the subscription. The frame has no `event`, so clients that only route `event` frames ignore it.
+- **Filters.** `workspaces` (registry keys; unknown keys ignored), `kinds` (types or legacy aliases) and `ids` apply. `label` is not supported without `root` (`param_invalid`), and `workspaces` with a `root` is `param_invalid`.
+- **Watching.** One `fs.watch` per workspace tasks dir plus one on the registry directory; a wake reads only the logs that changed. `interval` (default 2000 ms here) is the fallback tick that re-reads the registry and re-checks each log's last seq.
+- **Restart.** If the tail exits on its own it restarts after a second from the last delivered cursor map.
+
+There is no paged events read verb on the wire (the web server pages its own workspace with `readEvents`), so only the subscription is cross-project. `tk watch` and the web `/ws` forward are separate steps.
 
 Legacy kind names are still accepted in `kinds` and expand to log types; they are never emitted (`ready.changed` and `counts.changed` no longer exist as events — `counts` rides on every event instead):
 

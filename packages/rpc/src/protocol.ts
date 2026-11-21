@@ -31,8 +31,11 @@ export const PROTOCOL_VERSION = 2;
  * 11: list/read verbs (`board.get`, `issue.list|ready|blocked|search|query|stale|orphans`,
  * `views.*`) take an optional `workspaces` key filter and, called without `root`
  * on the daemon, fan out across every registered workspace; new `workspaces.list`.
+ * 12: `events.subscribe` without `root` is the merged cross-project stream
+ * (`workspaces` key filter, `after` as a key → seq cursor map; events carry
+ * `project` and `path`).
  */
-export const VERBS_VERSION = 11;
+export const VERBS_VERSION = 12;
 
 export type RpcErrorCode =
   | 'method_unknown' // method not in the table (client too new, or typo)

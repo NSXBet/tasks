@@ -150,3 +150,86 @@ describe("daemon fan-out", () => {
     expect(viaRoot.workspaces).toHaveLength(2);
   });
 });
+
+type Seen = { tag: string; project?: string; path?: string; seq: number; kind: string; title?: string };
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const until = async (cond: () => boolean, ms = 6000): Promise<void> => {
+  const end = Date.now() + ms;
+  while (!cond() && Date.now() < end) await delay(25);
+  expect(cond()).toBe(true);
+};
+const listener = async (root: string, seen: Seen[]): Promise<RpcClient> => {
+  const client = await connectOrSpawn(root, {
+    spawnTimeoutMs: 2000,
+    onEvent: (tag, event) => {
+      const e = event as unknown as { project?: string; path?: string; seq: number; kind: string; data?: { title?: string } };
+      seen.push({ tag, ...(e.project === undefined ? {} : { project: e.project }), ...(e.path === undefined ? {} : { path: e.path }), seq: e.seq, kind: e.kind, ...(e.data?.title === undefined ? {} : { title: e.data.title }) });
+    },
+  });
+  clients.push(client);
+  return client;
+};
+
+describe("daemon merged events", () => {
+  it("events.subscribe without root streams every workspace tagged with project/path; a workspaces filter narrows it; a rooted subscription is unchanged", async () => {
+    const a = await workspace();
+    const b = await workspace();
+    const ca = await rooted(a);
+    const cb = await rooted(b);
+    const all: Seen[] = [];
+    const filtered: Seen[] = [];
+    const rootedSeen: Seen[] = [];
+    const sub = await listener(a, all);
+    const sub2 = await listener(a, filtered);
+    const sub3 = await listener(a, rootedSeen);
+    await sub.call("events.subscribe", { subscription: "all", interval: 250 });
+    await sub2.call("events.subscribe", { subscription: "only-b", workspaces: [workspaceKey(b)], interval: 250 });
+    await sub3.call("events.subscribe", { subscription: "rooted", root: a, interval: 250 });
+
+    await ca.call("issue.create", { title: "alpha one" });
+    await cb.call("issue.create", { title: "beta one" });
+    await until(() => all.some((e) => e.title === "alpha one") && all.some((e) => e.title === "beta one"));
+    const alpha = all.find((e) => e.title === "alpha one")!;
+    const beta = all.find((e) => e.title === "beta one")!;
+    expect(alpha).toMatchObject({ tag: "all", project: workspaceKey(a), kind: "task.created" });
+    expect(beta).toMatchObject({ project: workspaceKey(b), kind: "task.created" });
+    expect(alpha.path).toBe(a.replace(/^\/private/, ""));
+
+    await until(() => filtered.some((e) => e.title === "beta one"));
+    await delay(300);
+    expect(filtered.every((e) => e.project === workspaceKey(b))).toBe(true);
+    // Rooted: the bare single-workspace event (no project tag), only that workspace.
+    await until(() => rootedSeen.some((e) => e.title === "alpha one"));
+    expect(rootedSeen.every((e) => e.project === undefined && e.title !== "beta one")).toBe(true);
+  });
+
+  it("resumes from a cursor map and picks up a workspace registered after subscribing", async () => {
+    const a = await workspace();
+    const ca = await rooted(a);
+    await ca.call("issue.create", { title: "before" });
+    const seen: Seen[] = [];
+    const sub = await listener(a, seen);
+    // Cursor {} replays everything; a cursor at the log's end replays nothing.
+    await sub.call("events.subscribe", { subscription: "replay", after: {}, interval: 250 });
+    await until(() => seen.some((e) => e.title === "before"));
+    seen.length = 0;
+    await sub.call("events.subscribe", { subscription: "resume", after: { [workspaceKey(a)]: 1 }, interval: 250 });
+    await ca.call("issue.create", { title: "second" });
+    await until(() => seen.some((e) => e.tag === "resume" && e.title === "second"));
+    expect(seen.filter((e) => e.tag === "resume").every((e) => e.seq > 1)).toBe(true);
+
+    const late = await workspace(); // registered after the subscription began
+    const cl = await rooted(late);
+    await cl.call("issue.create", { title: "late one" });
+    await until(() => seen.some((e) => e.tag === "resume" && e.title === "late one" && e.project === workspaceKey(late)));
+  });
+
+  it("validates rootless params: after must be a cursor map, label is refused, workspaces needs keys", async () => {
+    const a = await workspace();
+    const sub = await listener(a, []);
+    await expect(sub.call("events.subscribe", { subscription: "x", after: 3 })).rejects.toThrow(/cursor map/);
+    await expect(sub.call("events.subscribe", { subscription: "x", label: "l" })).rejects.toThrow(/label/);
+    await expect(sub.call("events.subscribe", { subscription: "x", workspaces: [1] })).rejects.toThrow(/workspaces/);
+    await expect(sub.call("events.subscribe", { subscription: "x", root: a, after: {} })).rejects.toThrow(/non-negative integer/);
+  });
+});
