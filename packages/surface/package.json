@@ -11,8 +11,8 @@
     }
   },
   "scripts": {
-    "build": "bun run --filter @tasks/git build && bun run --filter @tasks/domain build && bun run --filter @tasks/application build && bun run --filter @tasks/workspace build && tsc -p tsconfig.json",
-    "check": "bun run --filter @tasks/git build && bun run --filter @tasks/domain build && bun run --filter @tasks/application build && bun run --filter @tasks/workspace build && tsc --noEmit -p tsconfig.json",
+    "build": "bun run --filter @tasks/beads build && bun run --filter @tasks/git build && bun run --filter @tasks/domain build && bun run --filter @tasks/application build && bun run --filter @tasks/workspace build && tsc -p tsconfig.json",
+    "check": "bun run --filter @tasks/beads build && bun run --filter @tasks/git build && bun run --filter @tasks/domain build && bun run --filter @tasks/application build && bun run --filter @tasks/workspace build && tsc --noEmit -p tsconfig.json",
     "test": "bun run build && cd ../.. && bun test packages/surface/test"
   },
   "dependencies": {

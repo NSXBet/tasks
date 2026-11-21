@@ -1,4 +1,4 @@
-import { access } from 'node:fs/promises';
+import { access, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { searchPath } from '@tasks/beads';
 import { gitCommonDir, mainWorktreeRoot } from '@tasks/git';
@@ -12,6 +12,9 @@ import { gitCommonDir, mainWorktreeRoot } from '@tasks/git';
  * discovery `git worktree` itself uses.
  */
 export const rootFrom = async (from: string): Promise<string | null> => {
+  // A missing start directory can't be a workspace, and a git spawn with it as
+  // cwd fails posix_spawn ENOENT before git can report anything.
+  try { await stat(from); } catch { return null; }
   for (const path of await searchPath(from)) {
     try { await access(join(path, '.tasks')); return path; } catch { /* keep searching */ }
   }

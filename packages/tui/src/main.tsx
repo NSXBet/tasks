@@ -1,6 +1,6 @@
 import { createCliRenderer } from "@opentui/core";
 import { createRoot, useKeyboard } from "@opentui/react";
-import { rootFrom } from "@tasks/surface";
+import { recordWorkspace, rootFrom } from "@tasks/surface";
 import { readWorkspaceConfig } from "@tasks/workspace";
 import { App } from "./app/App.js";
 import { bootSink, resolveTarget, type BootSlots } from "./app/routes.js";
@@ -51,6 +51,7 @@ if (linkIndex !== -1) {
 
 const rootArg = args[0];
 const discovered = rootArg !== undefined ? rootArg : await rootFrom(process.cwd());
+if (discovered !== null) await recordWorkspace(discovered);
 if (discovered === null) {
   process.stderr.write("no tasks workspace found; run tk init\n");
   process.exit(2);

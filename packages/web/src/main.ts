@@ -1,4 +1,4 @@
-import { readRuntimeRegistry, resolveWebHost, resolveWebPort, rootFrom, webBindWarning } from "@tasks/surface";
+import { readRuntimeRegistry, resolveWebHost, recordWorkspace, resolveWebPort, rootFrom, webBindWarning } from "@tasks/surface";
 import { readWorkspaceConfig } from "@tasks/workspace";
 import { join } from "node:path";
 import { launchBrowser, PortBusyError, startWebServer, type WebServer } from "./server.js";
@@ -24,6 +24,7 @@ const has = (name: string): boolean => argv.includes(name);
 const valueFlagIndexes = ["--port", "--host"].map((name) => argv.indexOf(name)).filter((index) => index >= 0);
 const rootArg = argv.find((token, index) => !token.startsWith("--") && !valueFlagIndexes.includes(index - 1));
 const root = rootArg ?? await rootFrom(process.cwd());
+if (root !== null) await recordWorkspace(root);
 if (root === null) {
   process.stderr.write("no tasks workspace found; run tk init\n");
   process.exit(2);
