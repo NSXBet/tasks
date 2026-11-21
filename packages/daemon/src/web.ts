@@ -33,7 +33,7 @@ export type WebHostStatus = { readonly hosting: false } | ({ readonly hosting: t
  * closes it — the daemon owns the lifecycle end to end. Each `web.start`
  * names its workspace; a restarted server re-points at the new root.
  */
-export const createWebHost = (surfaceFor: (root: string) => Promise<TasksSurface>) => {
+export const createWebHost = (surfaceFor: (root: string) => Promise<TasksSurface>, onStopped?: () => void) => {
   let server: WebServer | undefined;
 
   const describe = (web: WebServer): WebHostServer => {
@@ -49,7 +49,7 @@ export const createWebHost = (surfaceFor: (root: string) => Promise<TasksSurface
       // The server may tear itself down (HTTP /api/stop route, failed ownership
       // probe); this callback is the only hook that covers every stop path, so
       // the next web.start must be able to start fresh.
-      onStopped: () => { server = undefined; },
+      onStopped: () => { server = undefined; onStopped?.(); },
       ...(params.port === undefined ? {} : { port: params.port }),
       ...(params.host === undefined ? {} : { host: params.host }),
     });

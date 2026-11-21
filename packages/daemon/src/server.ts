@@ -120,7 +120,8 @@ export const startDaemon = async (options: DaemonOptions = {}): Promise<DaemonHa
   const provideFor = (request: RpcRequest) => (request.root === undefined || request.root.trim() === '' ? provideForFanout : provide);
 
   const events = createEventsHost(storeFor);
-  const web = createWebHost(surfaceFor);
+  // A stopped web server (web.stop, /api/stop, failed probe) re-arms the idle check.
+  const web = createWebHost(surfaceFor, () => idleCheck());
 
   const connections = new Set<net.Socket>();
   const { promise: stopped, resolve: resolveStopped } = Promise.withResolvers<void>();
@@ -131,7 +132,7 @@ export const startDaemon = async (options: DaemonOptions = {}): Promise<DaemonHa
   const idleCheck = (): void => {
     if (stopping || idleMs === 0) return;
     if (idleTimer !== undefined) clearTimeout(idleTimer);
-    if (connections.size > 0 || events.count() > 0) return;
+    if (connections.size > 0 || events.count() > 0 || web.hosting()) return;
     idleTimer = setTimeout(() => {
       idleTimer = undefined;
       void shutdown();

@@ -130,6 +130,27 @@ describe("tkd daemon", () => {
     expect(await probeDaemon(500)).toBeNull();
   });
 
+  // tasks-pv9z: a running web host keeps the daemon alive; stopping it re-arms the idle exit.
+  it("does not idle out while the web host runs, and exits after web.stop", async () => {
+    const root = workspace();
+    await init(root);
+    const handle = await startDaemon({ idleMs: 300 });
+    let exited = false;
+    void handle.stopped.then(() => { exited = true; });
+    const client = await connectOrSpawn(root, { spawnTimeoutMs: 2000 });
+    await client.call("web.start", { root, port: 0 });
+    client.close();
+    await delay(1000);
+    expect(exited).toBe(false);
+    expect(await socketAlive(handle.socketPath)).toBe(true);
+
+    const again = await connectOrSpawn(root, { spawnTimeoutMs: 2000 });
+    expect(await again.call("web.stop")).toEqual({ stopped: true });
+    again.close();
+    await handle.stopped;
+    expect(await socketAlive(handle.socketPath)).toBe(false);
+  });
+
   it("refuses to start a second daemon on the same socket", async () => {
     const root = workspace();
     await init(root);

@@ -11,7 +11,7 @@ Every tk client — the CLI, the web UI, the pi extension, the Luau client — t
 
 | Transport | Used by | Lifetime |
 |---|---|---|
-| `tkd` unix-socket daemon | CLI (`tk web`, `tk daemon`), pi extension with `TK_EVENTS=daemon`, MCP clients (see [MCP on the daemon](#mcp-on-the-daemon)) | One daemon per user, serving any workspace (each frame names its `root`, or omits it for a [fan-out](#cross-workspace-fan-out) read; one cached surface per root); spawned on first connect, idles out after 10 min with zero connections and nothing hosted (`idleMs: 0` disables) |
+| `tkd` unix-socket daemon | CLI (`tk web`, `tk daemon`), pi extension with `TK_EVENTS=daemon`, MCP clients (see [MCP on the daemon](#mcp-on-the-daemon)) | One daemon per user, serving any workspace (each frame names its `root`, or omits it for a [fan-out](#cross-workspace-fan-out) read; one cached surface per root); spawned on first connect, idles out after 10 min with zero connections, no event subscriptions and no running web host (`web.start` pins the daemon; `web.stop` or the server stopping itself re-arms the timer; `idleMs: 0` disables) |
 | In-process dispatcher | web server routes | Web server owns a memoized surface lease per workspace |
 | Web HTTP (`POST /api/rpc`, `GET /api/events`) | `@tasks/lua` Luau client (`packages/lua/luau/tk`) — lune scripts and Tern plugins such as `examples/tern/tk-board` | Talks to whatever `tk web` hosts; discovery reads the hosted-web row from `<root>/.tasks/runtime.json` |
 
