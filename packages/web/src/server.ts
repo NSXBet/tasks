@@ -29,7 +29,7 @@ import {
   type SurfaceError, type TasksSurface, type WebRuntimeRow, type WebServerStatus,
 } from "@tasks/surface";
 import { guardRequest, hostAllowlist } from "./guard.js";
-import { embeddedApp } from "./app-assets.js";
+import { embeddedApp, embeddedLegacy } from "./app-assets.js";
 import { dispatchRpc, rpcResponse, PROTOCOL_VERSION, type RpcOutcome, type RpcRequest, type SurfaceLease } from "@tasks/rpc";
 import { commitWorktree, lastEventSeq, normalizeKinds, prCreate, readEvents, storeTransact, tailEvents, toWatchEvent, type TailHandle, type WatchEvent } from "@tasks/surface";
 
@@ -81,6 +81,8 @@ export const EVENTS_PAGE_LIMIT = 512;
  */
 let islandBundle: string | null = null;
 const islandBundleFor = async (dev: boolean): Promise<string | null> => {
+  // A release binary carries the prebuilt bundle (Bun.build cannot see the sources there).
+  if (embeddedLegacy.reviewIsland !== null) return Bun.file(String(embeddedLegacy.reviewIsland)).text();
   if (!dev && islandBundle !== null) return islandBundle;
   try {
     const build = await Bun.build({
@@ -1571,7 +1573,7 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
           // Built assets missing (a source checkout that never built the app): the old page keeps `/`.
           if (url.pathname !== "/") return seeOther(`/legacy/${url.search}`);
         }
-        const shell = await readFile(shellPath(), "utf8");
+        const shell = embeddedLegacy.appHtml !== null ? await Bun.file(String(embeddedLegacy.appHtml)).text() : await readFile(shellPath(), "utf8");
         return new Response(shell, { headers: { "content-type": "text/html; charset=utf-8" } });
       }
       // Built-app files (`/_app/*`, favicon): only the new app owns them.
