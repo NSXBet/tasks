@@ -50,7 +50,7 @@ beforeAll(async () => {
   first = workspace();
   second = workspace();
   id = tk(first, "q", "guarded task");
-  server = await startWebServer({ root: first, port: 0 });
+  server = await startWebServer({ appDist: null, root: first, port: 0 });
   host = `localhost:${server.port}`;
 });
 afterAll(async () => {
@@ -204,7 +204,7 @@ describe("tk web request guard (tasks-htre)", () => {
   it("guards /api/stop: refused cross-site and under a foreign Host, accepted from the UI and from the CLI", async () => {
     for (const accepted of [sameOrigin, cli]) {
       let stopped = 0;
-      const victim = await startWebServer({ root: second, port: 0, onStopped: () => { stopped++; } });
+      const victim = await startWebServer({ appDist: null, root: second, port: 0, onStopped: () => { stopped++; } });
       const own = `localhost:${victim.port}`;
       try {
         const swap = (headers: Record<string, string>): Record<string, string> =>

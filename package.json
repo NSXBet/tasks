@@ -24,12 +24,13 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "bun run --filter @tasks/git build && bun run --filter @tasks/domain build && bun run --filter @tasks/application build && bun run --filter @tasks/sqlite build && bun run --filter @tasks/postgres build && bun run --filter @tasks/file build && bun run --filter @tasks/workspace build && bun run --filter @tasks/s3 build && bun run --filter @tasks/beads build && bun run --filter @tasks/surface build && bun run --filter @tasks/cli build && bun run --filter @tasks/tui build && bun run --filter @tasks/web build && bun run --filter @tasks/rpc build && bun run --filter @tasks/daemon build",
-    "check": "bun run --filter @tasks/git check && bun run --filter @tasks/domain check && bun run --filter @tasks/application check && bun run --filter @tasks/sqlite check && bun run --filter @tasks/postgres check && bun run --filter @tasks/file check && bun run --filter @tasks/workspace check && bun run --filter @tasks/s3 check && bun run --filter @tasks/beads check && bun run --filter @tasks/surface check && bun run --filter @tasks/cli check && bun run --filter @tasks/tui check && bun run --filter @tasks/web check && bun run --filter @tasks/rpc check && bun run --filter @tasks/daemon check",
+    "build": "bun run --filter @tasks/git build && bun run --filter @tasks/domain build && bun run --filter @tasks/application build && bun run --filter @tasks/sqlite build && bun run --filter @tasks/postgres build && bun run --filter @tasks/file build && bun run --filter @tasks/workspace build && bun run --filter @tasks/s3 build && bun run --filter @tasks/beads build && bun run --filter @tasks/surface build && bun run --filter @tasks/cli build && bun run --filter @tasks/tui build && bun run --filter @tasks/web build && bun run --filter @tasks/rpc build && bun run --filter @tasks/daemon build && bun run --filter @tasks/web-app build",
+    "check": "bun run --filter @tasks/git check && bun run --filter @tasks/domain check && bun run --filter @tasks/application check && bun run --filter @tasks/sqlite check && bun run --filter @tasks/postgres check && bun run --filter @tasks/file check && bun run --filter @tasks/workspace check && bun run --filter @tasks/s3 check && bun run --filter @tasks/beads check && bun run --filter @tasks/surface check && bun run --filter @tasks/cli check && bun run --filter @tasks/tui check && bun run --filter @tasks/web check && bun run --filter @tasks/rpc check && bun run --filter @tasks/daemon check && bun run --filter @tasks/web-app check",
     "test": "bun test --timeout 15000",
     "test:sqlite": "bun run --filter @tasks/sqlite test",
     "test:cli": "bun run --filter @tasks/cli test",
     "test:tui": "bun run --filter @tasks/tui test",
+    "test:web-app": "bun run --filter @tasks/web-app test",
     "tk:tui": "bun packages/tui/src/main.tsx",
     "tk": "bun packages/cli/src/tk.ts"
   },

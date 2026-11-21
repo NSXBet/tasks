@@ -95,7 +95,8 @@ Deeper: [Task worktrees](#task-worktrees) · [Finishing a task](#finishing-a-tas
 | `@tasks/review` | tk's review component (vendored from Hunk): diff model, comment lifecycle, task-view model, OpenTUI view |
 | `@tasks/cli` | `tk` CLI executable |
 | `@tasks/tui` | OpenTUI-based terminal UI: list, kanban board, dependency graph, insights, task / artifact / diff review views |
-| `@tasks/web` | `tk web` local web UI: Bun HTTP server, JSON API, SPA shell and the review island on `@pierre/diffs` |
+| `@tasks/web` | `tk web` local web UI: Bun HTTP server, JSON API, `/ws` live channel, the legacy page (under `/legacy/`) and the review island on `@pierre/diffs` |
+| `@tasks/web-app` | the new web app (Vite + React + TanStack + Tailwind/shadcn), served by `tk web` at `/` |
 | `@tasks/terminal-image` | Inline terminal image painting (kitty graphics / half blocks) for evidence |
 | `@tasks/lua` | Hand-written Luau tk RPC client |
 | `pi-extention` | pi / omp agent extension (tools, inbox, `tasks_wait`) |
@@ -278,7 +279,7 @@ done, tasks to review → [tk review tk-abc tk-def](http://localhost:21579/tasks
   session re-finished. Re-finishing a task moves it to the end.
 - **The link** is `reviewLink` from `@tasks/domain`: one id → that task's web door
   (`/tasks/<id>`), several → the first task's view with the list as its review filter
-  (`/tasks/<first>?review=a,b,c`). It carries `ws=` like every web link. `tk web` is assumed
+  (`/tasks/<first>?review=a,b,c`). It carries `ws=` like every web link. Opening it redirects: a plain task link lands on the new app's `/p/<key>/tasks/<id>`, the rest on the old page under `/legacy/`. `tk web` is assumed
   running — the link is always printed, there is no plain-command fallback.
 - **The link text is the command** (`tk review <id> [<id>…]`), so the line still works copied as
   plain text.
@@ -312,7 +313,7 @@ block `tk onboard install` writes (`packages/cli/templates/agents/tk-section.md`
 `tk web` has no login, so it listens on `127.0.0.1` only: the UI and its API are reachable from this machine and nowhere else. Open it as `http://localhost:21579` (or `http://127.0.0.1:21579`; `http://[::1]:21579` is not served).
 
 ```bash
-tk web                         # http://localhost:21579, this machine only
+tk web                         # http://localhost:21579 (new app at /, the old page at /legacy/), this machine only
 tk web --port 8080             # another port (TK_WEB_PORT, config webPort)
 tk web --host 192.168.1.20     # serve one LAN address instead (TK_WEB_HOST, config webHost)
 tk web --host 0.0.0.0          # serve every interface
@@ -324,7 +325,7 @@ tk web --host 0.0.0.0          # serve every interface
 
 `tk web` is one shared server that serves one workspace at a time, so every web link tk prints — the review doors, the stat card (`tk finish`, `tk changes`, `tk show`, the agent extension's cards), the TUI doors line and the web task modal's own `web` door — names the workspace it was printed in: `?ws=<absolute workspace root>` (percent-encoded except `/`; built by `webLink` in `@tasks/domain`, `WORKSPACE_PARAM = "ws"`). It composes with other query parameters (`/tasks/<id>/diff?file=a.ts&ws=…`). The one exception is the PR body `tk pr create` writes: it goes to the remote, so its stat card link is left bare rather than leak a local path.
 
-Opening such a link makes tk web serve that workspace before the page loads, then shows the requested view — the same repoint as `tk web` or the workspace picker (`POST /api/open`: known-workspaces list, runtime registry row, watchers), and, as always, every open tk web tab follows the switch. The server answers with a `303` to the same URL without `ws`, so a reload never switches again. Because any web page can make a browser request localhost, the switch is guarded:
+Opening such a link makes tk web serve that workspace before the page loads, then shows the requested view — the same repoint as `tk web` or the workspace picker (`POST /api/open`: known-workspaces list, runtime registry row, watchers), and, as always, every open tk web tab follows the switch. The server answers with a `303` to the same URL without `ws` — a plain `/tasks/<id>` link goes to the new app's `/p/<key>/tasks/<id>` (the project key is the registry's `<folder>-<6hex>`), `/` to `/p/<key>`, every other page to the same path under `/legacy/` — so a reload never switches again. Because any web page can make a browser request localhost, the switch is guarded:
 
 - The path must be a real tasks workspace — the check `POST /api/open` applies (a `.tasks` folder at or above it; a subdirectory resolves to its workspace). Anything else gets a `400` page, *Not a tasks workspace*, naming the path and the workspace still served; nothing switches.
 - The switch only happens on a navigation the user started: the browser's `Sec-Fetch-Site` header is `none` (address bar, bookmark, a link opened from the terminal or another app) or `same-origin` (tk web itself). A link followed from another site — or from a browser that does not send the header — gets a confirmation page (*Switch tk web to another workspace?*, never framed) and nothing changes until **Switch workspace** is clicked; **Stay on …** opens the view on the current workspace.

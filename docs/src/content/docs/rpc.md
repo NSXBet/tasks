@@ -23,6 +23,7 @@ The socket is `tkd.sock` in the OS temp directory (`TK_RUNTIME_DIR` relocates th
 
 - `root` is **not** accepted from the client. The server injects the workspace it serves into every request; any client-supplied `root` is ignored. This keeps a browser page from pointing RPC calls at another workspace.
 - Bodies are single JSON objects (not NDJSON lines), capped at 1 MiB (`413` above the cap); malformed JSON is `400`.
+- `x-tk-project: <key>` (optional) names the project the call is for: a workspace key (`<folder-name>-<6hex>`, from the workspace registry (Architecture → Workspace registry) — `tk workspaces` lists them). The server resolves it through the registry, opens that workspace lazily and keeps it for its life. Without the header the server answers for its active workspace (what the legacy page relies on); an unregistered key gets `404 {"error":{"kind":"project_unknown",…}}`. The header, not an envelope field, because `RpcRequest` in `@tasks/rpc` is shared with the socket transports and carries no project.
 - Requests pass the web server's request guard first: `content-type: application/json` is required, the `Host` must name loopback (`localhost`, `127.0.0.1`, `[::1]`) or the address the server was bound to with `--host`, and a browser's `Origin` / `Sec-Fetch-Site` must be same-origin. A refused request gets `403 {"error":{"kind":"forbidden","message":…}}` — an HTTP-level answer, not an RPC envelope and not one of the RPC error kinds. See Architecture → Request guard.
 
 ```sh
@@ -41,6 +42,21 @@ Watch events are served at `GET /api/events?after=<seq>&kinds=a,b` (kinds filter
 The page is read straight from the served workspace's event log (`.tasks/events.jsonl`, the same wire `tk watch` and the daemon tail) — no in-memory buffer. Each event is one log line as a `WatchEvent`, and `seq` is that line's durable log seq: pass the highest `seq` you have seen back as `after` to resume. A page holds at most 512 events (the first 512 after `after`); keep paging while a full page comes back. `kinds` accepts the spec kinds (`task.created`, `task.status`, `task.comment`, …) and the legacy names through the alias table (`issue.status_changed` → `task.status`, etc.). Since nothing is ever evicted, `dropped` is always `0`; it stays in the payload for client compatibility. `workspace` names the log being read: after a `POST /api/open` repoint it changes and seqs belong to the new workspace's log, so a client that sees a different `workspace` restarts from `after=0` (or reconciles with a fresh `issue.list`).
 
 The browser shell gets the same events pushed: `GET /events` (SSE) carries a named `event: task` frame with the `WatchEvent` JSON for every line appended to the served workspace's log, from any writer (CLI, TUI, agents, the web itself). It sits beside the existing unnamed `data: reload` frames (dev shell edits, repoints) and named `event: review` frames (live worktree/branch diff); after a repoint the stream carries only the new workspace's events.
+
+`GET /ws` upgrades to a WebSocket (the new app's live channel). The handshake is a GET the guard does not origin-check, and a socket's messages are readable cross-site, so a browser `Origin` that is not this server's own is refused with `403`. Messages, all JSON:
+
+```jsonc
+// server → client, once on connect: the server's active project
+{ "type": "hello", "project": "tasks-a1b2c3", "projects": ["tasks-a1b2c3"], "seq": 0 }
+// server → client, a task event: one event-log line, tagged with its project
+{ "project": "tasks-a1b2c3", "seq": 7, "type": "task.update", "at": "…", "issueId": "tasks-3", "counts": { … }, "data": { … } }
+// client → server: also watch a registered project the server has not opened yet
+{ "type": "watch", "project": "other-9f8e7d" }
+// server → client: ack ({type:"error", project, message} for an unknown key)
+{ "type": "watching", "project": "other-9f8e7d", "seq": 41 }
+```
+
+Every opened project's tail is published to every socket; the client picks by `project`. `type` is the log line's `type` (`WatchEvent.kind`), `seq` its durable per-project seq. The shape `{project, seq, type, …}` is what a merged cross-project stream (step 1.4) will carry unchanged.
 
 ## Envelope
 

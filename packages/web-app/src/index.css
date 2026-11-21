@@ -1,0 +1,47 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --background: oklch(0.99 0 0);
+  --foreground: oklch(0.2 0.01 270);
+  --muted: oklch(0.96 0.005 270);
+  --muted-foreground: oklch(0.5 0.01 270);
+  --border: oklch(0.91 0.005 270);
+  --ring: oklch(0.6 0.15 275);
+  --primary: oklch(0.58 0.18 277);
+  --primary-foreground: oklch(0.99 0 0);
+  --accent: oklch(0.95 0.01 275);
+  --accent-foreground: oklch(0.25 0.03 275);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: oklch(0.18 0.01 270);
+    --foreground: oklch(0.93 0.005 270);
+    --muted: oklch(0.23 0.01 270);
+    --muted-foreground: oklch(0.7 0.01 270);
+    --border: oklch(0.3 0.01 270);
+    --accent: oklch(0.27 0.02 275);
+    --accent-foreground: oklch(0.95 0.01 275);
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+}
+
+body {
+  @apply bg-background text-foreground antialiased;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+}

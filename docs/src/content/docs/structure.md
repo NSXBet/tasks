@@ -88,7 +88,10 @@ packages/<name>/
 - Purpose: terminal UI. `src/main.tsx` = entry/renderer lifecycle; `src/store.ts` = pure board model + graph algorithms (dependency trees, Tarjan cycles, critical chain, kanban grouping) + the event-log tail; `src/app/` = one file per panel (`task.tsx` task view, `tasklist.tsx` TASKS column (with the review filter; its list logic is `review-filter.ts`), `diff.tsx` review, `artifact.tsx` artifact view, `hunkEdit.tsx` inline edit); `src/review/` = review source, live watch, guarded edits, selection; `src/theme.ts`, `src/format.ts` = styling/format helpers.
 
 **`packages/web`:**
-- Purpose: local web UI. `src/main.ts` = entry (flags, port resolution, daemonize), `src/server.ts` = Bun HTTP server + JSON API + SSE, `src/review.ts` = review/task-view payloads and guarded file I/O, `src/client/review-island.tsx` = the `@pierre/diffs` review island (served as `/assets/review-island.js`), `src/app.html` = single-page shell.
+- Purpose: local web UI. `src/main.ts` = entry (flags, port resolution, daemonize), `src/server.ts` = Bun HTTP server + JSON API + SSE + `/ws` + new-app serving, `src/app.html` = the legacy page (served under `/legacy/`), `src/app-assets.ts` = embedded new-app files (empty stub in source; generated for release builds), `src/review.ts` = review/task-view payloads and guarded file I/O, `src/client/review-island.tsx` = the `@pierre/diffs` review island (served as `/assets/review-island.js`), `src/app.html` = single-page shell.
+
+**`packages/web-app`:**
+- Purpose: the new web app, a Vite + React 19 + TypeScript project built to static files (`dist/`, with assets under `/_app/`). `src/main.tsx` = entry (query client, router, live channel), `src/router.tsx` = TanStack Router code-based route tree, `src/routes/pages.tsx` = pages (placeholders so far), `src/components/shell.tsx` = left bar, `src/components/ui/` = shadcn/ui components (`components.json`), `src/lib/rpc.ts` = the typed `/api/rpc` client (types imported from `@tasks/rpc`), `src/lib/queries.ts` = TanStack Query hooks and key shape, `src/lib/live.ts` = the `/ws` client, `src/lib/project.ts` = `/p/<key>` addressing, `src/store/ui.ts` = Zustand screen state; `test/` = Vitest + Testing Library, `e2e/*.e2e.ts` = Playwright, `scripts/embed.ts` = writes `packages/web/src/app-assets.ts` for release binaries. In dev `vite` proxies `/api`, `/ws`, `/legacy`, `/events` and `/assets` to `tk web` (`TK_WEB_URL`, default `http://localhost:21579`).
 
 **`packages/pi-extention`:**
 - Purpose: register tasks tools/commands/watch widget inside pi and omp hosts. `src/index.ts` = extension factory, `src/inbox.ts` = automatic review inbox, `src/watch-manager.ts` = watch lifecycle + widget state; `skills/` ships agent skills (glob-registered from root `package.json`).
@@ -115,6 +118,7 @@ packages/<name>/
 - `packages/cli/src/tk.ts`: `tk` CLI (shebang `#!/usr/bin/env bun`, bin `tk`).
 - `packages/tui/src/main.tsx`: `tk-tui` TUI entry (bin `tk-tui`).
 - `packages/web/src/main.ts`: `tk web` server entry.
+- `packages/web-app/src/main.tsx`: the new web app's browser entry (served by `tk web` at `/`).
 - `packages/pi-extention/src/index.ts`: pi/omp extension default export (wired in root `package.json` `pi.extensions`/`omp.extensions`).
 
 **Configuration:**

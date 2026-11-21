@@ -25,7 +25,7 @@ describe("tk web server", () => {
     const root = workspace();
     await init(root);
     let stopped = 0;
-    const server = await startWebServer({ root, port: 0, onStopped: () => { stopped++; } });
+    const server = await startWebServer({ appDist: null, root, port: 0, onStopped: () => { stopped++; } });
     try {
       expect(stopped).toBe(0);
       const ack = await fetch(`${server.url}/api/stop`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
@@ -44,7 +44,7 @@ describe("tk web server", () => {
   it("serves the shell and board API over a fresh workspace", async () => {
     const root = workspace();
     await init(root);
-    const server = await startWebServer({ root, port: 0 });
+    const server = await startWebServer({ appDist: null, root, port: 0 });
     try {
       const shell = await fetch(`${server.url}/`);
       expect(shell.status).toBe(200);
@@ -59,7 +59,7 @@ describe("tk web server", () => {
       expect(body).toContain('class="review" href="${esc(diffUrl(issue.id))}" data-nav');
       // Every view has a URL and the sidebar toggles (☰ / `\`).
       expect(body).toContain('id="navToggle"');
-      expect(body).toContain('href="/list"');
+      expect(body).toContain('href="/legacy/list"');
 
       const board = await fetch(`${server.url}/api/board`);
       expect(board.status).toBe(200);
@@ -74,9 +74,9 @@ describe("tk web server", () => {
   it("serves the shell for the task, diff and file deep links (D-01)", async () => {
     const root = workspace();
     await init(root);
-    const server = await startWebServer({ root, port: 0 });
+    const server = await startWebServer({ appDist: null, root, port: 0 });
     try {
-      for (const path of ["/list", "/board", "/graph/", "/insights", "/review", "/list?task=abc", "/tasks/abc", "/tasks/abc/", "/tasks/abc/diff", "/tasks/abc/diff/", "/tasks/abc/file"]) {
+      for (const path of ["/list", "/board", "/graph/", "/insights", "/review", "/list?task=abc", "/tasks/abc", "/tasks/abc/", "/tasks/abc/diff", "/tasks/abc/diff/", "/tasks/abc/file", "/legacy/", "/legacy/list", "/legacy/review", "/legacy/tasks/abc", "/legacy/tasks/abc/diff"]) {
         const res = await fetch(`${server.url}${path}`);
         expect(res.status, path).toBe(200);
         expect(res.headers.get("content-type"), path).toContain("text/html");
@@ -97,7 +97,7 @@ describe("tk web server", () => {
   it("serves the review island in the shell and as a bundle", async () => {
     const root = workspace();
     await init(root);
-    const server = await startWebServer({ root, port: 0 });
+    const server = await startWebServer({ appDist: null, root, port: 0 });
     try {
       const shell = await fetch(`${server.url}/`);
       expect(shell.status).toBe(200);
@@ -126,7 +126,7 @@ describe("tk web server", () => {
   it("creates an issue through the API and reads it back on the board", async () => {
     const root = workspace();
     await init(root);
-    const server = await startWebServer({ root, port: 0 });
+    const server = await startWebServer({ appDist: null, root, port: 0 });
     try {
       const created = await fetch(`${server.url}/api/issue`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "web-created", priority: 1 }) });
       expect(created.status).toBe(200);
@@ -145,7 +145,7 @@ describe("tk web server", () => {
   it("updates status and title on an existing issue through the mutation route", async () => {
     const root = workspace();
     await init(root);
-    const server = await startWebServer({ root, port: 0 });
+    const server = await startWebServer({ appDist: null, root, port: 0 });
     try {
       const created = await fetch(`${server.url}/api/issue`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "mutable" }) });
       const { id } = (await created.json()) as { readonly id: string };
@@ -166,7 +166,7 @@ describe("tk web server", () => {
   it("answers 404 JSON for unknown routes", async () => {
     const root = workspace();
     await init(root);
-    const server = await startWebServer({ root, port: 0 });
+    const server = await startWebServer({ appDist: null, root, port: 0 });
     try {
       const missing = await fetch(`${server.url}/api/nope`);
       expect(missing.status).toBe(404);
@@ -180,10 +180,10 @@ describe("tk web server", () => {
   it("refuses the port another tk web server already serves", async () => {
     const root = workspace();
     await init(root);
-    const first = await startWebServer({ root, port: 0 });
+    const first = await startWebServer({ appDist: null, root, port: 0 });
     try {
       const busyPort = Number(new URL(first.url).port);
-      await expect(startWebServer({ root, port: busyPort })).rejects.toThrow(PortBusyError);
+      await expect(startWebServer({ appDist: null, root, port: busyPort })).rejects.toThrow(PortBusyError);
     } finally {
       await first.close();
     }
@@ -194,7 +194,7 @@ describe("tk web server", () => {
     await init(root);
     const squatter = Bun.serve({ port: 0, fetch: () => new Response("not tk") });
     try {
-      await expect(startWebServer({ root, port: squatter.port })).rejects.toThrow(PortBusyError);
+      await expect(startWebServer({ appDist: null, root, port: squatter.port })).rejects.toThrow(PortBusyError);
     } finally {
       squatter.stop(true);
     }
@@ -203,7 +203,7 @@ describe("tk web server", () => {
   it("serves POST /api/rpc with the server-injected root", async () => {
     const root = workspace();
     await init(root);
-    const server = await startWebServer({ root, port: 0 });
+    const server = await startWebServer({ appDist: null, root, port: 0 });
     try {
       const rpc = async (body: unknown): Promise<{ status: number; body: unknown }> => {
         const response = await fetch(`${server.url}/api/rpc`, {
@@ -248,7 +248,7 @@ describe("tk web server", () => {
   it("serves GET /api/events from the workspace log, including the server's own RPC writes", async () => {
     const root = workspace();
     await init(root);
-    const server = await startWebServer({ root, port: 0 });
+    const server = await startWebServer({ appDist: null, root, port: 0 });
     try {
       const created = await fetch(`${server.url}/api/rpc`, {
         method: "POST", headers: { "content-type": "application/json" },
@@ -280,7 +280,7 @@ describe("tk web server", () => {
     await init(first);
     const second = workspace();
     await init(second);
-    const server = await startWebServer({ root: first, port: 0 });
+    const server = await startWebServer({ appDist: null, root: first, port: 0 });
     try {
       const status = (await (await fetch(`${server.url}/api/status`)).json()) as { readonly workspace: string; readonly workspaces: readonly string[] };
       expect(status.workspace).toBe(first);
@@ -323,7 +323,7 @@ describe("tk web server", () => {
   it("a review link (?review=a,b,c) serves the task view shell and survives the ?ws= redirect", async () => {
     const root = workspace();
     await init(root);
-    const server = await startWebServer({ root, port: 0 });
+    const server = await startWebServer({ appDist: null, root, port: 0 });
     try {
       const link = reviewLink(["tk-1", "tk-2", "tk-3"], server.url, root)!;
       expect(link).toBe(`${server.url}/tasks/tk-1?review=tk-1,tk-2,tk-3&ws=${root}`);
@@ -331,7 +331,8 @@ describe("tk web server", () => {
       const opened = await fetch(link, { redirect: "manual", headers: { "sec-fetch-site": "none" } });
       expect(opened.status).toBe(303);
       const location = opened.headers.get("location")!;
-      expect(location).toBe("/tasks/tk-1?review=tk-1%2Ctk-2%2Ctk-3");
+      // Without a built new app the link lands on the old page under /legacy/ (with one it lands on /p/<key>/tasks/tk-1, see webapp.test.ts).
+      expect(location).toBe("/legacy/tasks/tk-1?review=tk-1%2Ctk-2%2Ctk-3");
       expect(parseReviewParam(new URL(location, server.url).searchParams.get(REVIEW_PARAM))).toEqual(["tk-1", "tk-2", "tk-3"]);
       // The page it lands on is the ordinary shell, which reads the list into state.reviewFilter.
       const shell = await fetch(`${server.url}${location}`);
@@ -395,14 +396,14 @@ describe("tk web server", () => {
     await init(first);
     const second = workspace();
     await init(second);
-    const server = await startWebServer({ root: first, port: 0 });
+    const server = await startWebServer({ appDist: null, root: first, port: 0 });
     const served = async (): Promise<string> => ((await (await fetch(`${server.url}/api/status`)).json()) as { readonly workspace: string }).workspace;
     try {
       // A link opened from the terminal / address bar: Sec-Fetch-Site none. Extra query params ride through.
       const link = `${server.url}/tasks/tk-1/diff?file=a.ts&ws=${encodeURIComponent(second)}&tasks=tk-1,tk-2`;
       const opened = await fetch(link, { redirect: "manual", headers: { "sec-fetch-site": "none" } });
       expect(opened.status).toBe(303);
-      expect(opened.headers.get("location")).toBe("/tasks/tk-1/diff?file=a.ts&tasks=tk-1%2Ctk-2");
+      expect(opened.headers.get("location")).toBe("/legacy/tasks/tk-1/diff?file=a.ts&tasks=tk-1%2Ctk-2");
       expect(await served()).toBe(second);
       // The bookkeeping /api/open does: known list and the registry row follow the switch.
       expect(((await (await fetch(`${server.url}/api/status`)).json()) as { readonly workspaces: readonly string[] }).workspaces).toEqual([second, first]);
@@ -411,23 +412,26 @@ describe("tk web server", () => {
       // Same-origin navigation (the UI itself) switches too; the active workspace is a plain redirect.
       const back = await fetch(`${server.url}/list?ws=${encodeURIComponent(first)}`, { redirect: "manual", headers: { "sec-fetch-site": "same-origin" } });
       expect(back.status).toBe(303);
-      expect(back.headers.get("location")).toBe("/list");
+      expect(back.headers.get("location")).toBe("/legacy/list");
       expect(await served()).toBe(first);
       const noop = await fetch(`${server.url}/tasks/tk-1?ws=${encodeURIComponent(first)}`, { redirect: "manual" });
       expect(noop.status).toBe(303);
-      expect(noop.headers.get("location")).toBe("/tasks/tk-1");
+      expect(noop.headers.get("location")).toBe("/legacy/tasks/tk-1");
 
       // Links without the parameter work as before: the shell, no switch.
       const plain = await fetch(`${server.url}/tasks/tk-1`, { redirect: "manual" });
-      expect(plain.status).toBe(200);
-      expect(await plain.text()).toContain("<!doctype html");
+      expect(plain.status).toBe(303);
+      expect(plain.headers.get("location")).toBe("/legacy/tasks/tk-1");
+      const legacyShell = await fetch(`${server.url}/legacy/tasks/tk-1`, { redirect: "manual" });
+      expect(legacyShell.status).toBe(200);
+      expect(await legacyShell.text()).toContain("<!doctype html");
       // /tasks/:id/file?path= is a file, never a workspace.
-      expect((await fetch(`${server.url}/tasks/tk-1/file?path=${encodeURIComponent(second)}`, { redirect: "manual", headers: { "sec-fetch-site": "none" } })).status).toBe(200);
+      expect((await fetch(`${server.url}/legacy/tasks/tk-1/file?path=${encodeURIComponent(second)}`, { redirect: "manual", headers: { "sec-fetch-site": "none" } })).status).toBe(200);
       expect(await served()).toBe(first);
       // The legacy view deep link `/?path=<workspace>` goes through the same guarded path.
       const legacy = await fetch(`${server.url}/board?path=${encodeURIComponent(second)}`, { redirect: "manual", headers: { "sec-fetch-site": "none" } });
       expect(legacy.status).toBe(303);
-      expect(legacy.headers.get("location")).toBe("/board");
+      expect(legacy.headers.get("location")).toBe("/legacy/board");
       expect(await served()).toBe(second);
     } finally {
       await server.close();
@@ -441,7 +445,7 @@ describe("tk web server", () => {
     await init(second);
     const plainDir = mkdtempSync(join(tmpdir(), "tk-web-plain-"));
     workspaces.push(plainDir);
-    const server = await startWebServer({ root: first, port: 0 });
+    const server = await startWebServer({ appDist: null, root: first, port: 0 });
     const served = async (): Promise<string> => ((await (await fetch(`${server.url}/api/status`)).json()) as { readonly workspace: string }).workspace;
     try {
       const rejected = await fetch(`${server.url}/tasks/tk-1?ws=${encodeURIComponent(plainDir)}`, { redirect: "manual", headers: { "sec-fetch-site": "none" } });
@@ -464,7 +468,7 @@ describe("tk web server", () => {
         expect(asked.headers.get("x-frame-options")).toBe("DENY");
         const body = await asked.text();
         expect(body).toContain("Switch tk web to another workspace?");
-        expect(body).toContain('href="/tasks/tk-1"');
+        expect(body).toContain('href="/legacy/tasks/tk-1"');
         // Nothing changed until the user clicks.
         expect(await served()).toBe(first);
       }
@@ -478,7 +482,7 @@ describe("review comment lifecycle endpoints", () => {
   it("creates file and evidence comments, resolves, and sends one batch", async () => {
     const root = workspace();
     await init(root);
-    const server = await startWebServer({ root, port: 0 });
+    const server = await startWebServer({ appDist: null, root, port: 0 });
     try {
       const post = async (path: string, body: unknown): Promise<any> => (await fetch(`${server.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
       const made = await post("/api/issue", { title: "reviewed" });
@@ -520,7 +524,7 @@ describe("review comment lifecycle endpoints", () => {
   it("sends every open comment as one batch from the island's send-to-agent button (08-03)", async () => {
     const root = workspace();
     await init(root);
-    const server = await startWebServer({ root, port: 0 });
+    const server = await startWebServer({ appDist: null, root, port: 0 });
     try {
       const post = async (path: string, body: unknown): Promise<any> => (await fetch(`${server.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
       const made = await post("/api/issue", { title: "batch send" });
@@ -570,7 +574,7 @@ describe("artifact view endpoints (05-03)", () => {
     tk(repo, "init", "--prefix", "tk", "--json");
     const { id } = JSON.parse(tk(repo, "create", "artifact task", "--json")) as { id: string };
     const work = JSON.parse(tk(repo, "work", id, "--json")) as { path: string };
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       const fileUrl = (path: string): string => `${server.url}/api/review/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`;
       const ok = await fetch(fileUrl("src/a.ts"));

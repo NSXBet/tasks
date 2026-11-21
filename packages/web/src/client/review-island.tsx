@@ -547,9 +547,9 @@ const Crumbs = ({ issueId, leaf, onBack, onList }: { readonly issueId: string; r
   };
   return (
     <nav className="crumbs" aria-label="breadcrumb">
-      <a href="/list" id="listBack" onClick={inPlace(onList)}>tasks</a>
+      <a href="/legacy/list" id="listBack" onClick={inPlace(onList)}>tasks</a>
       <span className="sep">›</span>
-      <a className="mono" href={`/tasks/${encodeURIComponent(issueId)}`} id="diffBack" onClick={inPlace(onBack)}>{issueId}</a>
+      <a className="mono" href={`/legacy/tasks/${encodeURIComponent(issueId)}`} id="diffBack" onClick={inPlace(onBack)}>{issueId}</a>
       <span className="sep">›</span>
       <span className="here">{leaf}</span>
     </nav>

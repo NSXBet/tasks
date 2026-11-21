@@ -34,7 +34,7 @@ function tk<T>(directory: string, args: readonly string[]): T {
   return JSON.parse(new TextDecoder().decode(result.stdout)) as T;
 }
 const initWorkspace = (): string => { const root = workspace(); tk(root, ["init", "--prefix", "tk"]); return root; };
-const start = async (root: string): Promise<WebServer> => { const server = await startWebServer({ root, port: 0 }); servers.push(server); return server; };
+const start = async (root: string): Promise<WebServer> => { const server = await startWebServer({ appDist: null, root, port: 0 }); servers.push(server); return server; };
 interface LogLine { readonly seq: number; readonly type: string; readonly task?: string; readonly data: Record<string, unknown> }
 const logLines = (root: string): LogLine[] =>
   readFileSync(join(root, ".tasks", "events.jsonl"), "utf8").split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as LogLine);

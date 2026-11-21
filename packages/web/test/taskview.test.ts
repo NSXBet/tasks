@@ -74,7 +74,7 @@ const post = (url: string, body: unknown): Promise<Response> =>
 describe("GET /api/review/:id/taskview (09-06)", () => {
   it("changes tree reads the worktree; a resolved thread clears the review dot; a branchless task is empty, not 500", async () => {
     const { repo, id, bare } = fixture();
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       const view = await (await fetch(`${server.url}/api/review/${id}/taskview`)).json() as TaskView;
       expect(view.stats[0]?.path).toBe("src/a.ts");
@@ -106,7 +106,7 @@ describe("GET /api/review/:id/taskview (09-06)", () => {
     tk(repo, ["attach", id, "--evidence", shot, "--kind", "before"]);
     const shown = tk<{ attachments: { id?: string; kind?: string }[] }[]>(repo, ["show", id]);
     const evidenceId = shown[0]!.attachments.find((a) => a.kind === "evidence")!.id!;
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       expect((await post(`${server.url}/api/review/${id}/threads`, { evidenceId, body: "this is the 500" })).status).toBe(200);
       const view = await (await fetch(`${server.url}/api/review/${id}/taskview`)).json() as TaskView;
@@ -127,7 +127,7 @@ describe("GET /api/review/:id/taskview (09-06)", () => {
     }
 
     tk(repo, ["finish", id, "--session", "s1"]);
-    const again = await startWebServer({ root: repo, port: 0 });
+    const again = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       const view = await (await fetch(`${again.url}/api/review/${id}/taskview`)).json() as TaskView;
       expect(view.sessions[0]?.label).toContain("session s1");
@@ -139,7 +139,7 @@ describe("GET /api/review/:id/taskview (09-06)", () => {
 
   it("the served shell carries the tabbed rail and the ready-to-review palette guard", async () => {
     const { repo } = fixture();
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       const html = await (await fetch(`${server.url}/tasks/abc`)).text();
       // The rail's tabs are rendered from RAIL_TABS (exact mock labels); state.railTab defaults to CHANGES.
@@ -160,7 +160,7 @@ describe("GET /api/review/:id/taskview (09-06)", () => {
 describe("diff modal + evidence out of the diff flow (09-07, R74)", () => {
   it("the island bundle builds with the modal frame and the evidence composer; the diff flow renders no evidence", async () => {
     const { repo } = fixture();
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       const res = await fetch(`${server.url}/assets/review-island.js`);
       expect(res.status).toBe(200);
@@ -187,7 +187,7 @@ describe("diff modal + evidence out of the diff flow (09-07, R74)", () => {
     writeFileSync(mock, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" onload="window.${marker}=1"><script>window.${marker}=2</script><rect width="10" height="10"/></svg>`);
     tk(repo, ["attach", id, "--evidence", mock]);
     const evidenceId = tk<{ attachments: { id?: string; kind?: string }[] }[]>(repo, ["show", id])[0]!.attachments.find((a) => a.kind === "evidence")!.id!;
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       // The review and task-view payloads carry id + name + mime only: the client has no markup to inline.
       const reviewText = await (await fetch(`${server.url}/api/review/${id}`)).text();
@@ -236,7 +236,7 @@ describe("diff modal + evidence out of the diff flow (09-07, R74)", () => {
     writeFileSync(shot, png());
     tk(repo, ["attach", id, "--evidence", shot]);
     const evidenceId = tk<{ attachments: { id?: string; kind?: string }[] }[]>(repo, ["show", id])[0]!.attachments.find((a) => a.kind === "evidence")!.id!;
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       const payload = await (await fetch(`${server.url}/api/review/${id}`)).json() as { evidence: unknown };
       expect(payload.evidence).toEqual([{ id: evidenceId, name: "shot.png", mime: "image/png", kind: null }]);
@@ -288,7 +288,7 @@ describe("artifact view: docs as documents, evidence as an artifact (09-08)", ()
     const { repo, id, worktree } = fixture();
     Bun.spawnSync(["mkdir", "-p", join(worktree, "docs")]);
     writeFileSync(join(worktree, "docs", "task.md"), "# Plan\n\nstep one\nstep two\n");
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       const doc = await fetch(`${server.url}/api/review/${id}/file?path=docs%2Ftask.md&render=doc`);
       expect(doc.status).toBe(200);
@@ -312,7 +312,7 @@ describe("artifact view: docs as documents, evidence as an artifact (09-08)", ()
 
   it("/tasks/:id/file?evidence= serves the shell; the island bundle carries DOC/EVIDENCE modes", async () => {
     const { repo } = fixture();
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       const res = await fetch(`${server.url}/tasks/abc/file?evidence=ev-abcdef`);
       expect(res.status).toBe(200);
@@ -341,7 +341,7 @@ describe("short worktree label + TASKS column (09-11)", () => {
 
   it("taskview workspace carries worktreeLabel (.worktrees/<repo>-<id>); worktree stays absolute; branchless is null", async () => {
     const { repo, id, bare, worktree } = fixture();
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       const view = await (await fetch(`${server.url}/api/review/${id}/taskview`)).json() as TaskView;
       expect(view.workspace.worktreeLabel).toMatch(new RegExp(`^\\.worktrees/[^/]+-${id}$`));
@@ -356,7 +356,7 @@ describe("short worktree label + TASKS column (09-11)", () => {
 
   it("the served shell carries the TASKS column, its highlight, the [ / ] keys and the short chip label", async () => {
     const { repo } = fixture();
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       const html = await (await fetch(`${server.url}/tasks/abc`)).text();
       expect(html).toContain('<nav class="ttasks" aria-label="tasks">');
@@ -418,7 +418,7 @@ describe("WORKSPC actions (11-05)", () => {
   it("POST commit commits tracked changes only, clears dirty; empty message and no worktree refuse", async () => {
     const { repo, id, bare, worktree } = prFixture();
     writeFileSync(join(worktree, "loose.txt"), "untracked\n");
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       const before = await (await fetch(`${server.url}/api/review/${id}/taskview`)).json() as TaskView & { workspace: { pr: unknown } };
       expect(before.workspace.pr).toBeNull();
@@ -449,7 +449,7 @@ describe("WORKSPC actions (11-05)", () => {
 
   it("a clean worktree commit yields dirty 0", async () => {
     const { repo, id, worktree } = prFixture();
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       expect((await post(`${server.url}/api/review/${id}/commit`, { message: "web: commit" })).status).toBe(200);
       expect(gitOut(worktree, "log", "-1", "--format=%s")).toBe("web: commit");
@@ -463,7 +463,7 @@ describe("WORKSPC actions (11-05)", () => {
   it("POST pr creates once through the fake gh, then refreshes; workspace.pr mirrors it; a missing gh is a 400", async () => {
     const { repo, id, gh, log } = prFixture();
     process.env["TK_GH"] = gh;
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       const first = await post(`${server.url}/api/review/${id}/pr`, {});
       expect(first.status).toBe(200);
@@ -486,7 +486,7 @@ describe("WORKSPC actions (11-05)", () => {
 
   it("the served shell carries the WORKSPC buttons and inline message input, and no prompt()", async () => {
     const { repo } = fixture();
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       const html = await (await fetch(`${server.url}/tasks/abc`)).text();
       expect(html).toContain('data-ws-act="commit"');
@@ -503,7 +503,7 @@ describe("WORKSPC actions (11-05)", () => {
 describe("review filter + main-column tabs (R79–R88, R92)", () => {
   it("a task without evidence has an empty evidence list in the taskview payload", async () => {
     const { repo, bare } = fixture();
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       const view = await (await fetch(`${server.url}/api/review/${bare}/taskview`)).json() as TaskView;
       expect(view.evidence).toEqual([]);
@@ -514,7 +514,7 @@ describe("review filter + main-column tabs (R79–R88, R92)", () => {
 
   it("the served shell carries the filter, the three tabs with their URL state, the verdict and the keys", async () => {
     const { repo } = fixture();
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       const res = await fetch(`${server.url}/tasks/abc?review=abc,def&tab=diff`);
       expect(res.status).toBe(200);
@@ -540,7 +540,7 @@ describe("review filter + main-column tabs (R79–R88, R92)", () => {
   it("a verdict is the existing status write: POST /api/issue/:id {status} moves ready-to-review to approved / rejected", async () => {
     const { repo, id } = fixture();
     tk(repo, ["finish", id, "--session", "s1"]);
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     try {
       const status = async (): Promise<string | undefined> =>
         ((await (await fetch(`${server.url}/api/board`)).json()) as { issues: { id: string; status: string }[] }).issues.find((issue) => issue.id === id)?.status;

@@ -1,2 +1,4 @@
 [test]
 preload = ["./test-setup.ts"]
+# packages/web-app tests run under Vitest (jsdom) and Playwright, not bun:test.
+pathIgnorePatterns = ["packages/web-app/**"]

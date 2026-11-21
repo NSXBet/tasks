@@ -47,7 +47,7 @@ describe("web edit + comment loop (SC3)", () => {
   it("base reads are byte-exact; edits land in the worktree and the TUI diff; comments land in the store", async () => {
     const { repo, id, bare, worktree, base } = fixture();
     appendFileSync(join(worktree, "src", "new.ts"), "export const n = 0;\n");
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     const api = `${server.url}/api/review`;
     const fileUrl = (task: string, path: string, side?: string) => `${api}/${encodeURIComponent(task)}/file?path=${encodeURIComponent(path)}${side === undefined ? "" : `&side=${side}`}`;
     let closed = false;

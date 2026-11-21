@@ -88,7 +88,7 @@ const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve,
 describe("tk web live review", () => {
   it("worktree edit pushes a review frame and the payload carries the uncommitted edit", async () => {
     const { repo, id, worktree, base } = repoWithWorktree();
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     const events = await openEvents(server.url);
     try {
       await settle();
@@ -108,7 +108,7 @@ describe("tk web live review", () => {
 
   it("an untracked new file (never git-added) lands in the patch, changes and minimap live (tasks-n5xi)", async () => {
     const { repo, id, worktree } = repoWithWorktree();
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     const events = await openEvents(server.url);
     try {
       await settle();
@@ -134,7 +134,7 @@ describe("tk web live review", () => {
 
   it("worktree commit pushes a branch frame", async () => {
     const { repo, id, worktree } = repoWithWorktree();
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     const events = await openEvents(server.url);
     try {
       await settle();
@@ -152,7 +152,7 @@ describe("tk web live review", () => {
 
   it("a closed /events client does not break later broadcasts", async () => {
     const { repo, id, worktree } = repoWithWorktree();
-    const server = await startWebServer({ root: repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     const stale = await openEvents(server.url);
     await stale.close();
     const events = await openEvents(server.url);
@@ -172,7 +172,7 @@ describe("tk web live review", () => {
   it("review routes follow a repoint to the active workspace", async () => {
     const first = repoWithWorktree();
     const second = repoWithWorktree();
-    const server = await startWebServer({ root: first.repo, port: 0 });
+    const server = await startWebServer({ appDist: null, root: first.repo, port: 0 });
     try {
       const opened = await fetch(`${server.url}/api/open`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: second.repo }) });
       expect(opened.status).toBe(200);

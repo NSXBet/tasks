@@ -617,12 +617,12 @@
   <div class="app">
     <aside class="sidebar">
       <div class="label">Views</div>
-      <a class="navitem" data-view="list" href="/list"><span class="ico">≡</span><span class="name">List</span><span class="count" data-count="list"></span></a>
-      <a class="navitem" data-view="board" href="/board"><span class="ico">▦</span><span class="name">Board</span><span class="count" data-count="board"></span></a>
-      <a class="navitem" data-view="graph" href="/graph"><span class="ico">⟐</span><span class="name">Graph</span><span class="count" data-count="graph"></span></a>
-      <a class="navitem" data-view="insights" href="/insights"><span class="ico">◎</span><span class="name">Insights</span><span class="count"></span></a>
+      <a class="navitem" data-view="list" href="/legacy/list"><span class="ico">≡</span><span class="name">List</span><span class="count" data-count="list"></span></a>
+      <a class="navitem" data-view="board" href="/legacy/board"><span class="ico">▦</span><span class="name">Board</span><span class="count" data-count="board"></span></a>
+      <a class="navitem" data-view="graph" href="/legacy/graph"><span class="ico">⟐</span><span class="name">Graph</span><span class="count" data-count="graph"></span></a>
+      <a class="navitem" data-view="insights" href="/legacy/insights"><span class="ico">◎</span><span class="name">Insights</span><span class="count"></span></a>
       <div class="label">Review</div>
-      <a class="navitem" data-view="review" href="/review"><span class="ico">±</span><span class="name">Review</span><span class="count" data-count="review"></span></a>
+      <a class="navitem" data-view="review" href="/legacy/review"><span class="ico">±</span><span class="name">Review</span><span class="count" data-count="review"></span></a>
       <div class="spacer"></div>
       <div class="actor">actor <b id="actorName">—</b></div>
     </aside>
@@ -996,15 +996,18 @@
   /** `review=a,b,c` while a bundle is on (same encoding as `formatReviewParam` in @tasks/domain), else "". */
   const reviewParam = () => state.reviewFilter === null ? "" : `review=${state.reviewFilter.map((id) => encodeURIComponent(id)).join(",")}`;
   /** A task URL with its own query parts plus the review bundle, so the filter survives in-app navigation. */
+  // This page is served under /legacy/ (the new app owns /): every page URL it builds or parses carries the prefix; API, SSE and asset paths stay absolute.
+  const BASE = "/legacy";
+  const routePath = () => location.pathname.startsWith(BASE) ? location.pathname.slice(BASE.length) || "/" : location.pathname;
   const withQuery = (path, parts) => { const q = [...parts, reviewParam()].filter((part) => part !== "").join("&"); return q === "" ? path : `${path}?${q}`; };
   /** The task view; `tab` is a main-column tab (evidence is the default and stays out of the URL), `evId` the Evidence tab's image. */
-  const taskUrl = (id, tab, evId) => withQuery(`/tasks/${encodeURIComponent(id)}`, [tab && tab !== "evidence" ? `tab=${tab}` : "", evId ? `evidence=${encodeURIComponent(evId)}` : ""]);
-  const diffUrl = (id, file) => withQuery(`/tasks/${encodeURIComponent(id)}/diff`, [file ? `file=${encodeURIComponent(file)}` : ""]);
+  const taskUrl = (id, tab, evId) => withQuery(`${BASE}/tasks/${encodeURIComponent(id)}`, [tab && tab !== "evidence" ? `tab=${tab}` : "", evId ? `evidence=${encodeURIComponent(evId)}` : ""]);
+  const diffUrl = (id, file) => withQuery(`${BASE}/tasks/${encodeURIComponent(id)}/diff`, [file ? `file=${encodeURIComponent(file)}` : ""]);
   /** `tasks › <id> › <leaf>`: the list and the task view are links; the leaf is where you are. */
-  const crumbsHtml = (id, leaf) => `<nav class="crumbs" aria-label="breadcrumb"><a href="/list" data-nav>tasks</a>${id
+  const crumbsHtml = (id, leaf) => `<nav class="crumbs" aria-label="breadcrumb"><a href="${BASE}/list" data-nav>tasks</a>${id
     ? `<span class="sep">›</span><a class="mono" href="${esc(taskUrl(id))}" data-nav>${esc(id)}</a>` : ""}<span class="sep">›</span><span class="here">${esc(leaf)}</span></nav>`;
-  const fileUrl = (id, path) => withQuery(`/tasks/${encodeURIComponent(id)}/file`, [`path=${encodeURIComponent(path)}`]);
-  const evidenceUrl = (id, evId) => withQuery(`/tasks/${encodeURIComponent(id)}/file`, [`evidence=${encodeURIComponent(evId)}`]);
+  const fileUrl = (id, path) => withQuery(`${BASE}/tasks/${encodeURIComponent(id)}/file`, [`path=${encodeURIComponent(path)}`]);
+  const evidenceUrl = (id, evId) => withQuery(`${BASE}/tasks/${encodeURIComponent(id)}/file`, [`evidence=${encodeURIComponent(evId)}`]);
   /**
    * The task-view payload per issue id (`GET /api/review/:id/taskview`, 09-06):
    * changes, minimap, artifacts, sessions, workspace, comments. Fetched on
@@ -1609,9 +1612,9 @@
     const params = new URLSearchParams(location.search);
     const task = params.get("task");
     const review = reviewFromParams(params);
-    const v = /^\/(list|board|graph|insights|review)\/?$/.exec(location.pathname);
+    const v = /^\/(list|board|graph|insights|review)\/?$/.exec(routePath());
     if (v) return { view: null, top: v[1], task, id: null, file: null, path: null, evidence: null, tab: null, review };
-    const m = /^\/tasks\/([^/]+)(?:\/(diff|file))?\/?$/.exec(location.pathname);
+    const m = /^\/tasks\/([^/]+)(?:\/(diff|file))?\/?$/.exec(routePath());
     if (!m) return { view: null, top: null, task, id: null, file: null, path: null, evidence: null, tab: null, review };
     let id = m[1]; try { id = decodeURIComponent(m[1]); } catch { /* keep raw */ }
     const view = m[2] === "diff" ? "review" : m[2] === "file" ? "file" : "task";
@@ -1725,7 +1728,7 @@
       const target = pool.find((i) => i.id === state.selected) ?? pool[0];
       if (target) { navigate(diffUrl(target.id)); return; }
     }
-    const url = "/" + view;
+    const url = `${BASE}/${view}`;
     if (location.pathname + location.search !== url) history.pushState({ view }, "", url);
     else history.replaceState({ view }, "", url);
     state.route = null;

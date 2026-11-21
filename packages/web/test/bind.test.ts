@@ -115,7 +115,7 @@ describe.skipIf(lan === undefined)("--host: opt-in LAN access", () => {
 describe("bind errors", () => {
   it("an address this machine does not have is reported as such, not as a busy port", async () => {
     // TEST-NET-1 (RFC 5737): never assigned to a real interface.
-    await expect(startWebServer({ root: workspace(), port: 0, host: "192.0.2.1" })).rejects.toThrow(/cannot listen on 192\.0\.2\.1/);
+    await expect(startWebServer({ appDist: null, root: workspace(), port: 0, host: "192.0.2.1" })).rejects.toThrow(/cannot listen on 192\.0\.2\.1/);
   });
 });
 
