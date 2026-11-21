@@ -18,9 +18,10 @@ import {
   formatLeaseList, formatFinish, formatChanges, formatPr, formatReviewComments, formatReviewSend, formatReviewStatus,
   HUMAN_HELP, INIT_HELP, LINT_SECTIONS, PRIME, QUICKSTART, SWITCH_BACKEND_HELP, VERSION, cyan, dim, duration, formatError, formatMarkdown, green, issueWire, output, rasterizeSvgImages, treeNodeWire,
 } from "./presentation.js";
-import { withEventLog, resolveChanges, changesWire, prCreate, prSync, prShow, prClose, prMerge, PR_MERGE_METHODS, attachEvidenceUow, attachPathUow, detachBlobUow, deriveChangeset, pruneIssueWorktree, evidenceReadUow, finishIssueUow, freezeChangesetUow, readChangesetBase, readChangesetSnapshot, reviewComments, reviewCommentListUow, reviewCommentSendUow, reviewCommentSetStatusUow, inboxEntries, markInboxArchived, markInboxRead, openSurfaceStore, probeWebServer, readActivity, readInboxMarkers, readRuntimeRegistry, resolveWebBase, resolveWebPort, unregisterRuntime, WEB_DEFAULT_PORT, type ActivityRow, type BlobContent, type BlobSource, type InboxEntry, type RuntimeRow, acquirePolling, clampTtl, LeaseBusyError, LeaseStateError, readLeases, releaseLeaseFile, renewLeaseFile, waitDeadline, getOrThrow, type LeaseRequest, type LeaseRow } from "@tasks/surface";
+import { withEventLog, resolveChanges, changesWire, prCreate, prSync, prShow, prClose, prMerge, PR_MERGE_METHODS, attachEvidenceUow, attachPathUow, detachBlobUow, deriveChangeset, pruneIssueWorktree, evidenceReadUow, finishIssueUow, freezeChangesetUow, readChangesetBase, readChangesetSnapshot, reviewComments, reviewCommentListUow, reviewCommentSendUow, reviewCommentSetStatusUow, inboxEntries, markInboxArchived, markInboxRead, openSurfaceStore, probeWebServer, readActivity, readInboxMarkers, readRuntimeRegistry, resolveWebBase, resolveWebPort, unregisterRuntime, WEB_DEFAULT_PORT, type ActivityRow, type BlobContent, type BlobSource, type InboxEntry, type RuntimeRow, acquirePolling, clampTtl, LeaseBusyError, LeaseStateError, readLeases, releaseLeaseFile, renewLeaseFile, waitDeadline, getOrThrow, landOnClose, readLanding, refuseUnlandedClose, type LeaseRequest, type LeaseRow } from "@tasks/surface";
 import { listWorkspaces, pruneWorkspaces, recordWorkspace, resolveWebHost, rootFrom, webBindWarning, webProbeUrl } from "@tasks/surface";
 import { bridgeStdio, cleanStaleSocket, connectDaemon, connectOrSpawn, daemonSocketPath, probeDaemon, RpcCallError, socketAlive, type DaemonStatus } from "@tasks/daemon";
+import { isMergeStrategy, MERGE_STRATEGIES, type MergeStrategy } from "@tasks/git";
 import { buildTree, type TreeOptions } from "./tree.js";
 import { checkGitHooks, installHooks, managedHookNames, runHookCommand, uninstallHooks } from "./hooks.js";
 import { CODEX_EVENTS, installCodexHooks, codexHooksPath, installCursorHooks, cursorHooksTargetPath, removeCodexHooks, removeCursorHooks } from "./hooks-json.js";
@@ -327,6 +328,8 @@ async function runWorktree(args: ParsedArgs, start: string, json: boolean): Prom
   }
   fail(`unknown worktree subcommand: ${sub}; expected create, list, remove, clean, or info`);
 }
+/** Human close-line suffix reporting a landing `tk close` performed first; empty when none. */
+const landSuffix = (issue: Issue): string => { const landing = readLanding(issue); return landing === null ? "" : dim(` — landed on ${landing.baseBranch} (${landing.strategy})`); };
 /** Human close-line suffix reporting what the auto-prune did (LC-02); empty when the task had no worktree. */
 const pruneSuffix = (issue: Issue): string => {
   const record = issue.metadata["worktreePruned"];
@@ -541,7 +544,10 @@ class CommandService {
       return get(uow, id);
     });
   }
-  async mutate(args: ParsedArgs, command: string): Promise<Issue> { const labelOperation = args.positionals[1]; const tuicrLabel = command === "label" && (labelOperation === "add" || labelOperation === "remove"); const id = command === "label" ? (tuicrLabel ? args.positionals[2] : args.positionals[1]) ?? fail("label requires issue id") : await this.selected(args); return transaction(this.database, async (uow) => { const issue = await get(uow, id); if (command === "update" && booleanFlag(args, "claim")) return unwrap(await uow.claimReady(issue.id, this.actor)); let patch: Partial<Issue> = {};
+  async mutate(args: ParsedArgs, command: string): Promise<Issue> { const labelOperation = args.positionals[1]; const tuicrLabel = command === "label" && (labelOperation === "add" || labelOperation === "remove"); const id = command === "label" ? (tuicrLabel ? args.positionals[2] : args.positionals[1]) ?? fail("label requires issue id") : await this.selected(args); return transaction(this.database, async (uow) => { let issue = await get(uow, id);
+    // Closing an approved task lands its branch first (merge.onClose, --no-merge); a refusal throws and rolls the close back, so the task stays approved.
+    if (command === "close" || (command === "set-state" && args.positionals[2] === "closed") || stringFlag(args, "status") === "closed") { const ctx = { root: this.root, tasksDir: join(this.root, ".tasks") }; const strategy = stringFlag(args, "strategy"); if (strategy !== undefined && !isMergeStrategy(strategy)) fail(`invalid --strategy ${strategy}; expected ${MERGE_STRATEGIES.join(" | ")}`); await refuseUnlandedClose(ctx, issue, { force: booleanFlag(args, "force") }); const landed = await landOnClose(uow, ctx, issue, { noMerge: booleanFlag(args, "no-merge"), ...(strategy !== undefined ? { strategy: strategy as MergeStrategy } : {}) }); if (landed !== null) issue = landed.issue; }
+    if (command === "update" && booleanFlag(args, "claim")) return unwrap(await uow.claimReady(issue.id, this.actor)); let patch: Partial<Issue> = {};
     if (["close", "reopen", "set-state"].includes(command)) { const status = command === "close" ? "closed" : command === "reopen" ? "open" : args.positionals[2] ?? fail("set-state requires state"); patch = { status, closedAt: status === "closed" ? new Date() : null, startedAt: status === "in_progress" ? issue.startedAt ?? new Date() : issue.startedAt }; const reason = stringFlag(args, "reason"); if (reason !== undefined) patch = { ...patch, notes: [issue.notes, reason].filter(Boolean).join("\n") }; }
     else if (command === "defer") patch = { deferUntil: parseDate(args.positionals[2] ?? stringFlag(args, "until")) ?? new Date(Date.now() + 86_400_000) }; else if (command === "undefer") patch = { deferUntil: null };
     else if (command === "label") { const label = args.positionals[3] ?? fail("label requires value"); patch = { labels: (tuicrLabel ? args.positionals[1] : args.positionals[2]) === "add" ? [...new Set([...issue.labels, label])] : issue.labels.filter((value) => value !== label) }; }
@@ -806,6 +812,8 @@ class CommandService {
       // Only the base SHA is pinned here; commits/files/diff derive lazily later.
       // An existing recorded base is never rewritten on re-entry.
       if (base !== null && (typeof prior["base"] !== "string" || prior["base"] === "")) changeset["base"] = base;
+      // The local branch tk close lands on later (the pinned base is only a SHA).
+      if (defaultBranch !== null && (typeof prior["baseBranch"] !== "string" || prior["baseBranch"] === "")) changeset["baseBranch"] = defaultBranch.replace(/^origin\//, "");
       const recordedBase = typeof changeset["base"] === "string" && changeset["base"] !== "" ? changeset["base"] : null;
       unwrap(await uow.save(changed(current, { branch: usedBranch, metadata: { ...current.metadata, worktree: path, changeset } })));
       return { id: current.id, recordedBase };
@@ -846,7 +854,7 @@ WORKING WITH ISSUES
   ready [--claim]         List ready (unblocked) issues
   blocked                 List blocked issues
   update <id> [flags]     Update fields (--title --status --branch ...)
-  close <id> [--reason]   Close issue
+  close <id> [--reason] [--no-merge] [--strategy s] [--force]  Close issue (an approved task is landed on its base first, then pruned; a not-approved task whose branch has unmerged commits is refused unless --force)
   reopen <id>             Reopen closed issue
   defer <id> [until]      Defer issue (default: +24h)
   undefer <id>            Restore deferred issue
@@ -1751,7 +1759,7 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
       const handoff = typeof stamped === "string" ? handoffFor(sessionReviewIds(await service.all(), stamped), await webBase(root!), root!) : null;
       if (handoff !== null) wire["handoff"] = handoff;
       value = wire; human = () => formatFinish(issue, view, handoff); }
-    else if (["update", "close", "reopen", "defer", "undefer", "label", "set-state"].includes(command)) { const issue = await service.mutate(args, command); warnUnfrozenChangeset(issue); value = issueWire(issue); const verbs: Readonly<Record<string, string>> = { update: "Updated issue", close: "Closed", reopen: "Reopened", defer: "Deferred", undefer: "Restored", label: "Labels updated on", "set-state": "State changed on" }; human = () => confirmation(verbs[command] ?? "Updated", issue, command === "close" && stringFlag(args, "reason") !== undefined ? `: ${stringFlag(args, "reason")}` : "") + (command === "close" ? pruneSuffix(issue) : ""); }
+    else if (["update", "close", "reopen", "defer", "undefer", "label", "set-state"].includes(command)) { const issue = await service.mutate(args, command); warnUnfrozenChangeset(issue); value = issueWire(issue); const verbs: Readonly<Record<string, string>> = { update: "Updated issue", close: "Closed", reopen: "Reopened", defer: "Deferred", undefer: "Restored", label: "Labels updated on", "set-state": "State changed on" }; human = () => confirmation(verbs[command] ?? "Updated", issue, command === "close" && stringFlag(args, "reason") !== undefined ? `: ${stringFlag(args, "reason")}` : "") + (command === "close" ? landSuffix(issue) + pruneSuffix(issue) : ""); }
     else if (command === "sprint") {
       const sub = args.positionals[1] ?? "list";
       const sprintValue = (sprint: Sprint): Record<string, unknown> => ({ id: sprint.id, name: sprint.name, status: sprint.status, completed_at: sprint.completedAt === null ? null : sprint.completedAt.toISOString(), created_at: sprint.createdAt.toISOString(), updated_at: sprint.updatedAt.toISOString() });

@@ -106,6 +106,20 @@ export const WorktreeConfigSchema = z.object({
 });
 export type WorktreeConfig = z.output<typeof WorktreeConfigSchema>;
 
+/**
+ * `merge` block of `.tasks/config.json` (`tk merge`, `tk close`):
+ * - `strategy`: how `tk/<id>` lands on its base — `rebase` (default; rebase in
+ *   the task worktree, then fast-forward the base), `merge` (`--no-ff` merge
+ *   commit) or `squash` (one commit). `tk merge --strategy` overrides it.
+ * - `onClose`: `tk close` on an approved task lands it first (default `true`);
+ *   `false` restores close-without-merge. `tk close --no-merge` overrides it.
+ */
+export const MergeConfigSchema = z.object({
+  strategy: z.enum(['rebase', 'merge', 'squash']).optional(),
+  onClose: z.boolean().optional(),
+}).strict();
+export type MergeConfig = z.output<typeof MergeConfigSchema>;
+
 /** File is the default backend: git-friendly, no native driver, works with zero configuration. */
 export const DEFAULT_STORAGE: StorageConfig = Object.freeze({ backend: 'file' });
 
@@ -119,6 +133,8 @@ export const WorkspaceConfigSchema = z.object({
   webHost: z.string().min(1).optional(),
   /** Workspace-wide worktree placement and lifecycle (see WorktreeConfigSchema). */
   worktree: WorktreeConfigSchema.optional(),
+  /** How approved work lands (see MergeConfigSchema). */
+  merge: MergeConfigSchema.optional(),
   /** tk-tui's attachment-image cell size (width x height terminal cells); the `tk-tui --image-size WxH` flag overrides it. */
   tuiImage: z.object({ width: z.number().int().min(1), height: z.number().int().min(1) }).strict().optional(),
 }).passthrough();

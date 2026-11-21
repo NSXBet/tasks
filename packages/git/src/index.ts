@@ -5,3 +5,4 @@ export * from "./porcelain.js";
 export * from "./resolver.js";
 export * from "./hooks.js";
 export * from "./prune.js";
+export * from "./merge.js";

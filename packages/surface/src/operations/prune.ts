@@ -9,6 +9,7 @@ import { mainWorktreeRoot, gitCommonDir, pruneClosedWorktree, bunRunner, type Pr
 import { readWorkspaceConfig } from "@tasks/workspace";
 import type { Issue } from "@tasks/domain";
 import type { IssueUnitOfWork } from "@tasks/application";
+import { landedProof } from "./merge.js";
 
 /** Recorded worktree keys written by `tk work`: `metadata.worktree` (path), `issue.branch`, `metadata.changeset.base`. */
 const worktreeKeys = (issue: Issue): { path: string; branch: string; base: string | null } | null => {
@@ -43,6 +44,7 @@ export const pruneIssueWorktree = async (ctx: { readonly root: string; readonly 
       path: recorded.path,
       branch: recorded.branch,
       base: recorded.base,
+      ...(landedProof(issue) !== undefined ? { landed: landedProof(issue)! } : {}),
       ...(config?.worktree?.preEnd !== undefined ? { preEnd: config.worktree.preEnd } : {}),
     }, runner);
   } catch (cause) {

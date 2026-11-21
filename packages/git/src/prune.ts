@@ -46,7 +46,26 @@ export interface PruneInput {
   readonly preEnd?: string;
   /** Report eligibility without removing anything (`tk worktree clean` default). */
   readonly dryRun?: boolean;
+  /** Landing tk itself recorded (`tk merge`): proof of merge when history cannot show it (squash). */
+  readonly landed?: LandedRecord;
 }
+
+/** What `tk merge` recorded: the commit it put on `baseBranch` and the branch tip it landed. */
+export interface LandedRecord {
+  readonly commit: string;
+  readonly branchHead: string;
+  readonly baseBranch: string;
+}
+
+/**
+ * True when tk landed this branch itself: the branch tip is still exactly the
+ * one tk landed and the landed commit is reachable from the base branch.
+ */
+export const gitIsLandedByTk = async (cwd: string, branch: string, landed: LandedRecord, runner: ProcessRunner = bunRunner): Promise<boolean> => {
+  const head = await runner.run(["git", "rev-parse", "--verify", `refs/heads/${branch}`], cwd);
+  if (head.code !== 0 || head.stdout.trim() !== landed.branchHead) return false;
+  return (await runner.run(["git", "merge-base", "--is-ancestor", landed.commit, `refs/heads/${landed.baseBranch}`], cwd)).code === 0;
+};
 
 export interface PruneOutcome {
   /** True when pruning is safe; true in dry-run mode without removing. */
@@ -72,7 +91,8 @@ export const pruneClosedWorktree = async (mainRoot: string, input: PruneInput, r
   if (base === null) return { pruned: false, removedWorktree: false, removedBranch: false, reason: "no pinned base to compare against" };
   // The single merge predicate; a force branch delete below is reachable only
   // after it returned true for this exact branch.
-  const mergeProven = branchPresent && await gitIsMergedToBase(mainRoot, base, branch, runner);
+  const mergeProven = branchPresent && (await gitIsMergedToBase(mainRoot, base, branch, runner)
+    || (input.landed !== undefined && await gitIsLandedByTk(mainRoot, branch, input.landed, runner)));
   if (branchPresent && !mergeProven)
     return { pruned: false, removedWorktree: false, removedBranch: false, reason: `branch ${branch} is not fully merged into ${base}` };
 

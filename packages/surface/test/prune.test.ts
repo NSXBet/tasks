@@ -65,7 +65,7 @@ describe("pruneIssueWorktree on close", () => {
     const created = await surface.create({ title: "dirty close" });
     if (!created.ok) throw created.error;
     await recordWorktree(surface, created.value.id, worktree);
-    const closed = await surface.status(created.value.id, { status: "closed" });
+    const closed = await surface.status(created.value.id, { status: "closed", force: true });
     if (!closed.ok) throw closed.error;
     expect(closed.value.status).toBe("closed");
     const record = closed.value.metadata["worktreePruned"] as { pruned: boolean; reason?: string };

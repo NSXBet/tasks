@@ -63,7 +63,7 @@ tk watch $ID --until "status=approved|rejected"   # 5. agent waits for the verdi
 tk review $ID                                     # 6. reviewer: TUI diff review (web: <web base>/tasks/<id>)
 tk comments send $ID                              #    send open review comments to the agent as one batch
 tk pr create $ID                                  # 7. optional: push tk/<id> and open its one PR via gh
-tk close $ID --reason "…"                         # 8. close — prunes the worktree and branch once merged + clean
+tk close $ID --reason "…"                         # 8. close — lands the approved branch (merge.strategy), then prunes the worktree and branch
 ```
 
 | status | who moves it | how |
@@ -112,7 +112,7 @@ tk ready [--claim]            # List unblocked issues
 tk show <id>                  # PR-shaped record: agent line, review doors (tk review <id> + web /tasks/<id>), comments row
 tk work <id>                  # Claim + create/re-enter the task worktree on tk/<id> (base pinned)
 tk finish <id> --session <sid> [--harness omp|codex|cursor]  # Hand over for review; records agent session + harness
-tk close <id>                 # Close issue (prunes a merged, clean task worktree)
+tk close <id> [--no-merge] [--strategy s] [--force]  # Close issue (an approved task is landed on its base first, then pruned)
 tk update <id> [--branch <name>]  # Update fields; link the issue branch
 tk dep <id> add <target>      # Add dependency
 tk attach <id> <path>        # Attach a file path (--attach-metadata k=v,k2=v2)
@@ -168,6 +168,27 @@ tk worktree clean [--yes]      # prune merged, clean worktrees of closed tasks (
   that tip, or every commit landed patch-equivalent (rebase / cherry-pick merge — `git cherry`
   reports no `+` line). It guards `tk worktree remove <name>` (an unmerged branch is refused with
   the branch and base named; `--force` overrides) and every prune path below.
+- **Landing (part of `tk close`).** Closing an approved task lands its `tk/<id>` on the base branch
+  (the local branch recorded at `tk work`, normally `main`); there is no separate merge command.
+  The strategy comes from `tk close --strategy`, else `merge.strategy` in `.tasks/config.json` (`rebase` default | `merge` =
+  `--no-ff` merge commit | `squash` = one commit titled `<title> (<id>)`):
+  `rebase` rebases the branch inside its worktree and fast-forwards the base; `merge`/`squash` are
+  built in a throwaway worktree. The base is advanced with `merge --ff-only` when it is checked
+  out (refused if that checkout has uncommitted *tracked* changes; untracked files are left alone)
+  or a compare-and-swap `update-ref` when it is not. A dirty task worktree is refused. A conflict
+  aborts (`rebase --abort` / the throwaway tree is discarded) and fails with the conflicted files,
+  so no tree is left half-merged. Local only: no fetch, no push. The result is recorded in
+  `metadata.landed`; after a rebase `metadata.changeset.base` is re-pinned to the base tip the work
+  was rebased onto, so the frozen changeset is exactly that tip..landed tip.
+- **Close order.** For an *approved* task `tk close` lands, then
+  freezes the changeset and prunes. Any refusal or conflict refuses the close (non-zero exit) and
+  the task stays `approved`. `merge.onClose: false` or `tk close --no-merge` skips landing;
+  `tk close --strategy <s>` overrides `merge.strategy`. A task that is **not** approved is refused
+  while its branch has commits not on its base (the same merged predicate as prune: ancestry or
+  patch-equivalence) unless `tk close --force`; with no unmerged commits it closes as before. A branch already merged by hand (or gone)
+  is not landed again. Because tk recorded the landing, prune accepts a squash-landed branch
+  (not an ancestor of the base) as merged while the branch tip is still the one tk landed.
+  Config: `{ "merge": { "strategy": "rebase", "onClose": true } }`.
 - **Auto-prune on close.** `tk close` (and `duplicate`, `supersede`, `todo done`) removes a merged,
   clean worktree and its `tk/<id>` branch and records the outcome in `metadata.worktreePruned`. A
   refusal (unmerged, dirty, stashed) never fails the close; the human line ends in

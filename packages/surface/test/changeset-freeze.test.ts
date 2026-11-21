@@ -65,7 +65,7 @@ describe("freezeChangesetUow (CHG-02)", () => {
     const created = await surface.create({ title: "f" });
     if (!created.ok) throw created.error;
     await worked(surface, created.value.id);
-    const closed = await surface.status(created.value.id, { status: "closed" });
+    const closed = await surface.status(created.value.id, { status: "closed", force: true });
     if (!closed.ok) throw closed.error;
     const frozen = readChangesetSnapshot(closed.value.metadata);
     expect(frozen).not.toBeNull();

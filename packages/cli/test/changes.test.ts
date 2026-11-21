@@ -78,7 +78,7 @@ describe("tk changes (PR-02/PR-03)", () => {
   it("closed: the frozen snapshot, not stale", () => {
     const { repo, id } = workedWorkspace();
     json(repo, ["finish", id, "--session", "s1"]);
-    json(repo, ["close", id]);
+    json(repo, ["close", id, "--force"]);
     const wire = json<ChangesJson>(repo, ["changes", id]);
     expect(wire.changes).toMatchObject({ source: "snapshot", stale: false, stat: { commits: 1, files: 1, additions: 1, deletions: 0 } });
     noDiff(run(repo, ["changes", id], { NO_COLOR: "1" }).stdout);
