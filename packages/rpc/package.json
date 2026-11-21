@@ -21,6 +21,8 @@
     "test": "bun run build && cd ../.. && bun test packages/rpc/test"
   },
   "dependencies": {
+    "@tasks/domain": "workspace:*",
+    "@tasks/review": "workspace:*",
     "@tasks/surface": "workspace:*",
     "typebox": "^1.3.18"
   },

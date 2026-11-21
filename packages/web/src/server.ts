@@ -15,14 +15,10 @@ import { readFile, stat } from "node:fs/promises";
 import { isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
-import {
-  readBaseFile, readWorktreeFile, renderDocBlocks, reviewPayloadFor, reviewThreads, taskViewFor, threadInputFrom,
-  worktreeOf, writeWorktreeFile, type ReviewIssueLike,
-} from "./review.js";
+import { reviewOps, reviewThreads, worktreeOf, type ReviewIssueLike, type ReviewOpOutcome } from "./review.js";
 import { ReviewCommentStoreError } from "@tasks/review";
-import { isDocPath } from "@tasks/review/taskview";
 import { gitBranchHead, gitCommonDir } from "@tasks/git";
-import { HARNESS_REGISTRY, REVIEW_PARAM, WORKSPACE_PARAM } from "@tasks/domain";
+import { REVIEW_PARAM, WORKSPACE_PARAM } from "@tasks/domain";
 import {
   createSurface, parseQualifiedId, pidAlive, QualifiedIdError, resolveWorkspaceKey, probeWebServer, readRuntimeRegistry, readWebWorkspaces, recordWorkspace, rootFrom, workspaceKey,
   isLoopbackHost, isWildcardHost, registerRuntime, unregisterRuntime, WEB_DEFAULT_HOST, WEB_DEFAULT_PORT, WEB_RUNTIME_ID, webProbeUrl, webUrl, writeWebWorkspaces,
@@ -31,7 +27,7 @@ import {
 import { guardRequest, hostAllowlist } from "./guard.js";
 import { embeddedApp, embeddedLegacy } from "./app-assets.js";
 import { dispatchRpc, rpcResponse, PROTOCOL_VERSION, type RpcOutcome, type RpcRequest, type SurfaceLease } from "@tasks/rpc";
-import { commitWorktree, lastEventSeq, normalizeKinds, prCreate, readEvents, storeTransact, tailEvents, toWatchEvent, type TailHandle, type WatchEvent } from "@tasks/surface";
+import { lastEventSeq, normalizeKinds, readEvents, tailEvents, toWatchEvent, type TailHandle, type WatchEvent } from "@tasks/surface";
 
 /** Per-connection data of a `/ws` socket (none yet; the connection is the subscription). */
 export type WsData = Record<string, never>;
@@ -215,6 +211,9 @@ export const wsEventFrame = (project: string, event: WatchEvent): string => {
   return JSON.stringify({ project, seq, type: kind, ...rest });
 };
 
+/** Message pushed down `/ws` when a task's worktree or branch moved: `{project, type: "review", id, reason}`; same envelope as {@link wsEventFrame}, `type` never collides with a log line type. */
+export const wsReviewFrame = (project: string, id: string, reason: "worktree" | "branch"): string => JSON.stringify({ project, type: "review", id, reason });
+
 /** Where the built new app lives when running from source (`bun run --filter @tasks/web-app build`). */
 const appDistDir = (): string => join(import.meta.dir, "..", "..", "web-app", "dist");
 
@@ -372,6 +371,7 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
   };
   /** JSON-encoded payload: an id can never inject extra SSE lines. */
   function broadcastReview(id: string, reason: "worktree" | "branch"): void {
+    publishWs(wsReviewFrame(activeKey(), id, reason));
     const frame = `event: review\ndata: ${JSON.stringify({ id, reason })}\n\n`;
     for (const waiter of reloadWaiters) waiter?.(frame);
   }
@@ -765,7 +765,7 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
       if (request.method === "GET" && url.pathname === "/api/board") {
         const board = await call("board.get");
         if (!board.ok) return json({ error: board.error }, errorStatus(board.error.kind));
-        return json({ ...(board.value as object), harnesses: HARNESS_REGISTRY });
+        return json(board.value);
       }
       const blobMatch = /^\/api\/issue\/([^/]+)\/blob\/([^/]+)$/.exec(url.pathname);
       if (request.method === "GET" && blobMatch !== null) {
@@ -819,97 +819,52 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
         ? url.pathname.split("/").filter((part) => part !== "")
         : null;
       if (reviewParts !== null) {
+        // Legacy REST skin over `reviewOps` (@tasks/review/data), the same operations the review.* verbs call.
         const rid = decodeURIComponent(reviewParts[2] ?? "");
         const sub = reviewParts[3] ?? "";
-        try {
-          const issue = await issueWire(rid);
-          if (issue === null) return json({ error: { kind: "runtime", message: `no issue ${rid}` } }, 404);
-          if (sub === "" && request.method === "GET") return json(await reviewPayloadFor(active.root, issue));
-          if (sub === "taskview" && request.method === "GET") {
-            // 09-06: the task page's one payload — changes/minimap/artifacts/sessions/workspace/comments.
-            return json(await taskViewFor(active.root, issue, (await threads().list(rid)).threads, await active.surface.taskSessions(rid)));
-          }
-          if (sub === "file" && (request.method === "GET" || request.method === "PUT")) {
-            const relativePath = url.searchParams.get("path") ?? "";
-            if (request.method === "GET") {
-              const side = url.searchParams.get("side");
-              if (side !== null && side !== "base") return json({ error: { kind: "runtime", message: "side must be base or omitted" } }, 400);
-              const read = side === "base" ? await readBaseFile(active.root, issue, relativePath) : await readWorktreeFile(active.root, issue, relativePath);
-              if (!read.ok) return json({ error: read.error }, read.error.kind === "missing" ? 404 : 400);
-              // 09-08 (D-05): `render=doc` adds sanitized per-block HTML for markdown paths, after the guarded read.
-              if (url.searchParams.get("render") === "doc" && isDocPath(relativePath)) {
-                return json({ ...read.value, blocks: renderDocBlocks(read.value.contents) });
-              }
-              return json(read.value);
-            }
-            const input = await body();
-            const contents = input["contents"];
-            if (typeof contents !== "string") return json({ error: { kind: "runtime", message: "contents must be a string" } }, 400);
-            const written = await writeWorktreeFile(active.root, issue, relativePath, contents);
-            if (!written.ok) return json({ error: written.error }, written.error.kind === "missing" ? 404 : 400);
-            return json({ ok: true });
-          }
-          if ((sub === "commit" || sub === "pr") && request.method === "POST") {
-            // 11-05: WORKSPC actions — HTTP routes beside the worktree write, not RPC verbs.
-            // commit = commitWorktree (git commit --all in the task worktree, never pushed);
-            // pr = prCreate, the same path as `tk pr create <id>`.
-            const deps = { cwd: active.root, transact: storeTransact(active.surface.store) };
-            try {
-              if (sub === "commit") {
-                const input = await body();
-                const message = typeof input["message"] === "string" ? input["message"] : "";
-                const committed = await commitWorktree(deps, rid, message);
-                return json({ ok: true, sha: committed.sha, report: committed.report });
-              }
-              const created = await prCreate(deps, rid, {});
-              return json({ ok: true, op: created.op, pr: created.pr });
-            } catch (failure) {
-              return json({ error: { kind: "runtime", message: failure instanceof Error ? failure.message : String(failure) } }, 400);
-            }
-          }
-          if (sub === "comments" && reviewParts[4] === "send" && request.method === "POST") {
-            // Explicit batched send: open -> sent, delivered as cards. Optional {ids} narrows the batch.
-            const input = await body();
-            const ids = Array.isArray(input["ids"]) ? input["ids"].filter((entry): entry is string => typeof entry === "string") : undefined;
-            return json(await threads().sendOpen(rid, ids));
-          }
-          if (sub === "threads") {
-            const threadId = reviewParts[4] === undefined ? null : decodeURIComponent(reviewParts[4]);
-            const tail = reviewParts[5] === undefined ? null : decodeURIComponent(reviewParts[5]);
-            if (request.method === "GET") return json(await threads().list(rid));
-            if (threadId === null) {
-              if (request.method !== "POST") return json({ error: { kind: "runtime", message: "unsupported method" } }, 405);
-              const created = threadInputFrom(await body());
-              if (created === null) return json({ error: { kind: "runtime", message: "filePath and body are required" } }, 400);
-              return json(await threads().create(rid, created));
-            }
-            const input = await body();
-            const text = (key: string): string | undefined => { const value = input[key]; return typeof value === "string" ? value : undefined; };
-            if (request.method === "POST" && tail === null) {
-              const replyBody = text("body");
-              if (replyBody === undefined) return json({ error: { kind: "runtime", message: "body is required" } }, 400);
-              return json(await threads().reply(rid, threadId, { body: replyBody }));
-            }
-            if (request.method === "POST" && tail === "status") {
-              const status = text("status");
-              if (status !== "open" && status !== "resolved" && status !== "dismissed") return json({ error: { kind: "runtime", message: "status must be open, resolved, or dismissed" } }, 400);
-              return json(await threads().setStatus(rid, threadId, status));
-            }
-            if (request.method === "POST" && tail === "resolve") {
-              return json(await threads().setResolved(rid, threadId, { resolved: input["resolved"] === true }));
-            }
-            if (request.method === "PUT" && tail !== null) {
-              const editBody = text("body");
-              if (editBody === undefined) return json({ error: { kind: "runtime", message: "body is required" } }, 400);
-              return json(await threads().editComment(rid, threadId, tail, editBody));
-            }
-            return json({ error: { kind: "runtime", message: "unsupported method" } }, 405);
-          }
-          return json({ error: { kind: "runtime", message: `unknown review route ${sub}` } }, 404);
-        } catch (cause) {
-          if (cause instanceof ReviewCommentStoreError) return json({ error: { kind: "runtime", message: cause.message } }, 404);
-          throw cause;
+        const ops = reviewOps(active.surface);
+        const reply = <T>(outcome: ReviewOpOutcome<T>, wrap: (value: T) => unknown = (value) => value): Response => {
+          if (outcome.ok) return json(wrap(outcome.value));
+          const { kind, message } = outcome.error;
+          return json({ error: { kind: kind === "not_found" || kind === "validation" ? "runtime" : kind, message } }, kind === "not_found" || kind === "missing" ? 404 : 400);
+        };
+        const unsupported = (): Response => json({ error: { kind: "runtime", message: "unsupported method" } }, 405);
+        // Unknown routes still 404 on an unknown task first, as before.
+        if ((await issueWire(rid)) === null) return json({ error: { kind: "runtime", message: `no issue ${rid}` } }, 404);
+        if (sub === "" && request.method === "GET") return reply(await ops.get(rid));
+        if (sub === "taskview" && request.method === "GET") return reply(await ops.taskview(rid));
+        if (sub === "file" && (request.method === "GET" || request.method === "PUT")) {
+          const path = url.searchParams.get("path") ?? "";
+          if (request.method === "GET") return reply(await ops.fileRead(rid, { path, side: url.searchParams.get("side"), render: url.searchParams.get("render") }));
+          const input = await body();
+          return reply(await ops.fileWrite(rid, { path, contents: input["contents"] }), () => ({ ok: true }));
         }
+        if (sub === "commit" && request.method === "POST") {
+          const input = await body();
+          return reply(await ops.commit(rid, typeof input["message"] === "string" ? input["message"] : ""), (value) => ({ ok: true, sha: value.sha, report: value.report }));
+        }
+        if (sub === "pr" && request.method === "POST") return reply(await ops.pr(rid), (value) => ({ ok: true, op: value.op, pr: value.pr }));
+        if (sub === "comments" && reviewParts[4] === "send" && request.method === "POST") {
+          // Explicit batched send: open -> sent, delivered as cards. Optional {ids} narrows the batch.
+          const input = await body();
+          return reply(await ops.send(rid, Array.isArray(input["ids"]) ? input["ids"].filter((entry): entry is string => typeof entry === "string") : undefined));
+        }
+        if (sub === "threads") {
+          const threadId = reviewParts[4] === undefined ? null : decodeURIComponent(reviewParts[4]);
+          const tail = reviewParts[5] === undefined ? null : decodeURIComponent(reviewParts[5]);
+          if (request.method === "GET") return reply(await ops.threadList(rid));
+          if (threadId === null) return request.method === "POST" ? reply(await ops.threadCreate(rid, await body())) : unsupported();
+          const input = await body();
+          if (request.method === "POST" && tail === null) return reply(await ops.threadReply(rid, threadId, input["body"]));
+          if (request.method === "POST" && tail === "status") return reply(await ops.threadSetStatus(rid, threadId, input["status"]));
+          if (request.method === "POST" && tail === "resolve") {
+            try { return json(await reviewThreads(active.surface.store).setResolved(rid, threadId, { resolved: input["resolved"] === true })); }
+            catch (cause) { if (cause instanceof ReviewCommentStoreError) return json({ error: { kind: "runtime", message: cause.message } }, 404); throw cause; }
+          }
+          if (request.method === "PUT" && tail !== null) return reply(await ops.threadEditComment(rid, threadId, tail, input["body"]));
+          return unsupported();
+        }
+        return json({ error: { kind: "runtime", message: `unknown review route ${sub}` } }, 404);
       }
       if (request.method === "POST" && url.pathname === "/api/issue") {
         const input = await body();

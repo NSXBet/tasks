@@ -1,3 +1,5 @@
+import { HARNESS_REGISTRY } from '@tasks/domain';
+import { reviewOps } from '@tasks/review/data';
 import { Type, type Static, type TSchema } from 'typebox';
 import { ackAgentDeliveries, listWorkspaces, pendingAgentDeliveries, type FanoutEntry as SurfaceFanoutEntry, type FanoutEnvelope, type FanoutSkipped, type SprintStartOutcome, type TasksSurface } from '@tasks/surface';
 import { PROTOCOL_VERSION, VERBS_VERSION, type HelloResult, type RpcWireError } from './protocol.js';
@@ -166,7 +168,7 @@ const VERBS = {
     value: { tk: 'tk', protocol: PROTOCOL_VERSION, verbs: VERBS_VERSION, methods: Object.keys(VERB_TABLE).sort() },
   }), true),
 
-  'board.get': fanout(verb('Get the whole board in one call: all issues, the acting user, the current time, all sprints, and the active sprint (or null).', FanoutParams, async (surface, _params, ctx) => {
+  'board.get': fanout(verb('Get the whole board in one call: all issues, the acting user, the current time, all sprints, the active sprint (or null), and the agent harness registry (harnesses).', FanoutParams, async (surface, _params, ctx) => {
     const page = await surface.all();
     if (!page.ok) return page;
     const sprints = await surface.sprintList();
@@ -179,6 +181,7 @@ const VERBS = {
         now: new Date().toISOString(),
         sprints: list,
         activeSprint: list.find((sprint) => sprint.status === 'active') ?? null,
+        harnesses: HARNESS_REGISTRY,
       },
     };
   })),
@@ -223,6 +226,20 @@ const VERBS = {
   'comments.list': verb('List the review comments on an issue by id. Returns an array of review comments.', Type.Object({ id }), (surface, p) => surface.reviewComments(p.id)),
   'comments.send': verb('Send review comments on an issue (all, or only the given comment ids) back to the agent. Returns the sent comments.', Type.Object({ id, ids: Type.Optional(Type.Array(str())) }), (surface, p) => surface.reviewCommentsSend(p.id, p.ids)),
   'comments.status': verb('Set the status of a review comment (for example resolved) on an issue. Requires id, comment, and status.', Type.Object({ id, comment: str(), status: str() }), (surface, p) => surface.reviewCommentStatus(p.id, p.comment, p.status)),
+
+  'review.get': verb('Live review payload of a task: branch, worktree, base, head, commits, files, counts, the working-tree patch (null when nothing to diff), and the blob evidence. Requires id. Returns the payload.', Type.Object({ id }), (surface, p) => reviewOps(surface).get(p.id)),
+  'review.taskview': verb('The task page model in one call: per-file stats, changes tree, minimap, artifact groups, evidence, sessions, workspace facts (branch, worktree, dirty count, PR), and a comments preview. Requires id.', Type.Object({ id }), (surface, p) => reviewOps(surface).taskview(p.id)),
+  'review.file.read': verb('Read a file from the task worktree (path is repo-relative; escapes are refused). side "base" reads it at the pinned changeset base instead (missing when added on the branch). render "doc" on a markdown path also returns sanitized per-block HTML (blocks). Returns { contents, blocks? }.', Type.Object({ id, path: str(), side: optStr(), render: optStr() }), (surface, p) => reviewOps(surface).fileRead(p.id, { path: p.path, side: p.side ?? null, render: p.render ?? null })),
+  'review.file.write': verb('Write a file inside the task worktree (refused with no_worktree when the task has none; paths that escape it are refused). Requires id, path, and contents. Returns {}.', Type.Object({ id, path: str(), contents: str() }), (surface, p) => reviewOps(surface).fileWrite(p.id, { path: p.path, contents: p.contents })),
+  'review.thread.list': verb('List the review threads of a task: the thread list with each thread\'s location, status, comments, and the counts. Requires id.', Type.Object({ id }), (surface, p) => reviewOps(surface).threadList(p.id)),
+  'review.thread.create': verb('Open a review thread on a task. Requires id and body, and a filePath or an evidenceId; line (and endLine past it) and side (old | new) anchor it. An evidenceId anchors it at evidence:<id>. Returns the thread.', Type.Object({ id, body: str(), filePath: optStr(), evidenceId: optStr(), line: Type.Optional(Type.Number()), endLine: Type.Optional(Type.Number()), side: optStr() }), (surface, { id: issueId, ...input }) => reviewOps(surface).threadCreate(issueId, input)),
+  'review.thread.reply': verb('Reply on a review thread. Requires id, thread, and body. Returns the thread.', Type.Object({ id, thread: str(), body: str() }), (surface, p) => reviewOps(surface).threadReply(p.id, p.thread, p.body)),
+  'review.thread.editComment': verb('Edit a comment of a review thread (sets editedAt). Requires id, thread, comment, and body. Returns the thread.', Type.Object({ id, thread: str(), comment: str(), body: str() }), (surface, p) => reviewOps(surface).threadEditComment(p.id, p.thread, p.comment, p.body)),
+  'review.thread.setStatus': verb('Set the status of a review thread to open, resolved, or dismissed; sent is never a target (review.send moves open comments to sent). Requires id, thread, and status. Returns the thread.', Type.Object({ id, thread: str(), status: Type.Union([Type.Literal('open'), Type.Literal('resolved'), Type.Literal('dismissed')]) }), (surface, p) => reviewOps(surface).threadSetStatus(p.id, p.thread, p.status)),
+  'review.send': verb('Send the open review threads of a task (or only the given thread ids) to the agent: open becomes sent. Requires id. Returns { sent: cards, counts }.', Type.Object({ id, ids: Type.Optional(Type.Array(str())) }), (surface, p) => reviewOps(surface).send(p.id, p.ids)),
+
+  'workspace.commit': verb('Commit all tracked changes (git commit --all; never untracked files, never pushed) in the task worktree. Requires id and message. Returns { sha, report }.', Type.Object({ id, message: str() }), (surface, p) => reviewOps(surface).commit(p.id, p.message)),
+  'workspace.pr': verb('Open or refresh the pull request of a task (the tk pr create path). Requires id. Returns { op, pr }.', Type.Object({ id }), (surface, p) => reviewOps(surface).pr(p.id)),
 
   'deps.list': verb('List the dependencies of an issue by id; direction up or down. Returns an array of dependency edges.', Type.Object({ id, direction: Type.Optional(Type.Union([Type.Literal('up'), Type.Literal('down')])) }), (surface, p) => surface.depList(p.id, p.direction)),
   'deps.add': verb('Add a dependency from an issue (id) on a target issue, with an optional dependency type. Returns the edge.', Type.Object({ id, target: str(), type: Type.Optional(str()) }), (surface, p) => surface.depAdd(p.id, p.target, p.type)),

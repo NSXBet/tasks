@@ -50,13 +50,15 @@ The browser shell gets the same events pushed: `GET /events` (SSE) carries a nam
 { "type": "hello", "project": "tasks-a1b2c3", "projects": ["tasks-a1b2c3"], "seq": 0 }
 // server → client, a task event: one event-log line, tagged with its project
 { "project": "tasks-a1b2c3", "seq": 7, "type": "task.update", "at": "…", "issueId": "tasks-3", "counts": { … }, "data": { … } }
+// server → client, a review frame: a task's worktree or branch moved (the same {id, reason} the SSE `event: review` carries)
+{ "project": "tasks-a1b2c3", "type": "review", "id": "tasks-3", "reason": "worktree" }   // reason: "worktree" | "branch"
 // client → server: also watch a registered project the server has not opened yet
 { "type": "watch", "project": "other-9f8e7d" }
 // server → client: ack ({type:"error", project, message} for an unknown key)
 { "type": "watching", "project": "other-9f8e7d", "seq": 41 }
 ```
 
-Every opened project's tail is published to every socket; the client picks by `project`. `type` is the log line's `type` (`WatchEvent.kind`), `seq` its durable per-project seq. The shape `{project, seq, type, …}` is what a merged cross-project stream (step 1.4) will carry unchanged.
+A `review` frame has no `seq` (it is not a log line; `type: "review"` never collides with a log `type`). It fires for the served (active) workspace's task worktrees (a file change, debounced) and branch refs (a branch head moved); the client re-reads `review.get` / `review.taskview` for that `id`. Every opened project's tail is published to every socket; the client picks by `project`. `type` is the log line's `type` (`WatchEvent.kind`), `seq` its durable per-project seq. The shape `{project, seq, type, …}` is what a merged cross-project stream (step 1.4) will carry unchanged.
 
 ## Envelope
 
@@ -80,7 +82,7 @@ One JSON object per line (NDJSON). Requests and responses both carry `v: 2` (`PR
 Call `hello` first. It returns the contract versions and the full method list:
 
 ```jsonc
-{ "tk": "tk", "protocol": 2, "verbs": 13, "methods": ["board.get", "comments.list", …] }
+{ "tk": "tk", "protocol": 2, "verbs": 14, "methods": ["board.get", "comments.list", …] }
 ```
 
 Clients must fail loudly on drift — `expectContract()` throws `ContractMismatch` when either version differs. `protocol` bumps on envelope changes (fields, error kinds); `verbs` bumps when methods, params, or result shapes change.
@@ -222,7 +224,7 @@ Verbs marked **fan-out** also accept `workspaces?: string[]` (registry keys); se
 | Verb | Params |
 |---|---|
 | `hello` | — → `{ tk, protocol, verbs, methods }` |
-| `board.get` | fan-out; `{ workspaces? }` → issues, sprints, active sprint, actor, now (composed) |
+| `board.get` | fan-out; `{ workspaces? }` → issues, sprints, active sprint, actor, now, `harnesses` (the agent harness registry, what `/api/board` adds; composed). `harnesses` added in `verbs: 14` |
 | `issue.show` / `issue.children` / `issue.epic` / `issue.comments` / `issue.claim` / `issue.archive` / `issue.unarchive` / `issue.undefer` | `{ id }` |
 | `issue.create` | CreateParams |
 | `issue.update` | UpdateParams |
@@ -243,6 +245,18 @@ Verbs marked **fan-out** also accept `workspaces?: string[]` (registry keys); se
 | `comments.list` | `{ id }` → `{ comments, counts }` — review comments of one task as cards `{ id, location, file, line, endLine, evidence, author, body, status, replies }`; `counts` is `{ total, open, sent, resolved, dismissed, unresolved, label, allResolved }` (`label` renders `N open · K ✓`) |
 | `comments.send` | `{ id, ids? }` → `{ sent, counts }` — explicit batched send: every `open` comment (or just `ids`) becomes `sent` in one transaction and is returned as cards; one summary issue comment records the batch. Nothing is delivered per-comment |
 | `comments.status` | `{ id, comment, status }` — move one comment to `open` (reopen), `resolved`, or `dismissed`; `sent` is reachable only through `comments.send` |
+| `review.get` | `{ id }` → `ReviewPayload` `{ id, branch, worktree, base, head, commits, files, counts, patch, patchError, evidence }` — the live changeset (worktree working tree vs base, else `base...branch`; the frozen snapshot once the branch is gone). `GET /api/review/:id`. Added in `verbs: 14`, as are all `review.*` and `workspace.*` verbs below |
+| `review.taskview` | `{ id }` → `TaskViewPayload` `{ stats, changes, minimap, artifacts, evidence, sessions, workspace, comments }`. `GET /api/review/:id/taskview` |
+| `review.file.read` | `{ id, path, side?, render? }` → `{ contents, blocks? }` — guarded read in the task worktree (the workspace root without one). `side` must be `"base"` (the exact bytes at the pinned base; `missing` when absent there) or omitted, else `validation`. `render: "doc"` on a markdown path adds `blocks: [{ line, endLine, html }]` (sanitized HTML); other paths ignore it. Escapes (absolute, `..`, NUL) are `escape`, unreadable files `missing` |
+| `review.file.write` | `{ id, path, contents }` → `{}` — writes inside the task worktree only: `no_worktree` when the task has none, `escape` for paths leaving it |
+| `review.thread.list` | `{ id }` → `ReviewThreadList` `{ threads, counts, allResolved }` — the review threads (each `{ id, filePath, line?, endLine?, side?, evidenceId?, status, comments[] }`). `comments.list` returns agent-facing cards instead |
+| `review.thread.create` | `{ id, body, filePath?, evidenceId?, line?, endLine?, side? }` → `ReviewThread` — needs a `filePath` or an `evidenceId` (`evidence:` prefix stripped; the path becomes `evidence:<id>`), else `validation`. `line` is floored and kept when `> 0`; `endLine` only when past `line`; `side` only `old` / `new` |
+| `review.thread.reply` | `{ id, thread, body }` → `ReviewThread` |
+| `review.thread.editComment` | `{ id, thread, comment, body }` → `ReviewThread` — rewrites the comment and stamps its `editedAt` |
+| `review.thread.setStatus` | `{ id, thread, status: "open" \| "resolved" \| "dismissed" }` → `ReviewThread` — `sent` is not a target (it fails `param_invalid`); only `review.send` moves a comment to `sent` |
+| `review.send` | `{ id, ids? }` → `{ sent: [{ id, location, author, body }], counts }` — the explicit batched send, in the shape the web island consumes (`comments.send` returns the surface cards) |
+| `workspace.commit` | `{ id, message }` → `{ sha, report }` — `git commit --all` in the task worktree (never untracked files, never pushed); an empty message, a missing worktree or a git failure is `runtime` |
+| `workspace.pr` | `{ id }` → `{ op, pr }` — the `tk pr create` path (opens, or refreshes the recorded PR); failures are `runtime` |
 | `issue.duplicate` | `{ id, canonical }` |
 | `issue.supersede` | `{ id, replacement }` |
 | `issue.closeMany` | `{ ids, reason? }` |
@@ -360,3 +374,7 @@ try {
 ```
 
 `connectOrSpawn` connects to a running daemon or spawns one, self-healing from a stale socket file or dead pid. `probeDaemon(timeoutMs)` inspects the running daemon without ever spawning one (returns `null` when none is alive). The pi extension opts into this transport with `TK_EVENTS=daemon`; otherwise it runs the in-process watch loop.
+
+### Review verbs
+
+The `review.*` and `workspace.commit|pr` verbs are the new app's Review screen over `/api/rpc` (types `VerbParams<"review.get">` etc. from `@tasks/rpc/types`). Each has the behaviour, guards and error kinds of its hand-written REST route (`/api/review/:id/…`, still served for `/legacy/`), because both call one implementation, `reviewOps` in `@tasks/review/data`. Error kinds they add on top of the RPC ones: `not_found` (no such task, thread or comment), `validation` (bad `side`, missing placement, empty commit message), `no_worktree`, `escape`, `missing` (the worktree file guard), `runtime` (git / gh failures). The REST routes map `not_found` and `validation` to their old `{ kind: "runtime" }` bodies. Blobs are not a verb: `GET /api/issue/:id/blob/:ref` stays a REST route with its security headers (`content-security-policy`, `x-content-type-options: nosniff`, `cache-control: no-store`).

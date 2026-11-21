@@ -9,7 +9,8 @@
     "./headless": "./src/headless.ts",
     "./watch": "./src/watch.ts",
     "./lifecycle": "./src/core/review/lifecycle.ts",
-    "./taskview": "./src/core/taskview/model.ts"
+    "./taskview": "./src/core/taskview/model.ts",
+    "./data": "./src/data.ts"
   },
   "scripts": {
     "build": "tsc --project tsconfig.json",
@@ -22,6 +23,7 @@
     "@opentui/react": "0.5.11",
     "@pierre/diffs": "1.3.5",
     "@tasks/domain": "workspace:*",
+    "@tasks/git": "workspace:*",
     "@tasks/surface": "workspace:*",
     "chokidar": "^4.0.3",
     "diff": "^9.0.0",
@@ -30,7 +32,6 @@
     "string-width": "^8.3.0"
   },
   "devDependencies": {
-    "@tasks/git": "workspace:*",
     "@types/react": "^19.2.0",
     "bun-types": "^1.4.0"
   }

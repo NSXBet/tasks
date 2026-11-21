@@ -37,8 +37,11 @@ export const PROTOCOL_VERSION = 2;
  * 13: `agent.deliveries` (fan-out) and `agent.ack`: review deliveries (comments
  * sent to the agent, approve, reject) for the agent session that finished a task,
  * with a per-session cursor.
+ * 14: the Review verbs — `review.get|taskview`, `review.file.read|write`,
+ * `review.thread.list|create|reply|editComment|setStatus`, `review.send`,
+ * `workspace.commit|pr`; `board.get` also returns `harnesses`.
  */
-export const VERBS_VERSION = 13;
+export const VERBS_VERSION = 14;
 
 export type RpcErrorCode =
   | 'method_unknown' // method not in the table (client too new, or typo)
