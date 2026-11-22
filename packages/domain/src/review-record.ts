@@ -303,6 +303,44 @@ export const nextToReview = <T extends { readonly id: string; readonly status: s
   return null;
 };
 
+/** Statuses that are not working tasks: the TASKS column leaves them out. */
+export const PARKED_STATUSES: ReadonlySet<string> = new Set(['closed', 'archived', 'deferred']);
+
+/**
+ * Working tasks in board order: every row whose status is not closed, archived
+ * or deferred, plus the shown task (appended) when it was filtered out.
+ */
+export const workingTasks = <T extends { readonly id: string; readonly status: string }>(rows: readonly T[], shownId: string | null): readonly T[] => {
+  const working = rows.filter((row) => !PARKED_STATUSES.has(row.status));
+  if (shownId === null || working.some((row) => row.id === shownId)) return working;
+  const shown = rows.find((row) => row.id === shownId);
+  return shown === undefined ? working : [...working, shown];
+};
+
+/** Which list the TASKS column shows while a bundle is set: the bundle only, or every working task. */
+export type TasksFilter = 'review' | 'all';
+
+/**
+ * The TASKS column's rows, also the list `[` / `]` walk (R82) and approve
+ * advances through (R92). No bundle, or the filter on `all`: the working tasks.
+ * Filter on `review`: the bundle's tasks in the bundle's order ({@link reviewQueue}),
+ * whatever their status, plus the shown task (appended) when it is not one.
+ */
+export const reviewRows = <T extends { readonly id: string; readonly status: string }>(rows: readonly T[], bundle: readonly string[] | null, filter: TasksFilter, shownId: string | null): readonly T[] => {
+  if (bundle === null || filter === 'all') return workingTasks(rows, shownId);
+  const queue = reviewQueue(bundle, rows);
+  if (shownId === null || queue.some((row) => row.id === shownId)) return queue;
+  const shown = rows.find((row) => row.id === shownId);
+  return shown === undefined ? queue : [...queue, shown];
+};
+
+/** `[` / `]`: the id before / after `shownId` in `rows`, wrapping; null when there is nowhere to go. */
+export const stepTask = (rows: readonly { readonly id: string }[], shownId: string, delta: 1 | -1): string | null => {
+  if (rows.length < 2) return null;
+  const at = Math.max(0, rows.findIndex((row) => row.id === shownId));
+  return rows[(at + (delta === 1 ? 1 : rows.length - 1)) % rows.length]!.id;
+};
+
 export interface CommentSummary {
   readonly total: number;
   /** open + sent: still needs an answer. */

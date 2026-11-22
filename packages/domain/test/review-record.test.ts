@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { handoffFor, sessionReviewIds, DEFAULT_WEB_BASE, HARNESS_REGISTRY, agentLine, commentSummary, commentsLine, detectHarness, harnessEntry, reviewDoors, webLink, WORKSPACE_PARAM, REVIEW_PARAM, reviewIds, formatReviewParam, parseReviewParam, reviewLink, reviewTarget ,  DEFAULT_WEB_BASE, reviewTarget, reviewVerdictOf, reviewQueue, reviewTally, reviewTallyLine, nextToReview } from '../src/index.js';
+import { handoffFor, sessionReviewIds, DEFAULT_WEB_BASE, HARNESS_REGISTRY, agentLine, commentSummary, commentsLine, detectHarness, harnessEntry, reviewDoors, webLink, WORKSPACE_PARAM, REVIEW_PARAM, reviewIds, formatReviewParam, parseReviewParam, reviewLink, reviewTarget ,  DEFAULT_WEB_BASE, reviewTarget, reviewVerdictOf, reviewQueue, reviewTally, reviewTallyLine, nextToReview, workingTasks, reviewRows, stepTask } from '../src/index.js';
 
 describe('review record', () => {
   it('registry is data with omp first, codex and cursor present', () => {
@@ -149,5 +149,25 @@ describe('review filter (R79–R82, R92)', () => {
     expect(nextToReview(reviewQueue(['a', 'b', 'd'], issues), 'b')).toBeNull();
     expect(nextToReview(rows, 'nope')).toBeNull();
     expect(nextToReview([], 'a')).toBeNull();
+  });
+});
+
+describe('review rows (the TASKS column list)', () => {
+  const rows = ['open', 'in_progress', 'approved', 'closed', 'archived', 'deferred'].map((status, i) => ({ id: `t-${i}`, status }));
+  it('working tasks drop closed, archived and deferred but keep the shown one', () => {
+    expect(workingTasks(rows, null).map((r) => r.id)).toEqual(['t-0', 't-1', 't-2']);
+    expect(workingTasks(rows, 't-4').map((r) => r.id)).toEqual(['t-0', 't-1', 't-2', 't-4']);
+    expect(workingTasks(rows, 'nope').map((r) => r.id)).toEqual(['t-0', 't-1', 't-2']);
+  });
+  it('the review filter keeps the bundle order and any status; all falls back to working tasks', () => {
+    expect(reviewRows(rows, ['t-3', 't-0', 'x'], 'review', 't-3').map((r) => r.id)).toEqual(['t-3', 't-0']);
+    expect(reviewRows(rows, ['t-3', 't-0'], 'review', 't-1').map((r) => r.id)).toEqual(['t-3', 't-0', 't-1']);
+    expect(reviewRows(rows, ['t-3'], 'all', 't-3').map((r) => r.id)).toEqual(['t-0', 't-1', 't-2', 't-3']);
+    expect(reviewRows(rows, null, 'review', null)).toEqual(workingTasks(rows, null));
+  });
+  it('stepTask wraps and has nowhere to go with fewer than two rows', () => {
+    expect(stepTask(rows, 't-0', -1)).toBe('t-5');
+    expect(stepTask(rows, 't-5', 1)).toBe('t-0');
+    expect(stepTask(rows.slice(0, 1), 't-0', 1)).toBeNull();
   });
 });

@@ -1,4 +1,4 @@
-import { isBlobAttachment, type Issue } from "@tasks/domain";
+import { isBlobAttachment, reviewRows, stepTask as domainStepTask, workingTasks as domainWorkingTasks, type Issue, type TasksFilter } from "@tasks/domain";
 
 /**
  * The review filter on the task view's TASKS column (spec R78–R82, R87, R92) —
@@ -6,26 +6,14 @@ import { isBlobAttachment, type Issue } from "@tasks/domain";
  * (`AppState.reviewFilter`); verdicts stay on each task as its status.
  */
 
-/** Which list the TASKS column shows while a bundle is set: the bundle only, or every working task. */
-export type TasksFilter = "review" | "all";
+export type { TasksFilter };
 
 /** The main column's tabs (R83), in `tab` order; the view opens on the first. */
 export type MainTab = "evidence" | "diff" | "comments";
 export const MAIN_TABS: readonly MainTab[] = ["evidence", "diff", "comments"];
 
-/** Statuses that are not working tasks. */
-const PARKED = new Set(["closed", "archived", "deferred"]);
-
-/**
- * Working tasks in board order: every issue whose status is not closed,
- * archived or deferred, plus the shown task (appended) when it was filtered.
- */
-export const workingTasks = (issues: readonly Issue[], shownId: string | null): readonly Issue[] => {
-  const working = issues.filter((issue) => !PARKED.has(issue.status));
-  if (shownId === null || working.some((issue) => issue.id === shownId)) return working;
-  const shown = issues.find((issue) => issue.id === shownId);
-  return shown === undefined ? working : [...working, shown];
-};
+/** Working tasks in board order plus the shown task; the one implementation lives in `@tasks/domain`. */
+export const workingTasks = (issues: readonly Issue[], shownId: string | null): readonly Issue[] => domainWorkingTasks(issues, shownId);
 
 /** The bundle's tasks in the bundle's order; ids the board does not know are skipped. */
 export const bundleTasks = (issues: readonly Issue[], bundle: readonly string[]): readonly Issue[] =>
@@ -41,11 +29,7 @@ export const bundleTasks = (issues: readonly Issue[], bundle: readonly string[])
  * (whatever their status), plus the shown task (appended) when it is not one.
  */
 export const filteredTasks = (issues: readonly Issue[], bundle: readonly string[] | null, filter: TasksFilter, shownId: string | null): readonly Issue[] => {
-  if (bundle === null || filter === "all") return workingTasks(issues, shownId);
-  const rows = bundleTasks(issues, bundle);
-  if (shownId === null || rows.some((issue) => issue.id === shownId)) return rows;
-  const shown = issues.find((issue) => issue.id === shownId);
-  return shown === undefined ? rows : [...rows, shown];
+  return reviewRows(issues, bundle, filter, shownId);
 };
 
 export interface ReviewTally {
@@ -74,11 +58,7 @@ export const lacksEvidence = (issue: Pick<Issue, "attachments">): boolean => !is
 export const verdictMark = (status: string): "✓" | "✗" | null => (status === "approved" ? "✓" : status === "rejected" ? "✗" : null);
 
 /** `[` / `]`: the previous / next task of the filtered list, wrapping; null when there is nowhere to go. */
-export const stepTask = (tasks: readonly Issue[], shownId: string, delta: 1 | -1): string | null => {
-  if (tasks.length < 2) return null;
-  const at = Math.max(0, tasks.findIndex((candidate) => candidate.id === shownId));
-  return tasks[(at + (delta === 1 ? 1 : tasks.length - 1)) % tasks.length]!.id;
-};
+export const stepTask = (tasks: readonly Issue[], shownId: string, delta: 1 | -1): string | null => domainStepTask(tasks, shownId, delta);
 
 /**
  * R92: where approve goes — the next task after `shownId` in the filtered

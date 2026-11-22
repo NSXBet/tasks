@@ -8,6 +8,11 @@
       "bun": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./review-record": {
+      "bun": "./src/review-record.ts",
+      "types": "./dist/review-record.d.ts",
+      "default": "./dist/review-record.js"
     }
   },
   "scripts": {
