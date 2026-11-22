@@ -48,8 +48,10 @@ export const PROTOCOL_VERSION = 2;
  * 17: `review.thread.create` takes an optional `anchor` (a note on a quote: kind,
  * quote, context, byte range, version); threads carry it back; review comment
  * cards and `agent.deliveries` comment items carry `annotation` ({ kind, quote, endLine }).
+ * 18: `message.inbox` takes `answered` (answered messages too, for the Inbox's Sent
+ * group).
  */
-export const VERBS_VERSION = 17;
+export const VERBS_VERSION = 18;
 
 export type RpcErrorCode =
   | 'method_unknown' // method not in the table (client too new, or typo)

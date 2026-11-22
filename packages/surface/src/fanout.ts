@@ -1,4 +1,4 @@
-import { formatQualifiedId } from './qualified.js';
+import { formatQualifiedId } from './qualified-id.js';
 
 /**
  * Fan-out envelope: the value of a rootless call to a `fanout` verb (see rpc.md,

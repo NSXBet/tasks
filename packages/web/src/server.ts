@@ -27,7 +27,7 @@ import {
 import { guardRequest, hostAllowlist } from "./guard.js";
 import { embeddedApp, embeddedLegacy } from "./app-assets.js";
 import { dispatchRpc, rpcResponse, PROTOCOL_VERSION, type RpcOutcome, type RpcRequest, type SurfaceLease } from "@tasks/rpc";
-import { lastEventSeq, normalizeKinds, readEvents, tailEvents, toWatchEvent, type TailHandle, type WatchEvent } from "@tasks/surface";
+import { lastEventSeq, listWorkspaces, mergedTail, normalizeKinds, readEvents, tailEvents, toWatchEvent, type MergedTailHandle, type TailHandle, type WatchEvent } from "@tasks/surface";
 
 /** Per-connection data of a `/ws` socket (none yet; the connection is the subscription). */
 export type WsData = Record<string, never>;
@@ -215,6 +215,9 @@ export const pageRedirect = (path: string, rest: string, key: string | null, bui
 /** Request header naming the project (workspace key, `<folder>-<6hex>`) an `/api/rpc` call is for. */
 export const PROJECT_HEADER = "x-tk-project";
 
+/** `x-tk-project: *`: the call is for every registered project (rootless dispatch: a fan-out verb returns the envelope). */
+export const ALL_PROJECTS = "*";
+
 /** Message pushed down `/ws` for one task event: `{project, seq, type, at, issueId?, counts?, data?}` (`type` is the log line's type). */
 export const wsEventFrame = (project: string, event: WatchEvent): string => {
   const { seq, kind, ...rest } = event;
@@ -317,6 +320,32 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
     return task;
   };
   const errorStatus = (kind: string): number => (kind === "internal" ? 500 : 400);
+  // `x-tk-project: *` (the Inbox): rootless dispatch over the registry; each workspace's surface comes from the
+  // same per-key cache as a named project, so its events reach /ws through its own tail.
+  const allProjects = {
+    workspaces: async () => (await listWorkspaces()).map((entry) => ({ key: entry.key, path: entry.path })),
+  };
+  const provideByRoot = async (root: string): Promise<SurfaceLease> => {
+    const project = await resolveProject(workspaceKey(root));
+    if (project === null) throw new Error(`not a usable workspace: ${root}`);
+    return { surface: project.surface, dispose: async () => {} };
+  };
+  // The cross-project stream (step 1.4's `mergedTail`, the tail behind the daemon's rootless `events.subscribe`):
+  // started with the first /ws socket, it forwards events of every registered project this server has not opened
+  // (an opened one is already published by its own tail), so a page hears every project without a `watch`.
+  let crossTail: MergedTailHandle | null = null;
+  const startCrossTail = (): void => {
+    if (crossTail !== null) return;
+    crossTail = mergedTail({
+      onEvents: (events) => {
+        for (const event of events) {
+          if (event.project === activeKey() || extraProjects.has(event.project)) continue;
+          const { project, path: _path, type: _type, ...rest } = event;
+          publishWs(wsEventFrame(project, rest as WatchEvent));
+        }
+      },
+    });
+  };
   const threads = (): ReturnType<typeof reviewThreads> => reviewThreads(active.surface.store);
   const issueWire = async (id: string): Promise<ReviewIssueLike | null> => {
     const outcome = await call("issue.show", { id });
@@ -561,6 +590,7 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
         // the client picks what it cares about. `{type:"watch", project}` opens a project not served yet.
         open(ws) {
           ws.subscribe(wsTopic);
+          startCrossTail();
           ws.send(JSON.stringify({ type: "hello", project: activeKey(), projects: [activeKey(), ...extraProjects.keys()], seq: 0 }));
         },
         async message(ws, raw) {
@@ -743,6 +773,12 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
           : {};
         // W10: `x-tk-project: <key>` names the project; without it the active workspace answers (legacy page).
         const projectKey = request.headers.get(PROJECT_HEADER)?.trim() ?? "";
+        if (projectKey === ALL_PROJECTS) {
+          // No root: a fan-out verb answers for every registered project ({ workspaces, skipped }); others fail root_invalid.
+          const rootless: RpcRequest = { v: envelope.v, method: envelope.method, params, ...(typeof envelope.id === "string" ? { id: envelope.id } : {}) };
+          const outcome = await dispatchRpc(rootless, provideByRoot, { actor }, allProjects);
+          return json(rpcResponse(rootless, outcome), outcome.ok ? 200 : errorStatus(outcome.error.kind));
+        }
         const target = projectKey === "" ? active : await resolveProject(projectKey);
         if (target === null) return json({ error: { kind: "project_unknown", message: `no registered project ${JSON.stringify(projectKey)} — run tk in that workspace once, or see tk workspaces` } }, 404);
         const rpcRequest: RpcRequest = {
@@ -1095,6 +1131,8 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
     stopWatching?.();
     reloadWaiters = [];
     publishWs = () => {};
+    crossTail?.stop();
+    crossTail = null;
     for (const project of extraProjects.values()) project.stop();
     extraProjects.clear();
     await server.stop(true);

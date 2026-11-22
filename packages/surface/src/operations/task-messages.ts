@@ -537,22 +537,36 @@ export interface OpenMessageRow extends TaskMessage {
   readonly updatedAt: string;
 }
 
+/** Which messages {@link openMessages} lists. */
+export interface OpenMessagesOptions {
+  /** Also open messages that ask nothing (plain `tk say` messages). */
+  readonly all?: boolean;
+  /** Also answered messages (the person's reply is the last word): the Inbox's Sent group. */
+  readonly answered?: boolean;
+}
+
 /**
  * Open agent messages across the given tasks (closed tasks left out), newest
  * first: by default only those that still ask something; `all` also lists open
- * plain messages.
+ * plain messages, `answered` also answered ones (their `updatedAt` is the last
+ * reply's time).
  */
-export const openMessages = (issues: readonly Issue[], options: { readonly all?: boolean } = {}): OpenMessageRow[] => {
+export const openMessages = (issues: readonly Issue[], options: OpenMessagesOptions = {}): OpenMessageRow[] => {
   const rows: OpenMessageRow[] = [];
   for (const issue of issues) {
     if (issue.status === 'closed') continue;
     for (const message of taskMessages(issue)) {
-      if (message.state !== 'open' || message.from !== 'agent') continue;
+      if (message.from !== 'agent') continue;
+      if (message.state === 'answered') {
+        if (options.answered === true) rows.push({ ...message, id: issue.id, title: issue.title, status: issue.status, updatedAt: message.replies.at(-1)?.at ?? message.at });
+        continue;
+      }
+      if (message.state !== 'open') continue;
       if (options.all !== true && message.unanswered.length === 0) continue;
       rows.push({ ...message, id: issue.id, title: issue.title, status: issue.status, updatedAt: message.at });
     }
   }
-  return rows.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  return rows.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
 };
 
 export const messageSend = (store: SurfaceStore, id: string, input: MessageSendInput) =>
@@ -563,7 +577,7 @@ export const messageList = (store: SurfaceStore, id: string) => store.transact((
 export const messageAnswer = (store: SurfaceStore, id: string, thread: string, input: MessageAnswerInput) =>
   store.transact((uow) => messageAnswerUow(uow, store.actor, id, thread, input));
 
-export const messageInbox = (store: SurfaceStore, options: { readonly all?: boolean } = {}) => store.transact(async (uow) => {
+export const messageInbox = (store: SurfaceStore, options: OpenMessagesOptions = {}) => store.transact(async (uow) => {
   const page = await uow.list({ limit: 100_000 });
   if (!page.ok) throw new MessageError('list failed');
   return openMessages(page.value.items, options);

@@ -25,7 +25,7 @@ export const parseQualifiedId = (text: string): QualifiedId | null => {
   return KEY_SHAPE.test(key) && ID_SHAPE.test(id) ? { key, id } : null;
 };
 
-export const formatQualifiedId = (key: string, id: string): string => `${key}:${id}`;
+export { formatQualifiedId } from './qualified-id.js';
 
 const folderOf = (key: string): string => key.replace(/-[0-9a-f]{6}$/, '');
 

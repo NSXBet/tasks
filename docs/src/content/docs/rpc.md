@@ -24,6 +24,7 @@ The socket is `tkd.sock` in the OS temp directory (`TK_RUNTIME_DIR` relocates th
 - `root` is **not** accepted from the client. The server injects the workspace it serves into every request; any client-supplied `root` is ignored. This keeps a browser page from pointing RPC calls at another workspace.
 - Bodies are single JSON objects (not NDJSON lines), capped at 1 MiB (`413` above the cap); malformed JSON is `400`.
 - `x-tk-project: <key>` (optional) names the project the call is for: a workspace key (`<folder-name>-<6hex>`, from the workspace registry (Architecture → Workspace registry) — `tk workspaces` lists them). The server resolves it through the registry, opens that workspace lazily and keeps it for its life. Without the header the server answers for its active workspace (what the legacy page relies on); an unregistered key gets `404 {"error":{"kind":"project_unknown",…}}`. The header, not an envelope field, because `RpcRequest` in `@tasks/rpc` is shared with the socket transports and carries no project.
+- `x-tk-project: *` asks for **all projects**: the call is dispatched without a root, exactly as a rootless daemon request, so a [fan-out](#cross-workspace-fan-out) verb (`message.inbox`, `issue.list`, `board.get`, …) answers with the envelope `{ workspaces: [{ key, path, value }], skipped }` over every registered workspace (narrowed by the verb's own `workspaces` param). The workspaces open through the same per-key cache as `x-tk-project: <key>` (so their events reach `/ws`). A verb that is not fan-out fails `root_invalid` (`400`), as it does on the daemon. The web app types it with `VerbResult<M, "rootless">` (`rpcAll` in `packages/web-app/src/lib/rpc.ts`).
 - Requests pass the web server's request guard first: `content-type: application/json` is required, the `Host` must name loopback (`localhost`, `127.0.0.1`, `[::1]`) or the address the server was bound to with `--host`, and a browser's `Origin` / `Sec-Fetch-Site` must be same-origin. A refused request gets `403 {"error":{"kind":"forbidden","message":…}}` — an HTTP-level answer, not an RPC envelope and not one of the RPC error kinds. See Architecture → Request guard.
 
 ```sh
@@ -58,7 +59,7 @@ The browser shell gets the same events pushed: `GET /events` (SSE) carries a nam
 { "type": "watching", "project": "other-9f8e7d", "seq": 41 }
 ```
 
-A `review` frame has no `seq` (it is not a log line; `type: "review"` never collides with a log `type`). It fires for the served (active) workspace's task worktrees (a file change, debounced) and branch refs (a branch head moved); the client re-reads `review.get` / `review.taskview` for that `id`. Every opened project's tail is published to every socket; the client picks by `project`. `type` is the log line's `type` (`WatchEvent.kind`), `seq` its durable per-project seq. The shape `{project, seq, type, …}` is what a merged cross-project stream (step 1.4) will carry unchanged.
+A `review` frame has no `seq` (it is not a log line; `type: "review"` never collides with a log `type`). It fires for the served (active) workspace's task worktrees (a file change, debounced) and branch refs (a branch head moved); the client re-reads `review.get` / `review.taskview` for that `id`. Every opened project's tail is published to every socket; the client picks by `project`. `type` is the log line's `type` (`WatchEvent.kind`), `seq` its durable per-project seq. From the first socket on, the server also runs the [cross-project stream](#cross-project-event-stream) (`mergedTail` over every registered workspace, the tail behind the daemon's rootless `events.subscribe`) and forwards its events for every project it has not opened itself, in the same `{project, seq, type, …}` shape, so a page (the Inbox) hears every project without a `watch`. An event may arrive twice around the moment a project is opened (both tails); clients treat frames as invalidation hints, so a repeat is harmless.
 
 ## Envelope
 
@@ -82,7 +83,7 @@ One JSON object per line (NDJSON). Requests and responses both carry `v: 2` (`PR
 Call `hello` first. It returns the contract versions and the full method list:
 
 ```jsonc
-{ "tk": "tk", "protocol": 2, "verbs": 17, "methods": ["board.get", "comments.list", …] }
+{ "tk": "tk", "protocol": 2, "verbs": 18, "methods": ["board.get", "comments.list", …] }
 ```
 
 Clients must fail loudly on drift — `expectContract()` throws `ContractMismatch` when either version differs. `protocol` bumps on envelope changes (fields, error kinds); `verbs` bumps when methods, params, or result shapes change.
@@ -281,7 +282,7 @@ Verbs marked **fan-out** also accept `workspaces?: string[]` (registry keys); se
 | `message.send` | `{ id, body, session?, attachments? }` → `TaskMessage` `{ task, thread, from, author, session, at, body, attachments: [{ path, evidence? }], questions, replies, state, unanswered }` — an agent's message on a task (see [Task messages](#task-messages)); `:::question` blocks in `body` become `questions`; each attachment path is stored as evidence. Added in `verbs: 16`, as are all `message.*` verbs |
 | `message.list` | `{ id }` → `{ messages, counts: { total, open, answered, openQuestions } }` — the task's messages, oldest first |
 | `message.answer` | `{ id, thread, answers?, note? }` → `TaskMessage` — one reply: `answers` maps a question key to picks (`string[]`: label, 1-based number or unique prefix, normalized to labels) or text (`string`; on a choice question it is "Other"); at least one answer or a note. An unknown key or choice, several picks on a single question, or picks on a text question fail `validation`; an unknown thread `not_found` |
-| `message.inbox` | fan-out; `{ all? }` → open agent messages that still ask something (`all`: plain open messages too), newest first: each a `TaskMessage` plus `id` (the task id), `title`, `status`, `updatedAt`; closed tasks are left out. `mergeFanoutLists` qualifies rows as `<key>:<id>` |
+| `message.inbox` | fan-out; `{ all?, answered? }` → open agent messages that still ask something (`all`: plain open messages too; `answered`: answered messages too, their `updatedAt` the last reply's time), newest first by `updatedAt`: each a `TaskMessage` plus `id` (the task id), `title`, `status`, `updatedAt`; closed tasks are left out. `mergeFanoutLists` qualifies rows as `<key>:<id>`. `answered` added in `verbs: 18` (the web Inbox's Sent group) |
 | `agent.deliveries` | fan-out; `{ session }` → `{ session, cursor, items: [{ seq, task, kind: comment|approved|rejected|note|answer, at, actor, comment?, answer? }] }` — deliveries for an agent session: review on the tasks it finished, answers to the messages it sent (see [Agent deliveries](#agent-deliveries)). `answer` added in `verbs: 16` |
 | `agent.ack` | `{ session, seq }` → `{ session, cursor }` — marks that workspace's deliveries up to `seq` delivered; the cursor never moves back |
 | `runtime.list` | — |
@@ -295,7 +296,7 @@ Verbs marked **fan-out** also accept `workspaces?: string[]` (registry keys); se
 
 ### Cross-workspace fan-out
 
-The read verbs marked **fan-out** (`board.get`, `issue.list|ready|blocked|search|query|stale|orphans`, `views.*`, `agent.deliveries`, `message.inbox`) answer for every registered workspace when a daemon request carries no `root` (over MCP: no `transport.bind` root and no `root` argument). With a `root` they behave exactly as before and return the verb's bare value. Write verbs and id-addressed reads (`issue.show`, `issue.children`, `issue.epic`, …) are not fanned out: without `root` they still fail `root_invalid`. The in-process web dispatcher always injects a root, so it never fans out.
+The read verbs marked **fan-out** (`board.get`, `issue.list|ready|blocked|search|query|stale|orphans`, `views.*`, `agent.deliveries`, `message.inbox`) answer for every registered workspace when a daemon request carries no `root` (over MCP: no `transport.bind` root and no `root` argument). With a `root` they behave exactly as before and return the verb's bare value. Write verbs and id-addressed reads (`issue.show`, `issue.children`, `issue.epic`, …) are not fanned out: without `root` they still fail `root_invalid`. The web `/api/rpc` injects a root unless the request carries `x-tk-project: *` (see [Web HTTP endpoints](#web-http-endpoints)); then it fans out the same way.
 
 ```jsonc
 // request: no root
@@ -363,7 +364,7 @@ type R = VerbResult<"issue.show">;                  // the issue as it arrives a
 type L = VerbResult<"issue.list", "rootless">;      // FanoutResult<issue[]>: the daemon's envelope without root
 ```
 
-`VerbResult<M>` is the rooted value (a call with `root`, and every call on the web `/api/rpc`, which always resolves one project). `VerbResult<M, "rootless">` wraps a fan-out verb's value in `FanoutResult` and is the plain value for other verbs. Results go through `Wire<T>` (what `JSON.stringify` then `JSON.parse` makes of a value). Handlers are typed from the surface methods they call, so a result is only as precise as the surface operation (some views return `Record<string, unknown>` wire objects). The web app's `rpc(method, params, { project })` and `useRpcQuery` (`packages/web-app/src/lib/rpc.ts`) are typed from these exports; adding or changing a verb updates the client types with no further edit.
+`VerbResult<M>` is the rooted value (a call with `root`, and a call on the web `/api/rpc` that names one project or none). `VerbResult<M, "rootless">` wraps a fan-out verb's value in `FanoutResult` and is the plain value for other verbs. Results go through `Wire<T>` (what `JSON.stringify` then `JSON.parse` makes of a value). Handlers are typed from the surface methods they call, so a result is only as precise as the surface operation (some views return `Record<string, unknown>` wire objects). The web app's `rpc(method, params, { project })` and `useRpcQuery` (`packages/web-app/src/lib/rpc.ts`) are typed from these exports; adding or changing a verb updates the client types with no further edit.
 
 ## Consuming from code
 

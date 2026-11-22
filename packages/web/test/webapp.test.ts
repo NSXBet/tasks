@@ -229,6 +229,46 @@ describe("project key on /api/rpc (W10)", () => {
   });
 });
 
+describe("all projects on /api/rpc (x-tk-project: *, the Inbox)", () => {
+  it("dispatches a fan-out verb without root and returns the envelope; a rooted-only verb fails root_invalid", async () => {
+    const first = await workspace();
+    const second = await workspace();
+    expect(await recordWorkspace(first)).toBe(true);
+    expect(await recordWorkspace(second)).toBe(true);
+    const server = await startWebServer({ root: first, port: 0, appDist: null });
+    try {
+      const a = await (await rpc(server.url, "issue.create", { title: "asks in first" })).json() as { value: { id: string } };
+      const b = await (await rpc(server.url, "issue.create", { title: "says in second" }, workspaceKey(second))).json() as { value: { id: string } };
+      const ask = ":::question\nWhich way?\n- [ ] Left\n- [ ] Right\nRecommended: Left\nStopped: cannot pick\n:::";
+      expect((await (await rpc(server.url, "message.send", { id: a.value.id, body: ask, session: "s-1" })).json() as { ok: boolean }).ok).toBe(true);
+      expect((await (await rpc(server.url, "message.send", { id: b.value.id, body: "FYI done", session: "s-2" }, workspaceKey(second))).json() as { ok: boolean }).ok).toBe(true);
+      type Envelope = { ok: boolean; value: { workspaces: { key: string; value: { id: string; thread: string; unanswered: string[] }[] }[]; skipped: unknown[] } };
+      const all = await (await rpc(server.url, "message.inbox", { all: true, answered: true }, "*")).json() as Envelope;
+      expect(all.ok).toBe(true);
+      const rows = (key: string) => all.value.workspaces.find((ws) => ws.key === key)?.value ?? [];
+      expect(rows(workspaceKey(first)).map((row) => row.id)).toEqual([a.value.id]);
+      expect(rows(workspaceKey(first))[0]!.unanswered).toEqual(["q1"]);
+      expect(rows(workspaceKey(second)).map((row) => row.id)).toEqual([b.value.id]);
+      // The verb's own filter narrows the fan-out.
+      const narrowed = await (await rpc(server.url, "message.inbox", { all: true, workspaces: [workspaceKey(second)] }, "*")).json() as Envelope;
+      expect(narrowed.value.workspaces.map((ws) => ws.key)).toEqual([workspaceKey(second)]);
+      // Answered messages appear only with `answered`.
+      const thread = rows(workspaceKey(first))[0]!.thread;
+      expect((await (await rpc(server.url, "message.answer", { id: a.value.id, thread, answers: { q1: ["Left"] } }, workspaceKey(first))).json() as { ok: boolean }).ok).toBe(true);
+      const open = await (await rpc(server.url, "message.inbox", { workspaces: [workspaceKey(first)] }, "*")).json() as Envelope;
+      expect(open.value.workspaces[0]!.value).toEqual([]);
+      const sent = await (await rpc(server.url, "message.inbox", { answered: true, workspaces: [workspaceKey(first)] }, "*")).json() as Envelope;
+      expect(sent.value.workspaces[0]!.value.map((row) => row.id)).toEqual([a.value.id]);
+      // Without the header nothing changed: the rooted value (an array) for the active workspace.
+      const rooted = await (await rpc(server.url, "message.inbox", { all: true })).json() as { value: unknown };
+      expect(Array.isArray(rooted.value)).toBe(true);
+      const show = await rpc(server.url, "issue.show", { id: a.value.id }, "*");
+      expect(show.status).toBe(400);
+      expect(((await show.json()) as { error: { kind: string } }).error.kind).toBe("root_invalid");
+    } finally { await server.close(); }
+  });
+});
+
 describe("/ws live channel (W11)", () => {
   const collect = (url: string, headers?: Record<string, string>) => {
     const frames: Array<Record<string, unknown>> = [];
@@ -262,6 +302,28 @@ describe("/ws live channel (W11)", () => {
       const event = taskEvent(workspaceKey(second))!;
       expect(typeof event["type"]).toBe("string");
       expect(typeof event["seq"]).toBe("number");
+    } finally { live.socket.close(); await server.close(); }
+  });
+
+  it("forwards the cross-project stream: events of a registered project nobody opened arrive tagged with its key", async () => {
+    const first = await workspace();
+    const other = await workspace();
+    await recordWorkspace(other);
+    const server = await startWebServer({ root: first, port: 0, appDist: null });
+    const live = collect(server.url);
+    try {
+      await live.opened;
+      await live.until(() => live.frames.some((f) => f["type"] === "hello"));
+      // Give the merged tail a moment to pin its cursors, then write in the other project from outside the server.
+      await new Promise((r) => setTimeout(r, 400));
+      const made = Bun.spawnSync([process.execPath, join(import.meta.dir, "../../cli/src/tk.ts"), "-C", other, "q", "written elsewhere"], { stdout: "pipe", stderr: "pipe" });
+      expect(made.exitCode).toBe(0);
+      const id = new TextDecoder().decode(made.stdout).trim().split("\n").pop()!;
+      await live.until(() => live.frames.some((f) => f["project"] === workspaceKey(other) && f["issueId"] === id), 10_000);
+      const frame = live.frames.find((f) => f["project"] === workspaceKey(other) && f["issueId"] === id)!;
+      expect(typeof frame["seq"]).toBe("number");
+      expect(typeof frame["type"]).toBe("string");
+      expect(frame["path"]).toBeUndefined();
     } finally { live.socket.close(); await server.close(); }
   });
 
