@@ -4,7 +4,7 @@ import { useToasts } from "@/store/toast";
 export const Toaster = () => {
   const items = useToasts((state) => state.items);
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col gap-2" role="region" aria-label="notifications" aria-live="polite">
+    <div className="pointer-events-none fixed bottom-4 right-4 z-[200] flex flex-col gap-2" role="region" aria-label="notifications" aria-live="polite">
       {items.map((item) => (
         <div
           key={item.key}

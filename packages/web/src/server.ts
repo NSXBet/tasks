@@ -937,12 +937,12 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
    * workspace are dropped (one page shows one workspace). Null when the address is not qualified.
    */
   const qualifiedAddress = async (url: URL, built: boolean): Promise<{ url: URL; root: string } | { error: string } | null> => {
-    // `/legacy/…` carries the same page routes; the rewrite keeps the prefix. Only `/p/<key>/tasks/<id>/diff|file`
-    // is a qualified page address while the new app is built (the bare `/p/<key>/tasks/<id>` is its own route); unbuilt, that
-    // route falls back to the legacy task page, so it is rewritten like the others.
+    // `/legacy/…` carries the same page routes; the rewrite keeps the prefix. While the new app is built, every
+    // `/p/<key>/tasks/<id>[/diff|/file]` is its own route (the review screens live there), so it is not rewritten;
+    // unbuilt, those routes fall back to the legacy page, so they are rewritten like the others.
     const legacyPrefix = url.pathname.startsWith("/legacy/") ? "/legacy" : "";
     const path = url.pathname.slice(legacyPrefix.length);
-    const project = legacyPrefix !== "" ? null : new RegExp(`^/p/([^/]+)(/tasks/[^/]+(?:/(?:diff|file))${built ? "" : "?"}/?)$`).exec(path);
+    const project = legacyPrefix !== "" || built ? null : /^\/p\/([^/]+)(\/tasks\/[^/]+(?:\/(?:diff|file))?\/?)$/.exec(path);
     const inPath = /^\/tasks\/([^/]+?)(\/(?:diff|file))?\/?$/.exec(path);
     const pathQualified = inPath === null ? null : parseQualifiedId(decodeURIComponent(inPath[1]!));
     const reviewRaw = url.searchParams.get(REVIEW_PARAM);

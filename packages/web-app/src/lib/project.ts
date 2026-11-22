@@ -27,3 +27,11 @@ export const projectsFromSearch = (search: string): readonly string[] => {
   }
   return [...keys];
 };
+
+/** `/p/<key>/tasks/<id>/diff[?file=]`: the full-page diff review. */
+export const diffPath = (project: string, id: string, file?: string): string =>
+  `${taskPath(project, id)}/diff${file !== undefined && file !== "" ? `?file=${encodeURIComponent(file)}` : ""}`;
+
+/** `/p/<key>/tasks/<id>/file?path=` (code or doc) or `?evidence=<ev-id>`: the artifact views. */
+export const filePath = (project: string, id: string, target: { readonly path: string } | { readonly evidence: string }): string =>
+  `${taskPath(project, id)}/file?${"path" in target ? `path=${encodeURIComponent(target.path)}` : `evidence=${encodeURIComponent(target.evidence)}`}`;

@@ -100,7 +100,7 @@ describe("new app at / and legacy page at /legacy/ (W15)", () => {
 });
 
 describe("one address scheme with qualified ids (tasks-c2g8 x tasks-xric)", () => {
-  it("/p/<key>/tasks/<id> is the new app; /p/<key>/tasks/<id>/diff, /tasks/<key>:<id> and plain links open /legacy/ in the right workspace", async () => {
+  it("/p/<key>/tasks/<id> is the new app; /p/<key>/tasks/<id>/diff|file are the new app; /tasks/<key>:<id> and plain links open /legacy/ in the right workspace", async () => {
     const first = await workspace();
     const second = await workspace();
     expect(await recordWorkspace(first)).toBe(true);
@@ -115,8 +115,15 @@ describe("one address scheme with qualified ids (tasks-c2g8 x tasks-xric)", () =
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("new app");
       expect(await served()).toBe(first);
-      // Diff and file pages of a qualified address open the old page, workspace settled first.
-      const diff = await fetch(`${server.url}/p/${k2}/tasks/tk-1/diff?file=a.ts`, nav);
+      // The review screens (diff, file) are the new app's too: served as-is, the project key in the address.
+      for (const sub of ["diff?file=a.ts", "file?path=a.ts", "file?evidence=ev-abc123"]) {
+        const screen = await fetch(`${server.url}/p/${k2}/tasks/tk-1/${sub}`, nav);
+        expect(screen.status).toBe(200);
+        expect(await screen.text()).toContain("new app");
+      }
+      expect(await served()).toBe(first);
+      // The old un-prefixed form still opens the old page, workspace settled first.
+      const diff = await fetch(`${server.url}/tasks/${k2}:tk-1/diff?file=a.ts`, nav);
       expect(diff.status).toBe(303);
       expect(diff.headers.get("location")).toBe("/legacy/tasks/tk-1/diff?file=a.ts");
       expect(await served()).toBe(second);
@@ -134,7 +141,7 @@ describe("one address scheme with qualified ids (tasks-c2g8 x tasks-xric)", () =
       expect(unknown.status).toBe(400);
       expect(await served()).toBe(first);
       // A confirmation page (no switch) for a cross-site navigation.
-      const cross = await fetch(`${server.url}/p/${k2}/tasks/tk-1/diff`, { redirect: "manual", headers: { "sec-fetch-site": "cross-site" } });
+      const cross = await fetch(`${server.url}/tasks/${k2}:tk-1/diff`, { redirect: "manual", headers: { "sec-fetch-site": "cross-site" } });
       expect(cross.status).toBe(200);
       expect(await served()).toBe(first);
     } finally { await server.close(); }

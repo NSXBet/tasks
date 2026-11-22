@@ -3,6 +3,7 @@ import { Shell } from "@/components/shell";
 import { TaskPage } from "@/features/task/task-page";
 import { validateTaskSearch } from "@/features/task/search";
 import { InboxPage, ProjectPage, ReviewPage, WelcomePage } from "@/routes/pages";
+import { reviewRoutes } from "@/review/routes";
 
 const rootRoute = createRootRoute({
   component: () => (
@@ -23,7 +24,7 @@ const inboxRoute = createRoute({ getParentRoute: () => rootRoute, path: "/inbox"
 const projectRoute = createRoute({ getParentRoute: () => rootRoute, path: "/p/$key", component: ProjectPage });
 const taskRoute = createRoute({ getParentRoute: () => rootRoute, path: "/p/$key/tasks/$id", component: TaskPage, validateSearch: validateTaskSearch });
 
-export const routeTree = rootRoute.addChildren([indexRoute, reviewRoute, inboxRoute, projectRoute, taskRoute]);
+export const routeTree = rootRoute.addChildren([indexRoute, reviewRoute, inboxRoute, projectRoute, taskRoute, ...reviewRoutes(rootRoute)]);
 
 export const createAppRouter = (history?: RouterHistory) =>
   createRouter({ routeTree, ...(history !== undefined ? { history } : {}) });
