@@ -9,10 +9,9 @@ const Page = ({ title, children }: { readonly title: string; readonly children?:
 
 export const WelcomePage = () => (
   <Page title="tk web">
-    <p>Pick a view in the left bar: List, Board, Graph, Insights or Review.</p>
+    <p>Pick a view in the left bar: Inbox, Review, List, Board, Graph or Insights.</p>
   </Page>
 );
-export const InboxPage = () => <Page title="Inbox">Placeholder: the cross-project inbox lands here.</Page>;
 
 export const ProjectPage = () => {
   const { key } = useParams({ from: "/p/$key" });

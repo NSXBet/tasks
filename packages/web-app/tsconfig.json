@@ -18,7 +18,8 @@
     "paths": {
       "@/*": ["src/*"],
       "@tasks/rpc-protocol": ["../rpc/src/protocol.ts"],
-      "@tasks/domain/review-record": ["../domain/src/review-record.ts"]
+      "@tasks/domain/review-record": ["../domain/src/review-record.ts"],
+      "@tasks/surface/inbox": ["../surface/src/inbox.ts"]
     }
   },
   "include": ["src", "test", "e2e", "scripts", "vite.config.ts", "playwright.config.ts"]

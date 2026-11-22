@@ -9,7 +9,9 @@
  *   {type:"error",    project, message}
  *   {project, seq, type, at, issueId?, counts?, data?}   a task event; `type` is the event-log line type
  * Client to server: {type:"watch", project} opens a project the server has not served yet.
- * `project` is always a workspace key; a merged cross-project stream (step 1.4) reuses this shape.
+ * `project` is always a workspace key. The server also forwards the cross-project stream (every registered
+ * project, same shape), so events of projects the page never named arrive too; only those the page follows
+ * (its address, a bundle, the server's own) raise toasts, except a new agent message, which toasts from anywhere.
  */
 import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "@/store/toast";
@@ -49,9 +51,13 @@ export const invalidateForReview = (client: QueryClient, frame: ReviewFrame): vo
   }
 };
 
-/** Invalidate everything cached for the message's project (plus the project-less cache, which the server answers from its active workspace). */
+/**
+ * Invalidate everything cached for the message's project (plus the project-less cache, which the server answers
+ * from its active workspace, and the all-projects cache `["rpc", "*"]`, which every project feeds: the Inbox).
+ */
 export const invalidateFor = (client: QueryClient, event: LiveEvent, activeProject: string | null): void => {
   void client.invalidateQueries({ queryKey: ["rpc", event.project] });
+  void client.invalidateQueries({ queryKey: ["rpc", "*"] });
   if (activeProject === event.project) void client.invalidateQueries({ queryKey: ["rpc", ""] });
 };
 
@@ -76,6 +82,10 @@ export const taskToast = (event: LiveEvent & { readonly data?: Record<string, un
     return null;
   }
   if (event.type !== "task.comment") return null;
+  if (data["kind"] === "message" && data["from"] === "agent") {
+    const questions = typeof data["questions"] === "number" ? data["questions"] : 0;
+    return `${id} · ${clip(data["author"] ?? "agent", 40)} ${questions > 0 ? `asks ${questions} question${questions === 1 ? "" : "s"}` : "sent a message"}`;
+  }
   if (data["kind"] === "note") return `${id} · ${clip(data["author"] ?? data["actor"] ?? "someone", 40)}: ${clip(data["body"], 80)}`;
   if (data["kind"] === "review" && data["to"] === "sent") return "sent";
   if (data["kind"] === "review" && data["to"] === "open" && data["from"] !== "open") {
@@ -156,7 +166,13 @@ export const connectLive = (client: QueryClient, options: LiveOptions = {}): Liv
         return;
       }
       if (isReviewFrame(data)) { invalidateForReview(client, data); return; }
-      if (isLiveEvent(data)) { invalidateFor(client, data, activeProject); notify(data); }
+      if (isLiveEvent(data)) {
+        invalidateFor(client, data, activeProject);
+        // Toasts for the projects the page follows; a new agent message toasts from any project (the Inbox's news).
+        const followed = data.project === activeProject || watched.has(data.project);
+        const message = data.type === "task.comment" && (data as { data?: { kind?: unknown } }).data?.kind === "message";
+        if (followed || message) notify(data);
+      }
     };
     ws.onclose = () => {
       socket = null;

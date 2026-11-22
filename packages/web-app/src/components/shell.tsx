@@ -14,6 +14,7 @@ import { useRpcQuery } from "@/lib/queries";
 import { reviewPath } from "@/lib/project";
 import { useCurrentProject, useProjects, useServerStatus } from "@/lib/session";
 import { useShellKeys } from "@/lib/shell-keys";
+import { useInbox, waitingCount } from "@/features/inbox/inbox-page";
 import { useUi } from "@/store/ui";
 
 const item = "flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground";
@@ -113,6 +114,14 @@ export const Shell = ({ children }: { readonly children: ReactNode }) => {
   const listed = /\/(list|board|graph|insights)\/?$/.exec(pathname)?.[1];
   const view = listed !== undefined ? listed : /\/inbox\/?$/.test(pathname) ? "inbox" : /\/file\/?$/.test(pathname) ? "file" : /\/(?:review|diff)\/?$/.test(pathname) ? "review" : /\/tasks\/[^/]+\/?$/.test(pathname) ? "task" : "home";
   useEffect(() => { document.title = `tk web · ${view}`; }, [view]);
+  const inboxing = /\/inbox\/?$/.test(pathname);
+  const inbox = useInbox(null);
+  const inboxCount = inbox.all === null ? 0 : waitingCount(inbox.all.rows);
+  const inboxClick = (event: MouseEvent<HTMLAnchorElement>): void => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    router.history.push("/inbox");
+  };
   const reviewing = /\/review\/?$/.test(pathname) || /\/diff\/?$/.test(pathname) || /\/file\/?$/.test(pathname);
 
   return (
@@ -133,7 +142,7 @@ export const Shell = ({ children }: { readonly children: ReactNode }) => {
       <div className="flex min-h-0 flex-1">
         {collapsed ? null : (
           <nav aria-label="tk web" className="flex w-52 shrink-0 flex-col gap-1 border-r border-border bg-muted p-3 max-[900px]:fixed max-[900px]:inset-y-0 max-[900px]:left-0 max-[900px]:z-40 max-[900px]:shadow-xl">
-            <Link to="/inbox" className={item} activeProps={{ className: `${item} bg-accent text-accent-foreground` }}><Inbox size={16} />Inbox</Link>
+            <a className={`${item}${inboxing ? " bg-accent text-accent-foreground" : ""}`} href="/inbox" onClick={inboxClick} data-view="inbox"><Inbox size={16} />Inbox<span className="ml-auto text-xs" data-testid="inbox-count">{inboxCount > 0 ? inboxCount : ""}</span></a>
             <a className={`${item}${reviewing ? " bg-accent text-accent-foreground" : ""}`} href={reviewHref} onClick={reviewClick} data-view="review"><GitPullRequest size={16} />Review<span className="ml-auto text-xs" data-testid="review-count">{reviewCount > 0 ? reviewCount : ""}</span></a>
             <div className="my-2 border-t border-border" />
             {([["list", LayoutList, "List", counts.list], ["board", Columns3, "Board", counts.board], ["graph", Network, "Graph", counts.graph], ["insights", BarChart3, "Insights", null]] as const).map(([view, Icon, label, count]) => (

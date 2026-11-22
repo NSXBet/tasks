@@ -18,6 +18,9 @@ export default defineConfig({
       // The pure review rules (verdict, queue, tally, next-to-review, TASKS rows) have one implementation, in
       // @tasks/domain; this entry point is its dependency-free file (no zod, no server code in the bundle).
       "@tasks/domain/review-record": src("../domain/src/review-record.ts"),
+      // The Inbox model (grouping, rows) is shared with the TUI in @tasks/surface; this file and the fan-out
+      // helpers it imports are dependency-free (type-only imports otherwise).
+      "@tasks/surface/inbox": src("../surface/src/inbox.ts"),
     },
   },
   build: {

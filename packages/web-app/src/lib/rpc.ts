@@ -9,15 +9,18 @@
  *
  * Project addressing (W10): `{ project }` is sent as the `x-tk-project`
  * request header. Without it the server answers for its active workspace,
- * which is what the legacy page relies on. `/api/rpc` always resolves one
- * workspace, so results are the rooted type; the rootless fan-out envelope
- * (`VerbResult<M, "rootless">`) only exists on the daemon.
+ * which is what the legacy page relies on. A named project (or none) gives
+ * the rooted type; `rpcAll` sends `x-tk-project: *` (every registered
+ * project, rootless dispatch) and gets the fan-out envelope, typed
+ * `VerbResult<M, "rootless">`.
  */
-import type { RpcRequest, RpcResponse, RpcWireError, VerbContract, VerbMethod, VerbParams, VerbResult } from "@tasks/rpc/types";
+import type { FanoutMethod, RpcRequest, RpcResponse, RpcWireError, VerbContract, VerbMethod, VerbParams, VerbResult } from "@tasks/rpc/types";
 import { PROTOCOL_VERSION } from "@tasks/rpc-protocol";
 
 /** The request header that names the project a call is for. Mirrors `PROJECT_HEADER` in `packages/web/src/server.ts`. */
 export const PROJECT_HEADER = "x-tk-project";
+/** `x-tk-project: *`: every registered project. Mirrors `ALL_PROJECTS` in `packages/web/src/server.ts`. */
+export const ALL_PROJECTS = "*";
 
 /** Every verb the server serves; the contract is the verb table's own types. */
 export type RpcMethod = VerbMethod;
@@ -59,6 +62,13 @@ export const rpc = async <M extends RpcMethod>(
   if (body.ok === true) return body.value as RpcResult<M>;
   throw new RpcError(body.error?.kind ?? "transport", body.error?.message ?? `HTTP ${response.status}`, response.status);
 };
+
+/** A fan-out verb's value over every registered project: `{ workspaces: [{ key, path, value }], skipped }`. */
+export type RpcAllResult<M extends FanoutMethod> = VerbResult<M, "rootless">;
+
+/** {@link rpc} for every registered project (`x-tk-project: *`): only fan-out verbs, answered with the envelope. */
+export const rpcAll = <M extends FanoutMethod>(method: M, params: RpcParams<M>, options: Omit<RpcOptions, "project"> = {}): Promise<RpcAllResult<M>> =>
+  rpc(method, params, { ...options, project: ALL_PROJECTS }) as unknown as Promise<RpcAllResult<M>>;
 
 /** One issue as the board serves it (`board.get`), the shape every screen reads. */
 export type BoardIssue = RpcResult<"board.get">["issues"][number];
