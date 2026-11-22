@@ -664,6 +664,8 @@ tk answer tk-abc m-mwr6yj9z-kqc1bi --pick q1=2 --note "go ahead"
 - `tk answer <id> <thread>`: `--pick <key>=<choice>` (repeatable; a choice is its label, its number or a unique prefix; several on a multi question), `--text <key>=<text>` (free text, or "Other" on a choice question), `--note <text>`; with one question the `<key>=` may be left out. One reply answers any number of the questions; unanswered ones are listed as such to the agent.
 - Storage, verbs (`message.send|list|answer|inbox`) and the delivery: [RPC API → Task messages](/rpc/#task-messages).
 
+**In the browser: the Inbox.** `tk web` → Inbox (key `6`, `/inbox`) lists, across every registered project, the tasks an agent wrote on and the tasks waiting for review, grouped as Plannotator's Inbox: *Stopped on you*, *Holding up work*, *Waiting on you*, *New since you looked*, *Ready to review*, *Sent*, *Quiet*. Each row shows the project, task id, title, who asked, age, an unread dot and the open-question count. The project filter narrows to one project (`/p/<key>/inbox` starts on it). Opening a row shows the agent's message with each question as a card (choices, the Recommended choice, Stopped / Holds up, Other with free text, Add note, Skip, Accept recommended), the earlier replies, and one reply box: **Send** (or ⌘↵) answers every card plus your note in one reply, delivered to the asking session like `tk answer`. A ready-to-review row opens the Review screen. `j`/`k` move, `u` marks unread; read state is kept in the browser. The same conversation shows on the task page (Comments tab → Messages). Updates arrive live from every project.
+
 ### Waiting for review
 
 Every committed `tk` write (CLI, TUI, web, daemon, agent extension) appends one line per change to
