@@ -1,14 +1,14 @@
 import { createContext, useContext } from "react";
 import type { UpdatePatch } from "@tasks/surface";
 import type { HunkDiffFile, HunkDiffThemeName } from "@tasks/review/opentui";
-import type { ReviewThread } from "@tasks/review";
+import type { CreateThreadInput, ReviewThread } from "@tasks/review";
 import type { Board, FilterKind, ImageSize, TuiStore } from "../store.js";
 import type { ReviewSource } from "../review/source.js";
 import type { WatchEvent } from "@tasks/surface";
 import type { MainTab, TasksFilter } from "./review-filter.js";
 import type { InboxViewState } from "./inbox.js";
 
-export type ViewKind = "list" | "board" | "graph" | "insights" | "inbox" | "task" | "artifact" | "diff";
+export type ViewKind = "list" | "board" | "graph" | "insights" | "inbox" | "task" | "artifact" | "diff" | "annotate";
 
 /** The nav rail's column width when shown (nav.tsx). */
 export const NAV_RAIL_WIDTH = 18;
@@ -67,6 +67,15 @@ export interface ComposerState {
 export type ArtifactTarget =
   | { readonly kind: "file"; readonly path: string }
   | { readonly kind: "evidence"; readonly id: string; readonly name: string };
+
+/** What the annotator (`tk://annotate/<id>[?file=]`) shows: a task's description (path null) or a markdown file in its worktree. */
+export interface AnnotateTarget {
+  readonly issueId: string;
+  readonly path: string | null;
+}
+
+/** A new note for `review.thread.create`: placement, body and the quote anchor. */
+export type NoteInput = Omit<CreateThreadInput, "author">;
 
 /** An explicit review-composer placement (the artifact view's line, block, file and evidence comments). */
 export interface ReviewPlacement {
@@ -168,6 +177,10 @@ export interface AppState {
   readonly taskTab: MainTab;
   /** The artifact view's target; null = the review's selected file. */
   readonly artifact: ArtifactTarget | null;
+  /** The annotator's document; null = the description of the task the task view shows. */
+  readonly annotate: AnnotateTarget | null;
+  /** A view's own text input (the annotator's comment box or search line) has the keys: the shell keeps out. */
+  readonly inputCaptured: boolean;
   /** The cross-project Inbox (`5`): rows, filter and registry; `enabled` false without a daemon source. */
   readonly inbox: InboxViewState;
   readonly toast: string | null;
@@ -230,8 +243,20 @@ export interface AppActions {
    * null → the first file still needing review, else the first file) and `hunkIndex`.
    */
   readonly openDiffModalAt: (path: string | null, hunkIndex: number | null) => void;
-  /** Open the artifact view (D-05) on a file or an evidence blob of the review's task. */
+  /** Open the artifact view (D-05) on a file or an evidence blob of the review's task; a markdown file opens in the annotator. */
   readonly openArtifact: (target: ArtifactTarget) => void;
+  /** Open the annotator on a task's description or a markdown file in its worktree. */
+  readonly openAnnotate: (target: AnnotateTarget) => void;
+  /** Hand every key to a view's own text input (true) or give them back (false). */
+  readonly setInputCaptured: (captured: boolean) => void;
+  /** The annotator's a / c / d: a review thread with a quote anchor on the task. */
+  readonly createNote: (issueId: string, input: NoteInput) => Promise<void>;
+  /** Edit a note's text; a note already sent becomes new again (E sends it once more). */
+  readonly editNote: (issueId: string, threadId: string, commentId: string, body: string) => Promise<void>;
+  /** Remove notes (dismissed: kept on the record, gone from the document). */
+  readonly removeNotes: (issueId: string, threadIds: readonly string[]) => Promise<void>;
+  /** E / R: send these notes to the agent (review.send); `resend` reopens sent ones first. */
+  readonly sendNotes: (issueId: string, threadIds: readonly string[], resend: boolean) => Promise<void>;
   /** Open (or re-target) the live review session for one issue. */
   readonly openReview: (id: string | null) => void;
   /** Load (or retarget) the review session without changing the view. */

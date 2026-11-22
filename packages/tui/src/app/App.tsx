@@ -8,12 +8,14 @@ import { startReviewWatch } from "../review/live.js";
 import { applyHunkEdit, hunkEditRange, readHunkRegion } from "../review/edit.js";
 import type { BootSlots } from "./routes.js";
 import type { MainTab, TasksFilter } from "./review-filter.js";
-import { AppContext, useApp, type AppActions, type AppContextValue, type AppState, type ArtifactTarget, type ReviewState, type ViewKind } from "./context.js";
+import { AppContext, useApp, type AnnotateTarget, type AppActions, type AppContextValue, type AppState, type ArtifactTarget, type ReviewState, type ViewKind } from "./context.js";
 import { Composer } from "./composer.js";
 import { HelpOverlay } from "./help.js";
 import { NavRail } from "./nav.js";
 import { TaskView } from "./task.js";
 import { ArtifactView } from "./artifact.js";
+import { AnnotateView } from "./annotate.js";
+import { isDocPath } from "@tasks/review/taskview";
 import { DiffView, DiffModal, HUNK_SHELL_KEYS, locationThreads, reviewTarget } from "./diff.js";
 import { needsReview } from "@tasks/review/taskview";
 import { IssueList } from "./list.js";
@@ -96,6 +98,8 @@ export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageS
   const [taskTab, setTaskTab] = useState<MainTab>("evidence");
   const [review, setReview] = useState<ReviewState | null>(null);
   const [artifact, setArtifact] = useState<ArtifactTarget | null>(null);
+  const [annotate, setAnnotate] = useState<AnnotateTarget | null>(boot?.annotate ?? null);
+  const [inputCaptured, setInputCaptured] = useState(false);
   const commentStoreRef = useRef<ReviewCommentStore | null>(null);
   const [insightsSel, setInsightsSel] = useState({ panel: 0, row: 0 });
   const [toast, setToast] = useState<string | null>(null);
@@ -413,11 +417,77 @@ export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageS
       setDiffOpen(true);
     },
     openArtifact: (target) => {
+      // A markdown file opens in the annotator (real selection, notes), not as a read-only DOC.
+      const issueId = review?.issueId ?? detailRef.current;
+      if (target.kind === "file" && isDocPath(target.path) && issueId !== null) {
+        setAnnotate({ issueId, path: target.path });
+        setDiffOpen(false);
+        setView("annotate");
+        setHelpOpen(false);
+        setPaletteOpen(false);
+        return;
+      }
       setArtifact(target);
       setDiffOpen(false);
       setView("artifact");
       setHelpOpen(false);
       setPaletteOpen(false);
+    },
+    openAnnotate: (target) => {
+      setAnnotate(target);
+      setReviewId(target.issueId);
+      setDiffOpen(false);
+      setView("annotate");
+      setHelpOpen(false);
+      setPaletteOpen(false);
+    },
+    setInputCaptured,
+    createNote: async (issueId, input) => {
+      try {
+        await reviewStore().createThread(issueId, { ...input, author: actor });
+        const threads = (await reviewStore().listThreads(issueId)).threads;
+        setReview((current) => current === null || current.issueId !== issueId ? current : { ...current, threads });
+        notify(input.anchor?.kind === "looks_good" ? "✓ looks good" : input.anchor?.kind === "delete" ? "✗ marked for removal" : "note added");
+      } catch {
+        notify("note failed");
+      }
+    },
+    editNote: async (issueId, threadId, commentId, body) => {
+      try {
+        const thread = await reviewStore().editThreadComment(issueId, threadId, commentId, body);
+        // An edited note that was already sent is new again: E sends it once more.
+        if (thread.status === "sent") await reviewStore().setThreadStatus(issueId, threadId, "open", actor);
+        const threads = (await reviewStore().listThreads(issueId)).threads;
+        setReview((current) => current === null || current.issueId !== issueId ? current : { ...current, threads });
+        notify("note edited");
+      } catch {
+        notify("edit failed");
+      }
+    },
+    removeNotes: async (issueId, threadIds) => {
+      try {
+        for (const threadId of threadIds) await reviewStore().setThreadStatus(issueId, threadId, "dismissed", actor);
+        const threads = (await reviewStore().listThreads(issueId)).threads;
+        setReview((current) => current === null || current.issueId !== issueId ? current : { ...current, threads });
+        notify(`removed ${threadIds.length} note${threadIds.length === 1 ? "" : "s"}`);
+      } catch {
+        notify("remove failed");
+      }
+    },
+    sendNotes: async (issueId, threadIds, resend) => {
+      try {
+        if (resend) {
+          const listed = (await reviewStore().listThreads(issueId)).threads;
+          for (const thread of listed) if (threadIds.includes(thread.id) && thread.status === "sent") await reviewStore().setThreadStatus(issueId, thread.id, "open", actor);
+        }
+        const result = await reviewStore().sendOpen(issueId, threadIds);
+        const threads = (await reviewStore().listThreads(issueId)).threads;
+        setReview((current) => current === null || current.issueId !== issueId ? current : { ...current, threads });
+        const n = result.sent.length;
+        notify(n === 0 ? "nothing new to send" : `sent ${n} note${n === 1 ? "" : "s"} to the agent`);
+      } catch {
+        notify("send failed");
+      }
     },
     openReview: (id) => { setReviewId(id); setView("diff"); setHelpOpen(false); setPaletteOpen(false); },
     ensureReview: (id) => setReviewId(id),
@@ -591,8 +661,8 @@ export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageS
 
   const state: AppState = useMemo(() => ({
     store, actor, imageSize, board, stale, view, navHidden, helpOpen, modalId, paletteOpen, filter, search, selected, detailId, composer,
-    boardSel: { ...boardSel }, graphId, graphWalk, diffOpen, review, reviewFilter, tasksFilter, taskTab, artifact, insightsSel: { ...insightsSel }, wipLimit, toast, inbox,
-  }), [inbox, tasksFilter, taskTab, store, actor, imageSize, board, stale, view, navHidden, helpOpen, modalId, paletteOpen, filter, search, selected, detailId, composer, boardSel, graphId, graphWalk, diffOpen, review, reviewFilter, artifact, insightsSel, wipLimit, toast]);
+    boardSel: { ...boardSel }, graphId, graphWalk, diffOpen, review, reviewFilter, tasksFilter, taskTab, artifact, annotate, inputCaptured, insightsSel: { ...insightsSel }, wipLimit, toast, inbox,
+  }), [inbox, tasksFilter, taskTab, store, actor, imageSize, board, stale, view, navHidden, helpOpen, modalId, paletteOpen, filter, search, selected, detailId, composer, boardSel, graphId, graphWalk, diffOpen, review, reviewFilter, artifact, annotate, inputCaptured, insightsSel, wipLimit, toast]);
 
   const value: AppContextValue = useMemo(() => ({ state, actions, lastEvent }), [state, actions, lastEvent]);
 
@@ -627,6 +697,8 @@ export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageS
                 <TaskView key={detailId ?? "first"} />
               ) : view === "artifact" ? (
                 <ArtifactView />
+              ) : view === "annotate" ? (
+                <AnnotateView />
               ) : view === "diff" ? (
                 <DiffView />
               ) : (
@@ -663,6 +735,10 @@ const ShellKeys = (): null => {
       return;
     }
     if (state.composer.mode !== "closed") return;
+    // A view's own text input (the annotator's comment box, its search line) owns every key.
+    if (state.inputCaptured) return;
+    // The annotator owns all its keys (its b / g / i / 1–5 are motions and counts, not view switches).
+    if (state.view === "annotate" && key.sequence !== ":" && key.sequence !== "?" && key.sequence !== "\\") return;
     // The inline hunk edit buffer owns every key (esc cancels it, not the view).
     if ((state.review?.edit ?? null) !== null) return;
     if (key.sequence === ":" ) { actions.setPaletteOpen(true); return; }

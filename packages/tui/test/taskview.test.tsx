@@ -458,7 +458,7 @@ describe("tui artifact view (09-05)", () => {
     }
   }, 30000);
 
-  test("a .md artifact renders as a DOC; c comments the block's line range", async () => {
+  test("a .md artifact opens in the annotator; c on a block files a quote-anchored note with its line range", async () => {
     const { repo, id, worktree } = repoWithWork();
     write(worktree, "docs/task.md", "# Plan\n\nstep one\nstep two\n\n- a\n- b\n");
     tk(repo, "attach", id, "docs/task.md");
@@ -466,26 +466,26 @@ describe("tui artifact view (09-05)", () => {
     try {
       await waitForFrameText(setup, "J/K select · o open", 12000);
       await setup.mockInput.pressKey("o");
-      const doc = await waitForFramePredicate(setup, (frame) => frame.includes("DOC") && frame.includes("· a"), 8000);
+      const doc = await waitForFramePredicate(setup, (frame) => frame.includes("BLOCK") && frame.includes("• a"), 8000);
       expect(doc).toContain(`${id} / docs/task.md`);
       expect(doc).toContain("Plan");
       expect(doc).not.toContain("# Plan");
-      expect(doc).toContain("· b");
-      expect(doc).toContain("selection → lines 1–1 (c)");
+      expect(doc).toContain("• b");
+      expect(doc).toContain("step one step two");
 
       await setup.mockInput.pressKey("j");
-      await waitForFrameText(setup, "selection → lines 3–4 (c)", 6000);
+      await Bun.sleep(80);
       await setup.mockInput.pressKey("c");
-      await waitForFrameText(setup, "comment on docs/task.md:3-4", 6000);
+      await waitForFrameText(setup, "enter save", 6000);
       await Bun.sleep(150); // handlers re-bind after the composer frame draws
       await setup.mockInput.typeText("block note");
       setup.mockInput.pressEnter();
-      const noted = await waitForFrameText(setup, "▸ tester: block note", 8000);
-      const lines = noted.split("\n");
-      // The thread renders under its block (after `step two`, before the list).
-      expect(lines.findIndex((line) => line.includes("step two"))).toBeLessThan(lines.findIndex((line) => line.includes("▸ tester: block note")));
-      expect(lines.findIndex((line) => line.includes("▸ tester: block note"))).toBeLessThan(lines.findIndex((line) => line.includes("· a")));
+      const noted = await waitForFrameText(setup, "NOTES · 1", 8000);
+      expect(noted).toContain("block note");
       expect(tk(repo, "comments", id)).toContain("docs/task.md:3-4");
+      // esc returns to the task view.
+      await setup.mockInput.pressEscape();
+      await waitForFrameText(setup, "◧ v open diff", 6000);
     } finally {
       setup.renderer.destroy();
       await store.close();

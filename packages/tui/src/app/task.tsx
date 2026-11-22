@@ -342,6 +342,8 @@ export const TaskView = () => {
         else actions.openReviewComposer("comment", { filePath: `evidence:${entry.id}`, line: null, endLine: null, evidenceId: entry.id });
         break;
       }
+      // The annotator on the task's description: select, then a / c / d notes that land as review comments.
+      case "a": if (issue !== undefined) actions.openAnnotate({ issueId: issue.id, path: null }); break;
       case "q": actions.quit(); break;
       default: break;
     }

@@ -1,6 +1,7 @@
 import { REVIEW_PARAM, parseReviewParam } from "@tasks/domain";
 import type { ComposerMode, ComposerState, ViewKind } from "./context.js";
-import type { AppActions, AppState } from "./context.js";
+import type { AnnotateTarget, AppActions, AppState } from "./context.js";
+import { annotateRoute } from "./annotate.js";
 import { composerRoute } from "./composer.js";
 import { detailRoute } from "./detail.js";
 import { diffModalRoute, diffViewRoute } from "./diff.js";
@@ -52,6 +53,8 @@ export interface RouteSink {
   readonly setReviewFilter: (ids: readonly string[]) => void;
   readonly openComposer: (mode: Exclude<ComposerMode, "closed">, forId?: string | null, initial?: string) => void;
   readonly openHelp: () => void;
+  /** Open the annotator on a task's description (path null) or a file in its worktree. */
+  readonly openAnnotate: (target: AnnotateTarget) => void;
 }
 
 export type RouteParams = Readonly<Record<string, string>>;
@@ -82,6 +85,7 @@ const routeTable = (): RouteTable => {
       inbox: inboxRoute,
       task: taskViewRoute,
       artifact: artifactRoute,
+      annotate: annotateRoute,
       diff: diffViewRoute,
       detail: detailRoute,
       "diff-modal": diffModalRoute,
@@ -171,7 +175,8 @@ export function resolveTarget(query: string): ResolveResult {
         id: matched["id"] ?? null,
         review,
         apply: (sink) => {
-          entry.apply(sink, matched);
+          // Query parameters (`?file=`) ride along; path segments win on a clash.
+          entry.apply(sink, { ...params, ...matched });
           if (first === undefined) return;
           sink.setReviewFilter(review);
           if (entry.kind === "task") sink.openTask(first);
@@ -197,6 +202,8 @@ export interface BootSlots {
   composer: ComposerState;
   /** The issue id the link addressed — drives the lenient post-fetch existence check; null when no id. */
   targetId: string | null;
+  /** The annotator's document (`tk://annotate/<id>[?file=]`); absent = none. */
+  annotate?: AnnotateTarget | null;
 }
 
 /** Sink that records route writes into a plain BootSlots object for App's initial state. */
@@ -254,6 +261,12 @@ export const bootSink = (): { readonly sink: RouteSink; readonly slots: BootSlot
     openHelp: () => {
       slots.helpOpen = true;
     },
+    openAnnotate: (target) => {
+      slots.view = "annotate";
+      slots.annotate = target;
+      slots.reviewId = target.issueId;
+      slots.targetId = target.issueId;
+    },
   };
   return { sink, slots };
 };
@@ -273,5 +286,6 @@ export const appSink = (state: AppState, actions: AppActions): RouteSink => {
   openHelp: () => {
     if (!state.helpOpen) actions.toggleHelp();
   },
+  openAnnotate: actions.openAnnotate,
   };
 };

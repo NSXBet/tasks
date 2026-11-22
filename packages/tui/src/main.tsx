@@ -6,10 +6,12 @@ import { App } from "./app/App.js";
 import { bootSink, resolveTarget, type BootSlots } from "./app/routes.js";
 import { daemonInboxSource } from "./inbox.js";
 import { openTuiStore, parseImageSize, resolveImageSize, type ImageSize } from "./store.js";
+import { annotateLaunch } from "./annotate/launch.js";
 
 /**
  * tk-tui entry: owns renderer lifecycle, store lifetime, and global keys
- * (ctrl+c/ctrl+q quit). Usage: `bun packages/tui/src/main.tsx [workspace-root] [--image-size WxH]`.
+ * (ctrl+c/ctrl+q quit). Usage: `bun packages/tui/src/main.tsx [workspace-root] [--image-size WxH] [tk://…]`,
+ * or `… annotate <file|task> [--task <id>] [workspace-root]` to open the annotator.
  * Without an argument the workspace is discovered from cwd like the tk CLI;
  * the image flag overrides the workspace's `tuiImage` config key.
  */
@@ -50,6 +52,15 @@ if (linkIndex !== -1) {
   }
 }
 
+// `tk-tui annotate <file|task> [--task <id>]`: boots straight into the annotator (resolved once the store is open).
+let annotate: { readonly arg: string | undefined; readonly task: string | null } | null = null;
+if (args[0] === "annotate") {
+  args.shift();
+  const taskIndex = args.indexOf("--task");
+  const task = taskIndex === -1 ? null : args.splice(taskIndex, 2)[1] ?? null;
+  annotate = { arg: args.shift(), task };
+}
+
 const rootArg = args[0];
 const discovered = rootArg !== undefined ? rootArg : await rootFrom(process.cwd());
 if (discovered !== null) await recordWorkspace(discovered);
@@ -59,6 +70,19 @@ if (discovered === null) {
 }
 
 const store = await openTuiStore(discovered);
+if (annotate !== null) {
+  const board = await store.loadBoard();
+  const launch = annotateLaunch({ ...annotate, issues: board.issues, root: store.surface.store.root, cwd: process.cwd() });
+  const resolved = launch.ok ? resolveTarget(launch.link) : null;
+  if (!launch.ok || resolved === null || !resolved.ok) {
+    process.stderr.write(`tk tui: ${!launch.ok ? launch.error : resolved !== null && !resolved.ok ? resolved.error : "annotate failed"}\n`);
+    await store.close();
+    process.exit(2);
+  }
+  const { sink, slots } = bootSink();
+  resolved.target.apply(sink);
+  boot = slots;
+}
 const config = await readWorkspaceConfig(store.surface.store.tasksDir);
 const imageSize = resolveImageSize(sizeFlag, config.tuiImage);
 const renderer = await createCliRenderer({ exitOnCtrlC: false, screenMode: "alternate-screen", useMouse: true });

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
 import { reviewLocationLabel, reviewThreadCounts, type ReviewThread } from "@tasks/review";
 import { commentStatusBadge, reviewHeaderLabel } from "@tasks/review/lifecycle";
-import { docBlocks, isDocPath, threadLocation, type DocBlock } from "@tasks/review/taskview";
+import { isDocPath, threadLocation } from "@tasks/review/taskview";
 import { navWidth, useApp, type ArtifactTarget, type ReviewState } from "./context.js";
 import type { RouteEntry } from "./routes.js";
 import { colors } from "../theme.js";
@@ -10,8 +10,6 @@ import { truncate } from "../format.js";
 import { readGuardedFile, type GuardedRead } from "../review/edit.js";
 import { ReviewKeybar, reviewTarget } from "./diff.js";
 import { EvidenceImage } from "./evidence-image.js";
-import { mdLines } from "./markdown.js";
-import { MdLineView } from "./markdown-view.js";
 
 /**
  * The artifact view (`6`, `tk://artifact`) — spec VIEW 2, D-05. One artifact
@@ -20,8 +18,8 @@ import { MdLineView } from "./markdown-view.js";
  *   CODE      numbered lines with a cursor; `c` comments the cursor line
  *             (`path:line`), `C` the whole file (`path`); line threads render
  *             inline under their line
- *   DOC       `.md` shaped like the detail pane, one `docBlocks` block per
- *             cursor stop; `c` comments the block's range (`path:line-endLine`)
+ *   (a `.md` file opens in the annotator instead — `annotate.tsx`: real
+ *   selection, a/c/d notes, the notes rail)
  *   EVIDENCE  the `EvidenceImage` with its caption row; `c` / `C` comment at
  *             `evidence:<id>`
  *
@@ -32,7 +30,7 @@ import { MdLineView } from "./markdown-view.js";
  * has one, else the workspace root. `esc` returns to the task view.
  */
 
-type Mode = "CODE" | "DOC" | "EVIDENCE";
+type Mode = "CODE" | "EVIDENCE";
 
 
 /** Rows the page chrome takes around the body: header, spacer, key bar, composer, status bar. */
@@ -130,7 +128,7 @@ const readMessage = (outcome: Exclude<GuardedRead, { ok: true }>, path: string):
 const ArtifactPage = ({ target, review }: { readonly target: ArtifactTarget; readonly review: ReviewState }) => {
   const { state, actions } = useApp();
   const { width: termWidth, height: termHeight } = useTerminalDimensions();
-  const mode: Mode = target.kind === "evidence" ? "EVIDENCE" : isDocPath(target.path) ? "DOC" : "CODE";
+  const mode: Mode = target.kind === "evidence" ? "EVIDENCE" : "CODE";
   const location = targetLocation(target);
   const threads = review.threads.filter((thread) => threadLocation(thread) === location).sort(byPlacement);
   const source = review.source;
@@ -154,8 +152,7 @@ const ArtifactPage = ({ target, review }: { readonly target: ArtifactTarget; rea
   const text = file.status === "read" && file.outcome.ok ? file.outcome.text : null;
   const binary = text !== null && text.includes("\u0000");
   const lines = text === null || binary ? [] : (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
-  const blocks: readonly DocBlock[] = mode === "DOC" && text !== null && !binary ? docBlocks(text) : [];
-  const stops = mode === "DOC" ? blocks.length : mode === "CODE" ? lines.length : 0;
+  const stops = mode === "CODE" ? lines.length : 0;
   const at = Math.max(0, Math.min(cursor, stops - 1));
 
   useKeyboard((key) => {
@@ -177,9 +174,6 @@ const ArtifactPage = ({ target, review }: { readonly target: ArtifactTarget; rea
       case "c": {
         if (mode === "CODE" && stops > 0 && target.kind === "file") {
           actions.openReviewComposer("comment", { filePath: target.path, line: current + 1, endLine: null, evidenceId: null });
-        } else if (mode === "DOC" && stops > 0 && target.kind === "file") {
-          const block = blocks[current]!;
-          actions.openReviewComposer("comment", { filePath: target.path, line: block.line, endLine: block.endLine === block.line ? null : block.endLine, evidenceId: null });
         } else {
           // Evidence, or nothing to put a cursor on: the whole artifact.
           wholeFile();
@@ -240,34 +234,6 @@ const ArtifactPage = ({ target, review }: { readonly target: ArtifactTarget; rea
         for (const thread of byLine.get(index + 1) ?? []) rows.push({ key: `t${thread.id}`, node: <InlineThread thread={thread} width={bodyWidth} /> });
         if (active) focusTo = rows.length - 1;
       });
-    } else {
-      // DOC: each thread renders under the first block its range overlaps.
-      const placed = new Set<string>();
-      blocks.forEach((block, index) => {
-        const active = index === at;
-        if (index > 0) rows.push({ key: `gap${index}`, node: <text content=" " /> });
-        if (active) focusFrom = rows.length;
-        mdLines(block.text).forEach((line, offset) => {
-          rows.push({
-            key: `b${index}:${offset}`,
-            node: (
-              <box style={{ flexDirection: "row" }}>
-                <text fg={colors.accent} content={active ? "▌ " : "  "} />
-                <MdLineView line={line} issueId={review.issueId} maxCellWidth={Math.max(4, bodyWidth - 6)} width={bodyWidth - 2} />
-              </box>
-            ),
-          });
-        });
-        for (const thread of threads) {
-          if (thread.line === undefined || placed.has(thread.id)) continue;
-          const end = thread.endLine ?? thread.line;
-          if (thread.line <= block.endLine && end >= block.line) {
-            placed.add(thread.id);
-            rows.push({ key: `t${thread.id}`, node: <InlineThread thread={thread} width={bodyWidth} /> });
-          }
-        }
-        if (active) focusTo = rows.length - 1;
-      });
     }
     return (
       <box key={`${mode}:${location}`} style={{ flexDirection: "column" }}>
@@ -278,12 +244,9 @@ const ArtifactPage = ({ target, review }: { readonly target: ArtifactTarget; rea
     );
   })();
 
-  const block = mode === "DOC" ? blocks[at] : undefined;
   const keyLines: readonly string[] = mode === "CODE"
     ? ["j/k line  g/G first/last  c comment on the line  C comment on the file  esc back to task  ? help"]
-    : mode === "DOC"
-      ? [`j/k block  g/G first/last  whole file (C) · selection → lines ${block === undefined ? "a–b" : `${block.line}–${block.endLine}`} (c)  esc back to task  ? help`]
-      : [`c / C comment on ${location}  esc back to task  ? help`];
+    : [`c / C comment on ${location}  esc back to task  ? help`];
 
   return (
     <box style={{ flexDirection: "column", flexGrow: 1 }}>
@@ -321,7 +284,12 @@ export const ArtifactView = () => {
   }, [state.review === null, issueId, actions.ensureReview]);
   const review = state.review;
   const target = effectiveTarget(state.artifact, review);
-  if (review === null || target === null) return <ArtifactEmpty loading={review?.loading ?? true} />;
+  // A markdown file is annotated, not shown read-only.
+  const doc = target !== null && target.kind === "file" && isDocPath(target.path) && review !== null ? target.path : null;
+  useEffect(() => {
+    if (doc !== null && review !== null) actions.openAnnotate({ issueId: review.issueId, path: doc });
+  }, [doc, review?.issueId, actions.openAnnotate]);
+  if (review === null || target === null || doc !== null) return <ArtifactEmpty loading={review?.loading ?? true} />;
   return <ArtifactPage key={targetKey(target)} target={target} review={review} />;
 };
 
