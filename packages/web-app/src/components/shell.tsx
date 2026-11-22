@@ -89,6 +89,9 @@ export const Shell = ({ children }: { readonly children: ReactNode }) => {
   const closeDrawer = (): void => {
     if (typeof matchMedia === "function" && matchMedia("(max-width: 900px)").matches && !collapsed) useUi.setState({ sidebarCollapsed: true });
   };
+  // Page title `tk web · <view>` (the legacy page's names).
+  const view = /\/inbox\/?$/.test(pathname) ? "inbox" : /\/file\/?$/.test(pathname) ? "file" : /\/(?:review|diff)\/?$/.test(pathname) ? "review" : /\/tasks\/[^/]+\/?$/.test(pathname) ? "task" : "home";
+  useEffect(() => { document.title = `tk web · ${view}`; }, [view]);
   const reviewing = /\/review\/?$/.test(pathname) || /\/diff\/?$/.test(pathname) || /\/file\/?$/.test(pathname);
 
   return (

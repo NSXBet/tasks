@@ -280,7 +280,7 @@ done, tasks to review → [tk review tk-abc tk-def](http://localhost:21579/tasks
   session re-finished. Re-finishing a task moves it to the end.
 - **The link** is `reviewLink` from `@tasks/domain`: one id → that task's web door
   (`/tasks/<id>`), several → the first task's view with the list as its review filter
-  (`/tasks/<first>?review=a,b,c`). It carries `ws=` like every web link. Opening it lands on the old page under `/legacy/` (the same task view as before) until Review moves into the new app. `tk web` is assumed
+  (`/tasks/<first>?review=a,b,c`). It carries `ws=` like every web link. Opening it redirects to the new app's task view (`/p/<key>/tasks/<first>?review=…`); the old page under `/legacy/` still serves the same links. `tk web` is assumed
   running — the link is always printed, there is no plain-command fallback.
 - **Across projects.** When the session's tasks span more than one project (found through the running
   daemon, which reads every registered workspace; without a daemon only the current project is
@@ -330,7 +330,7 @@ tk web --host 0.0.0.0          # serve every interface
 
 `tk web` is one shared server that serves one workspace at a time, so every web link tk prints — the review doors, the stat card (`tk finish`, `tk changes`, `tk show`, the agent extension's cards), the TUI doors line and the web task modal's own `web` door — names the workspace it was printed in: `?ws=<absolute workspace root>` (percent-encoded except `/`; built by `webLink` in `@tasks/domain`, `WORKSPACE_PARAM = "ws"`). It composes with other query parameters (`/tasks/<id>/diff?file=a.ts&ws=…`). The one exception is the PR body `tk pr create` writes: it goes to the remote, so its stat card link is left bare rather than leak a local path.
 
-Opening such a link makes tk web serve that workspace before the page loads, then shows the requested view — the same repoint as `tk web` or the workspace picker (`POST /api/open`: known-workspaces list, runtime registry row, watchers), and, as always, every open tk web tab follows the switch. The server answers with a `303` to the same URL without `ws` — `/` goes to the new app's `/p/<key>` (the project key is the registry's `<folder>-<6hex>`), every other page, task links and `/review` included, to the same path under `/legacy/` — so a reload never switches again. Because any web page can make a browser request localhost, the switch is guarded:
+Opening such a link makes tk web serve that workspace before the page loads, then shows the requested view — the same repoint as `tk web` or the workspace picker (`POST /api/open`: known-workspaces list, runtime registry row, watchers), and, as always, every open tk web tab follows the switch. The server answers with a `303` to the same URL without `ws` — `/` goes to the new app's `/p/<key>` (the project key is the registry's `<folder>-<6hex>`), task links and `/review` to the new app's `/p/<key>/tasks/<id>[/diff|/file]` and `/p/<key>/review`, every other page to the same path under `/legacy/` — so a reload never switches again. Because any web page can make a browser request localhost, the switch is guarded:
 
 - The path must be a real tasks workspace — the check `POST /api/open` applies (a `.tasks` folder at or above it; a subdirectory resolves to its workspace). Anything else gets a `400` page, *Not a tasks workspace*, naming the path and the workspace still served; nothing switches.
 - The switch only happens on a navigation the user started: the browser's `Sec-Fetch-Site` header is `none` (address bar, bookmark, a link opened from the terminal or another app) or `same-origin` (tk web itself). A link followed from another site — or from a browser that does not send the header — gets a confirmation page (*Switch tk web to another workspace?*, never framed) and nothing changes until **Switch workspace** is clicked; **Stay on …** opens the view on the current workspace.
@@ -547,9 +547,9 @@ tk review tasks-1a2b3c:tk-abc other-9f8e7d:ot-12 --web
 ```
 
 There is no TUI door for a cross-project list (the TUI shows one project), so tk prints the link, or opens it with
-`--web`; `--json` carries `{ ids (qualified), source, web, tui: null }`. **Known limit:** the old web page
-(`/legacy/…`) shows one project at a time and drops the other projects' entries, so a cross-project bundle only
-opens fully once Review moves to the new app (tasks-icrt).
+`--web`; `--json` carries `{ ids (qualified), source, web, tui: null }`. The new app opens a cross-project bundle in full (the TASKS column and `/review` follow
+the bundle across projects); the old web page (`/legacy/…`) shows one project at a time and drops the other
+projects' entries.
 
 The list travels to both surfaces as one parameter, `review=<id>,<id>,…` (ids in order, comma-separated):
 

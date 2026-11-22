@@ -41,8 +41,9 @@ export const useTaskModal = () => {
   };
 };
 
-const Body = ({ project, issue, onClose }: { readonly project: string; readonly issue: Issue; readonly onClose: () => void }) => {
+const Body = ({ project, issue, activeSprint, onClose }: { readonly project: string; readonly issue: Issue; readonly activeSprint: string | null; readonly onClose: () => void }) => {
   const client = useQueryClient();
+  const modal = useTaskModal();
   const openViewer = useOverlays((state) => state.openViewer);
   const [saved, setSaved] = useState(false);
   const [comment, setComment] = useState("");
@@ -95,9 +96,19 @@ const Body = ({ project, issue, onClose }: { readonly project: string; readonly 
         {issue.status === "archived"
           ? <Button size="sm" variant="outline" onClick={() => void guarded(() => rpc("issue.unarchive", { id: issue.id }, { project })).then(() => { onClose(); return refresh(); })}>unarchive</Button>
           : <Button size="sm" variant="outline" onClick={() => void guarded(() => rpc("issue.archive", { id: issue.id }, { project })).then(() => { onClose(); return refresh(); })}>archive</Button>}
+        {issue.sprintId !== undefined && issue.sprintId !== null ? <Badge variant="outline">sprint <b>{issue.sprintId}</b></Badge> : null}
+        {issue.status !== "archived" && activeSprint !== null
+          ? issue.sprintId === activeSprint
+            ? <Button size="sm" variant="outline" title="move to backlog" onClick={() => void guarded(() => rpc("sprint.remove", { id: issue.id }, { project })).then(() => { onClose(); return refresh(); })}>− sprint</Button>
+            : <Button size="sm" variant="outline" title={`move into ${activeSprint}`} onClick={() => void guarded(() => rpc("sprint.add", { id: issue.id }, { project })).then(() => { onClose(); return refresh(); })}>+ sprint</Button>
+          : null}
         <TaskDoors project={project} issue={issue} />
       </div>
-      {blockers.length > 0 ? <div className="text-xs text-red-500">⚠ blocked by {blockers.join(", ")}</div> : null}
+      {blockers.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-1 text-xs text-red-500" data-testid="blockers">⚠ blocked by
+          {blockers.map((blocker) => <button key={blocker} type="button" className="rounded border border-border px-2 py-0.5 font-mono" onClick={() => modal.open(blocker)}>{blocker}</button>)}
+        </div>
+      ) : null}
       <Textarea aria-label="description" placeholder="Describe the work…" value={description} onChange={(e) => setDescription(e.target.value)} onBlur={() => { if (description !== (issue.description ?? "")) void save({ description }); }} />
       {blobs.length > 0 ? (
         <div className="flex flex-wrap gap-2" data-testid="attachments">
@@ -148,7 +159,7 @@ export const TaskModalHost = () => {
         <DialogDescription className="sr-only">Edit the task, comment on it, open its review.</DialogDescription>
         {issue === undefined
           ? <div className="p-6 text-sm text-muted-foreground">{board.isPending ? "Loading…" : `no task ${task}`}</div>
-          : <Body project={project} issue={issue} onClose={modal.close} />}
+          : <Body project={project} issue={issue} activeSprint={board.data?.activeSprint?.id ?? null} onClose={modal.close} />}
       </DialogContent>
     </Dialog>
   );

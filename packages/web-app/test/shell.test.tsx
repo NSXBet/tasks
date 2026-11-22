@@ -90,6 +90,7 @@ describe("shell", () => {
     await waitFor(() => expect(screen.getByTestId("review-count")).toHaveTextContent("2"));
     expect(screen.getByTestId("actor")).toHaveTextContent("yuri");
     expect(screen.getByRole("combobox", { name: "project" })).toHaveValue("k-1");
+    expect(document.title).toBe("tk web · home");
   });
 
   it("keys: 5 opens review, 6 the inbox, \\ toggles the sidebar; nothing fires while typing or in a dialog", async () => {
@@ -183,5 +184,17 @@ describe("task modal", () => {
     await mount("/p/k-1?task=tk-3");
     const modal = await screen.findByTestId("task-modal");
     expect(within(modal).getByRole("link", { name: "± review" })).toHaveStyle({ opacity: "0.45" });
+  });
+
+  it("a blocker chip opens that task's modal; sprint buttons follow the active sprint", async () => {
+    const blocked = rv("tk-1", { dependencies: [{ type: "blocks", target: "tk-3" }], sprintId: null });
+    const rpc = boot({ "board.get": () => ({ actor: "yuri", activeSprint: { id: "sp-1" }, issues: [blocked, plain("tk-3")] }), "review.taskview": () => ({}), "sprint.add": () => ({}) });
+    const user = userEvent.setup();
+    const router = await mount("/p/k-1?task=tk-1");
+    const modal = await screen.findByTestId("task-modal");
+    await user.click(within(modal).getByRole("button", { name: "tk-3" }));
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ task: "tk-3" }));
+    await user.click(await screen.findByRole("button", { name: "+ sprint" }));
+    await waitFor(() => expect(rpc.of("sprint.add")[0]?.params).toEqual({ id: "tk-3" }));
   });
 });
