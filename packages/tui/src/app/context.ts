@@ -70,10 +70,13 @@ export type ArtifactTarget =
 
 /** What the annotator (`tk://annotate/<id>[?file=]`) shows: a task's description (path null) or a markdown file in its worktree. */
 export interface AnnotateTarget {
+  /** The task the notes land on; "" while a last-reply target has none yet. */
   readonly issueId: string;
   readonly path: string | null;
   /** A captured terminal pane (`tk-tui annotate --terminal`): `path` is its `tk:terminal:<ref>:<timestamp>` placement, `text` the capture. */
   readonly terminal?: { readonly name: string; readonly text: string };
+  /** The agent's last reply (`tk://annotate/<id|_>?last=<session|->`): session null = pick from the project's newest sessions. */
+  readonly reply?: { readonly session: string | null };
 }
 
 /** A new note for `review.thread.create`: placement, body and the quote anchor. */

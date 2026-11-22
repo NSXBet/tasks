@@ -435,7 +435,7 @@ export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageS
     },
     openAnnotate: (target) => {
       setAnnotate(target);
-      setReviewId(target.issueId);
+      setReviewId(target.issueId === "" ? null : target.issueId);
       setDiffOpen(false);
       setView("annotate");
       setHelpOpen(false);

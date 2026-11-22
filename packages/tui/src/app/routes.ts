@@ -264,8 +264,8 @@ export const bootSink = (): { readonly sink: RouteSink; readonly slots: BootSlot
     openAnnotate: (target) => {
       slots.view = "annotate";
       slots.annotate = target;
-      slots.reviewId = target.issueId;
-      slots.targetId = target.issueId;
+      slots.reviewId = target.issueId === "" ? null : target.issueId;
+      slots.targetId = target.issueId === "" ? null : target.issueId;
     },
   };
   return { sink, slots };

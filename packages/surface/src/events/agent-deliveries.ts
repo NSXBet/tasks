@@ -25,6 +25,10 @@ import { readEvents, type TaskEvent } from './log.js';
  *   the note (`task.comment` lines of kind `answer`, see `events/derive.ts`).
  *   A message sent without a session falls back to the task's owner.
  *
+ * - A review comment sent on a document placed at `tk:reply:<session>:<uuid>`
+ *   (notes on an agent's last reply, read from its transcript) goes to the
+ *   session it names, not the finishing session.
+ *
  * Exactly-once rides a per-session read cursor in `<tasksDir>/cursors.json`
  * (subscriber `agent:<session>`): `pending` lists events past it, `ack`
  * advances it once the batch went in. Pure reads otherwise; nothing here
@@ -44,6 +48,18 @@ export const agentNoteBody = (text: string): string | null => {
 
 /** `body` addressed to the agent (the marker, once). */
 export const addressToAgent = (body: string): string => (agentNoteBody(body) !== null ? body : `${AGENT_NOTE_MARKER} ${body}`);
+
+/** Thread placement of notes on an agent's last reply (the TUI's `annotate --last`): `tk:reply:<session>:<message uuid>`. */
+export const REPLY_PATH_PREFIX = 'tk:reply:';
+
+export const replyPath = (session: string, messageId: string): string => `${REPLY_PATH_PREFIX}${session}:${messageId}`;
+
+/** The session a reply path names, or null when it is not a reply path. */
+export const replySessionOf = (path: string | null | undefined): string | null => {
+  if (typeof path !== 'string' || !path.startsWith(REPLY_PATH_PREFIX)) return null;
+  const session = path.slice(REPLY_PATH_PREFIX.length).split(':')[0] ?? '';
+  return session === '' ? null : session;
+};
 
 export interface AgentDelivery {
   readonly seq: number;
@@ -187,7 +203,9 @@ export const selectDeliveries = (events: readonly TaskEvent[], session: string, 
     if (event.seq <= cursor || event.task === undefined) continue;
     // An answer goes to the session that asked (the task's owner when the message named none); the rest to the owner.
     const asker = event.type === 'task.comment' && event.data['kind'] === 'answer' ? str(event.data['session']) : null;
-    if ((asker ?? owner.get(event.task)) !== session) continue;
+    // Notes on a session's last reply (`tk:reply:<session>:…`) go to that session, whoever finished the task.
+    const replied = event.type === 'task.comment' && event.data['kind'] === 'review' && event.data['to'] === 'sent' ? replySessionOf(str(event.data['file'])) : null;
+    if ((replied ?? asker ?? owner.get(event.task)) !== session) continue;
     const delivery = deliveryOf(event);
     if (delivery !== null) items.push(delivery);
   }

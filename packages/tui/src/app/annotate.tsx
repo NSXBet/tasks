@@ -13,6 +13,9 @@ import { DocLayout, cellAtColumn, move, searchLayout, type Motion, type Position
 import { BOLD, ITALIC, STRIKE, UNDERLINE, type Cell, type RenderCache, type Tone } from "../annotate/render.js";
 import { columnsOn, isEmpty, selectionRange, startSelection, type Selection } from "../annotate/selection.js";
 import { terminalSource } from "../annotate/terminal.js";
+import { claudeCodeHost, type Reply, type SessionChoice, type TranscriptHost } from "../annotate/transcript.js";
+import { NO_TASK, PICK_SESSION, taskFinishedBy } from "../annotate/launch.js";
+import { replyPath } from "@tasks/surface";
 import { DESCRIPTION_PATH, noteInput, placeNotes, type AnnotateDocument, type PlacedNote } from "../annotate/notes.js";
 
 /**
@@ -603,7 +606,7 @@ const readMessage = (outcome: Exclude<GuardedRead, { ok: true }>, path: string):
   outcome.reason === "escape" ? "refused: outside the worktree" : outcome.reason === "too-large" ? `file too large (${(outcome.size / (1024 * 1024)).toFixed(1)} MB)` : `not in the worktree: ${path}`;
 
 /** Loads the target document (the task's description, or a file in its worktree) and its notes. */
-export const AnnotateView = () => {
+const DocView = () => {
   const { state, actions } = useApp();
   const target: AnnotateTarget | null = state.annotate ?? (state.detailId === null ? null : { issueId: state.detailId, path: null });
   const issueId = target?.issueId ?? null;
@@ -651,9 +654,110 @@ export const AnnotateView = () => {
   return <Annotator key={`${doc.issueId}:${doc.path}`} doc={doc} threads={review?.threads ?? []} />;
 };
 
+const PICKER_SESSIONS = 25;
+
+const ago = (ms: number): string => {
+  const minutes = Math.max(0, Math.round((Date.now() - ms) / 60000));
+  return minutes < 60 ? `${minutes}m` : minutes < 2880 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`;
+};
+
+/**
+ * The agent's last reply (`tk-tui annotate --last`, `tk://annotate/<id|_>?last=<session|->`):
+ * read from the host's transcript (Claude Code), opened as a markdown document
+ * whose notes are review threads at `tk:reply:<session>:<message uuid>` on the
+ * task the session most recently finished (or the one named). Sent notes are
+ * delivered to THAT session. Without a session, the project's 25 newest.
+ */
+const ReplyView = ({ host }: { readonly host: TranscriptHost }) => {
+  const { state, actions } = useApp();
+  const target = state.annotate!;
+  const [picked, setPicked] = useState<string | null>(target.reply?.session ?? null);
+  const [reply, setReply] = useState<Reply | null | "loading">("loading");
+  const [choices, setChoices] = useState<readonly SessionChoice[] | null>(null);
+  const [cursor, setCursor] = useState(0);
+  const [warn, setWarn] = useState<string | null>(null);
+  const { width: termWidth } = useTerminalDimensions();
+  const root = state.store.surface.store.root;
+  const dirs = useMemo(() => {
+    const worktrees = state.board.issues.flatMap((issue) => (typeof issue.metadata["worktree"] === "string" && issue.metadata["worktree"] !== "" ? [issue.metadata["worktree"]] : []));
+    return [root, ...worktrees];
+  }, [root, state.board.issues]);
+  const task = target.issueId !== "" ? target.issueId : picked === null ? null : taskFinishedBy(state.board.issues, picked);
+
+  useEffect(() => {
+    if (picked !== null) return;
+    let alive = true;
+    void host.recent(dirs, PICKER_SESSIONS).then((found) => { if (alive) setChoices(found); });
+    return () => { alive = false; };
+  }, [picked, host, dirs]);
+  useEffect(() => {
+    if (picked === null) return;
+    let alive = true;
+    setReply("loading");
+    void host.lastReply(picked, dirs).then((found) => { if (alive) setReply(found); });
+    return () => { alive = false; };
+  }, [picked, host, dirs]);
+  useEffect(() => {
+    if (task !== null && state.review?.issueId !== task) actions.ensureReview(task);
+  }, [task, state.review?.issueId, actions.ensureReview]);
+  useKeyboard((key) => {
+    if (reply !== "loading" && reply !== null && task !== null && picked !== null) return;
+    if (key.name === "escape" || key.sequence === "q") { actions.setView("task"); return; }
+    if (picked !== null || choices === null) return;
+    if (key.sequence === "j" || key.name === "down") setCursor((at) => Math.min(choices.length - 1, at + 1));
+    else if (key.sequence === "k" || key.name === "up") setCursor((at) => Math.max(0, at - 1));
+    else if (key.name === "return") {
+      const choice = choices[cursor];
+      if (choice === undefined) return;
+      if (target.issueId === "" && taskFinishedBy(state.board.issues, choice.session) === null) { setWarn(`${choice.session.slice(0, 8)} has not finished a task — open with --task <id>`); return; }
+      setPicked(choice.session);
+    }
+  });
+
+  const note = (message: string, extra?: string) => (
+    <box style={{ flexDirection: "column", flexGrow: 1, paddingLeft: 1, paddingTop: 1 }}>
+      <text fg={colors.dim} content={message} />
+      {extra === undefined ? null : <text fg={colors.dim} content={extra} />}
+      <text fg={colors.dim} content="esc back" />
+    </box>
+  );
+  if (picked === null) {
+    if (choices === null) return note("looking for sessions…");
+    if (choices.length === 0) return note(`no ${host.name} sessions with a reply for this project`);
+    return (
+      <box style={{ flexDirection: "column", flexGrow: 1, paddingLeft: 1, paddingTop: 1 }}>
+        <text fg={colors.accent} attributes={TextAttributes.BOLD} content={`annotate the last reply of … (${host.name}, ${choices.length} newest)`} />
+        {choices.map((choice, at) => {
+          const owner = target.issueId !== "" ? target.issueId : taskFinishedBy(state.board.issues, choice.session) ?? "no task";
+          return <text key={choice.session} fg={at === cursor ? colors.text : colors.dim} content={truncate(`${at === cursor ? "▌ " : "  "}${choice.session.slice(0, 8)}  ${ago(choice.modifiedMs).padStart(4)}  ${owner.padEnd(12)} ${choice.preview}`, Math.max(20, termWidth - navWidth(state) - 3))} />;
+        })}
+        <text fg={colors.yellow} content={warn ?? " "} />
+        <text fg={colors.dim} content="j/k choose · enter open · esc back" />
+      </box>
+    );
+  }
+  if (reply === "loading") return note("reading the transcript…");
+  if (reply === null) return note(`no reply found for session ${picked} (${host.name}); looked in this project and its task worktrees`);
+  if (task === null) return note(`session ${picked} has not finished a task`, `tk-tui annotate --last --session ${picked} --task <id> names the task its notes land on`);
+  const review = state.review !== null && state.review.issueId === task ? state.review : null;
+  const doc: AnnotateDocument = { issueId: task, path: replyPath(reply.session, reply.uuid), name: `the agent's last reply (${picked.slice(0, 8)})`, source: reply.text };
+  return <Annotator key={`${doc.issueId}:${doc.path}`} doc={doc} threads={review?.threads ?? []} />;
+};
+
+/** The annotator: a task description or worktree file, or an agent's last reply. */
+export const AnnotateView = () => {
+  const { state } = useApp();
+  const host = useMemo(() => claudeCodeHost(), []);
+  return state.annotate?.reply !== undefined ? <ReplyView host={host} /> : <DocView />;
+};
+
 /** Deep link `tk://annotate/<id>` (the description) or `tk://annotate/<id>?file=<path>` (a worktree file). */
 export const annotateRoute: RouteEntry = {
   kind: "annotate",
   path: ["annotate", ":id"],
-  apply: (sink, params) => { sink.openAnnotate({ issueId: params["id"]!, path: params["file"] ?? null }); },
+  apply: (sink, params) => {
+    const last = params["last"];
+    if (last !== undefined) sink.openAnnotate({ issueId: params["id"] === NO_TASK ? "" : params["id"]!, path: null, reply: { session: last === PICK_SESSION || last === "" ? null : last } });
+    else sink.openAnnotate({ issueId: params["id"]!, path: params["file"] ?? null });
+  },
 };

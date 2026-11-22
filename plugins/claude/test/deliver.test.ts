@@ -174,6 +174,18 @@ describe('formatPrompt', () => {
     expect(text).toContain('tk comments tasks-x1');
   });
 
+  it('notes on the agent\'s last reply say so, quote as Plannotator does, and ask for an answer rather than a finish', () => {
+    const reply = (seq: number, quote: string, body: string): Delivery => ({
+      project: P1, seq, task: 'tasks-x1', kind: 'comment', at: '2026-11-21T00:00:00Z', actor: 'yuri',
+      comment: { id: `r${seq}`, file: 'tk:reply:s1:u-9', line: 3, location: 'tk:reply:s1:u-9:3', body, annotation: { kind: 'comment', quote, endLine: null } },
+    });
+    const text = formatPrompt([reply(1, 'we can skip the migration', 'Why skip it?')], 's1', '/w/tasks');
+    expect(text).toContain('These notes are about your last reply');
+    expect(text).toContain('# Annotations on your last reply\n\n## Annotation 1 (line 3)\nComment on: "we can skip the migration"\n> Why skip it?');
+    expect(text).toContain('Answer or act on these notes in your next turn');
+    expect(text).not.toContain('finish tasks-x1');
+  });
+
   it('the plugin feedback renderer is the shared one, byte for byte', () => {
     const entries: FeedbackEntry[] = [
       { kind: 'comment', quote: 'a  b\nc', body: 'x\ny', lines: { line: 1, endLine: 2 } },

@@ -56,3 +56,38 @@ export const annotateLaunch = (input: {
   }
   return { ok: false, error: `${arg} is not in a task's worktree; name the task its notes land on: tk-tui annotate ${arg} --task <id>` };
 };
+
+/** The task `session` most recently finished (`tk finish --session`: `agent_session` + `finished_at` on the record), or null. */
+export const taskFinishedBy = (issues: readonly IssueLike[], session: string): string | null => {
+  let best: { id: string; at: string } | null = null;
+  for (const issue of issues) {
+    if (issue.metadata["agent_session"] !== session) continue;
+    const at = typeof issue.metadata["finished_at"] === "string" ? issue.metadata["finished_at"] : "";
+    if (best === null || at > best.at) best = { id: issue.id, at };
+  }
+  return best === null ? null : best.id;
+};
+
+/** Link parts that stand for "not chosen yet": the picker / the task resolved from the session. */
+export const NO_TASK = "_";
+export const PICK_SESSION = "-";
+
+/**
+ * `tk-tui annotate --last [--session <sid>] [--task <id>]` → `tk://annotate/<task|_>?last=<session|->`.
+ * A session is validated, and its task (the given one, else the one it most
+ * recently finished) must exist, up front; without a session the picker asks
+ * (a task given now is kept for whichever session is picked).
+ */
+export const lastReplyLaunch = (input: {
+  readonly session: string | null;
+  readonly task: string | null;
+  readonly issues: readonly IssueLike[];
+}): AnnotateLaunch => {
+  const { session, task, issues } = input;
+  if (task !== null && !issues.some((issue) => issue.id === task)) return { ok: false, error: `unknown task ${task}` };
+  if (session === null) return { ok: true, link: `tk://annotate/${encodeURIComponent(task ?? NO_TASK)}?last=${PICK_SESSION}` };
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(session)) return { ok: false, error: `not a session id: ${session}` };
+  const target = task ?? taskFinishedBy(issues, session);
+  if (target === null) return { ok: false, error: `session ${session} has not finished a task; name the task its notes land on: tk-tui annotate --last --session ${session} --task <id>` };
+  return { ok: true, link: `tk://annotate/${encodeURIComponent(target)}?last=${encodeURIComponent(session)}` };
+};

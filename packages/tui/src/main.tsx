@@ -6,13 +6,13 @@ import { App } from "./app/App.js";
 import { bootSink, resolveTarget, type BootSlots } from "./app/routes.js";
 import { daemonInboxSource } from "./inbox.js";
 import { openTuiStore, parseImageSize, resolveImageSize, type ImageSize } from "./store.js";
-import { annotateLaunch } from "./annotate/launch.js";
+import { annotateLaunch, lastReplyLaunch } from "./annotate/launch.js";
 import { DEFAULT_TERMINAL_LINES, captureTerminal, saveCapture, type Multiplexer, type TerminalCapture } from "./annotate/terminal.js";
 
 /**
  * tk-tui entry: owns renderer lifecycle, store lifetime, and global keys
  * (ctrl+c/ctrl+q quit). Usage: `bun packages/tui/src/main.tsx [workspace-root] [--image-size WxH] [tk://…]`,
- * or `… annotate <file|task> [--task <id>] [workspace-root]` to open the annotator.
+ * or `… annotate <file|task> [--task <id>] [workspace-root]` to open the annotator, or `… annotate --last [--session <sid>] [--task <id>]` for the agent's last reply.
  * Without an argument the workspace is discovered from cwd like the tk CLI;
  * the image flag overrides the workspace's `tuiImage` config key.
  */
@@ -54,7 +54,8 @@ if (linkIndex !== -1) {
 }
 
 // `tk-tui annotate <file|task> [--task <id>]`: boots straight into the annotator (resolved once the store is open).
-let annotate: { readonly arg: string | undefined; readonly task: string | null } | null = null;
+let annotate: { readonly arg: string | undefined; readonly task: string | null; readonly last: { readonly session: string | null } | null } | null = null;
+// `tk-tui annotate --last [--session <sid>] [--task <id>]`: the agent's last reply, from its transcript.
 // `--terminal [--surface <ref>] [--lines N] [--backend cmux|herdr|tmux] --task <id>`: captures a pane's text first.
 let terminalCapture: TerminalCapture | null = null;
 let terminalTask: string | null = null;
@@ -82,7 +83,13 @@ if (args[0] === "annotate") {
     }
     terminalCapture = captured.capture;
     terminalTask = task;
-  } else annotate = { arg: args.shift(), task };
+  } else {
+    const lastAt = args.indexOf("--last");
+    if (lastAt !== -1) args.splice(lastAt, 1);
+    const session = take("--session");
+    annotate = { arg: args.shift(), task, last: lastAt === -1 ? null : { session } };
+  }
+
 }
 
 const rootArg = args[0];
@@ -96,7 +103,9 @@ if (discovered === null) {
 const store = await openTuiStore(discovered);
 if (annotate !== null) {
   const board = await store.loadBoard();
-  const launch = annotateLaunch({ ...annotate, issues: board.issues, root: store.surface.store.root, cwd: process.cwd() });
+  const launch = annotate.last !== null
+    ? lastReplyLaunch({ session: annotate.last.session, task: annotate.task, issues: board.issues })
+    : annotateLaunch({ ...annotate, issues: board.issues, root: store.surface.store.root, cwd: process.cwd() });
   const resolved = launch.ok ? resolveTarget(launch.link) : null;
   if (!launch.ok || resolved === null || !resolved.ok) {
     process.stderr.write(`tk tui: ${!launch.ok ? launch.error : resolved !== null && !resolved.ok ? resolved.error : "annotate failed"}\n`);

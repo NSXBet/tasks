@@ -823,6 +823,8 @@ Drop the `legacy` path.
 > I don't want this.
 ````
 
+**The agent's last reply (`tk-tui annotate --last`).** Plannotator TUI's `last`: the annotator on what the agent just said, read from its own transcript, so you can quote its words back to it. `tk-tui annotate --last --session <sid>` opens that Claude Code session's newest assistant text (`~/.claude/projects/<project-dir>/<sid>.jsonl`, or `$CLAUDE_CONFIG_DIR`; chunks of one message are joined, tool and sub-agent lines are skipped); without `--session` a picker lists the 25 newest sessions of this project and its task worktrees (session, age, task, first words; `j`/`k`, `↵`), and the palette's "annotate the agent's last reply" opens the same picker from inside the TUI (`tk://annotate/<id|_>?last=<session|->`). The notes land on `--task <id>`, else on the task that session most recently finished (`tk finish --session`; the picker shows it, and a session that has finished none needs `--task`). They are ordinary review threads placed at `tk:reply:<session>:<message uuid>`, so `E` / `R` send them as usual, but to the session the reply came from even when another session finished the task. That session gets them as its next prompt: "These notes are about your last reply", then `# Annotations on your last reply` with the numbered quotes above. Claude Code only for now.
+
 Global surfaces: `:` command palette (fuzzy-filtered commands with keycaps), `/` search,
 `n` new issue, `?` key reference, `ctrl+c`/`ctrl+q` quit. Confirmation prompts take
 `↵`/`y` to accept, `n`/esc to cancel. Selection ↔ detail stays in sync, edits

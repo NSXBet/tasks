@@ -127,6 +127,10 @@ export const annotationFeedback = (name: string, entries: readonly FeedbackEntry
 /** The thread placement tk's annotator uses for a task's description. */
 export const DESCRIPTION_PATH = 'tk:description';
 
+/** Thread placement of notes on a session's last reply (`tk-tui annotate --last`): `tk:reply:<session>:<message uuid>`. */
+export const REPLY_PATH_PREFIX = 'tk:reply:';
+const isReplyPath = (file: string | null): boolean => file !== null && file.startsWith(REPLY_PATH_PREFIX);
+
 /** Quote-anchored comments as one `# Annotations on <document>` block per document, in arrival order. */
 const annotationBlocks = (task: string, comments: readonly Delivery[]): string[] => {
   const byFile = new Map<string, Delivery[]>();
@@ -135,7 +139,7 @@ const annotationBlocks = (task: string, comments: readonly Delivery[]): string[]
     byFile.set(key, [...(byFile.get(key) ?? []), item]);
   }
   return [...byFile.entries()].map(([file, items]) => annotationFeedback(
-    file === DESCRIPTION_PATH ? `the description of ${task}` : file === '' ? task : file,
+    isReplyPath(file) ? 'your last reply' : file === DESCRIPTION_PATH ? `the description of ${task}` : file === '' ? task : file,
     items.map((item) => {
       const comment = item.comment!;
       const annotation = comment.annotation!;
@@ -303,10 +307,13 @@ export const formatPrompt = (items: readonly Delivery[], session: string, cwd: s
         const body = clip(item.comment!.body);
         lines.push(`${index + 1}) ${where(item.comment!)}${body ? ` — ${body}` : ''}`);
       });
+      if (annotated.some((item) => isReplyPath(item.comment!.file))) lines.push('', "These notes are about your last reply (the quoted text is from it), not about the task's files.");
       for (const block of annotationBlocks(task, annotated)) lines.push('', block, '');
     }
     if (verdict?.kind === 'approved') {
       lines.push(`${task} is approved; the reviewer's \`tk close\` lands it — do not merge by hand.${comments.length > 0 ? ' Comments above are for the record; no new commit is needed unless they ask for one.' : ''}`);
+    } else if (comments.length > 0 && comments.every((item) => isReplyPath(item.comment!.file ?? null))) {
+      lines.push(`Answer or act on these notes in your next turn. \`${tk} comments ${task}\` lists them; resolve each one you addressed (\`${tk} comments resolve ${task} <cid>\`).`);
     } else {
       lines.push(`Run \`${tk} comments ${task}\`, fix in the task worktree, commit there, resolve each addressed comment (\`${tk} comments resolve ${task} <cid>\`), then \`${tk} finish ${task} --session ${session}\`.`);
     }

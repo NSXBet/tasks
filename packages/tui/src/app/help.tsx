@@ -42,6 +42,7 @@ const sections: readonly { readonly title: string; readonly lines: readonly stri
     "notes rail (right): z hide/show · tab walk it (j/k · enter go to · e edit · x remove) · ● new · ✓ sent · ⚠ outdated (its text is gone; kept and still sent)",
     "/ search the text as shown (smart case) · n/N next/previous · E send new and edited notes · R resend all — numbered feedback to the agent's session",
     "notes are review comments on the task (tk comments <id>); reloads re-find them by their quote · esc back to the task",
+    "the agent's last reply: palette \"annotate the agent's last reply\" or tk-tui annotate --last [--session <sid>] [--task <id>] — notes go to that session",
   ] },
   { title: "artifact view (o on an artifact · tk://artifact)", lines: [
     "CODE: numbered lines · EVIDENCE: the image + its ▣ evidence:<id> row · a .md file opens in the annotator",

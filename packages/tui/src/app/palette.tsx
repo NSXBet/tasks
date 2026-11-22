@@ -51,6 +51,7 @@ export const CommandPalette = () => {
       { glyph: "⇤", label: state.navHidden ? "show nav rail" : "hide nav rail", group: "view", keycap: "\\", run: (): void => actions.toggleNav() },
       { glyph: "✎", label: "new issue", group: "global", keycap: "n", run: (): void => actions.openComposer("create") },
       { glyph: "⌕", label: "search issues", group: "global", keycap: "/", run: (): void => actions.openComposer("search", null, state.search) },
+      { glyph: "✎", label: "annotate the agent's last reply", group: "review", keycap: "", run: (): void => actions.openAnnotate({ issueId: issue?.id ?? "", path: null, reply: { session: null } }) },
       { glyph: "⎇", label: "key reference", group: "global", keycap: "?", run: (): void => actions.toggleHelp() },
     ];
     if (issue === null) return [...views, ...globals];

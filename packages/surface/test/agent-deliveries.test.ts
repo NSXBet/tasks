@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addressToAgent, agentNoteBody, selectDeliveries } from "../src/events/agent-deliveries";
+import { addressToAgent, agentNoteBody, replyPath, replySessionOf, selectDeliveries } from "../src/events/agent-deliveries";
 import type { TaskEvent } from "../src/events/log";
 
 const ev = (seq: number, type: TaskEvent["type"], data: Record<string, unknown>, task = "t-1"): TaskEvent => ({ seq, host: "h", ts: "2026-11-22T00:00:00Z", task, type, actor: "yuri", data });
@@ -59,5 +59,22 @@ describe("answer deliveries", () => {
   it("the message itself is never delivered", () => {
     const sent = ev(2, "task.comment", { kind: "message", thread: "m1", session: "asker", body: "Ship?" });
     expect(selectDeliveries([finish(1, "asker"), sent], "asker", 0)).toEqual([]);
+  });
+});
+
+describe("notes on a session's last reply", () => {
+  const sent = (seq: number, file: string, task = "t-1") => ev(seq, "task.comment", { kind: "review", to: "sent", comment: `c${seq}`, file, line: 1, body: "why?", annotation: { kind: "comment", quote: "the reply", endLine: null } }, task);
+
+  it("goes to the session named in the path, not the finishing session", () => {
+    const events = [finish(1, "finisher"), sent(2, "tk:reply:replier:uuid-1"), sent(3, "docs/a.md")];
+    expect(selectDeliveries(events, "replier", 0).map((d) => [d.seq, d.comment?.file])).toEqual([[2, "tk:reply:replier:uuid-1"]]);
+    expect(selectDeliveries(events, "finisher", 0).map((d) => d.seq)).toEqual([3]);
+  });
+
+  it("works on a task nobody finished, and replySessionOf reads the path", () => {
+    expect(selectDeliveries([sent(1, "tk:reply:solo:u")], "solo", 0).map((d) => d.seq)).toEqual([1]);
+    expect(replySessionOf(replyPath("a-b", "u1"))).toBe("a-b");
+    expect(replySessionOf("tk:description")).toBeNull();
+    expect(replySessionOf("tk:reply:")).toBeNull();
   });
 });
