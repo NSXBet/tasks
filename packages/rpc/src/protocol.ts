@@ -45,8 +45,11 @@ export const PROTOCOL_VERSION = 2;
  * 16: task messages — `message.send|list|answer`, `message.inbox` (fan-out);
  * `agent.deliveries` items may be `kind: 'answer'` (delivered to the session that
  * sent the message).
+ * 17: `review.thread.create` takes an optional `anchor` (a note on a quote: kind,
+ * quote, context, byte range, version); threads carry it back; review comment
+ * cards and `agent.deliveries` comment items carry `annotation` ({ kind, quote, endLine }).
  */
-export const VERBS_VERSION = 16;
+export const VERBS_VERSION = 17;
 
 export type RpcErrorCode =
   | 'method_unknown' // method not in the table (client too new, or typo)

@@ -11,6 +11,8 @@
  * task-store adapter. Core consumes the interface only.
  */
 
+import { parseAnchor, serializeAnchor, type AnnotationAnchor } from "../annotate/anchor";
+
 /** Which side of the diff a thread hangs on. */
 export type ReviewCommentSide = "old" | "new";
 
@@ -44,6 +46,8 @@ export interface ReviewThreadComment {
 
 export interface ReviewThread extends ReviewThreadPlacement {
   readonly id: string;
+  /** A note anchored to a quote of a document (the annotator); absent on line and file threads. */
+  readonly anchor?: AnnotationAnchor;
   readonly resolved: boolean;
   readonly status: ReviewCommentStatus;
   /** ISO 8601 instant of the batched send; present once sent. */
@@ -56,6 +60,8 @@ export interface ReviewThread extends ReviewThreadPlacement {
 
 export interface CreateThreadInput extends ReviewThreadPlacement {
   readonly body: string;
+  /** Optional quote anchor (`@tasks/review/annotate`): quote, context, byte range, version, kind. */
+  readonly anchor?: AnnotationAnchor;
   readonly author?: string;
 }
 
@@ -177,12 +183,14 @@ export interface ReviewThreadRecord {
   readonly kind?: string;
   /** Fields this codec does not model (a message's session, questions, replies, …), kept verbatim on rewrite. */
   readonly extra?: Readonly<Record<string, ReviewJsonValue>>;
+  /** The annotator's quote anchor, stored as `anchor` (see `@tasks/review/annotate`). */
+  readonly anchor?: AnnotationAnchor;
 }
 
 /** Registry fields the codec models; anything else on a record rides in `extra`. */
 const MODELED_RECORD_FIELDS: ReadonlySet<string> = new Set([
   "id", "filePath", "line", "endLine", "side", "evidenceId", "rootCommentId", "replyCommentIds", "resolved", "status",
-  "sentAt", "resolvedAt", "resolvedBy", "editedAtByCommentId", "kind",
+  "sentAt", "resolvedAt", "resolvedBy", "editedAtByCommentId", "kind", "anchor",
 ]);
 
 /** True for a task-message record (`kind: "message"`), which review listings skip. */
@@ -237,9 +245,11 @@ export function parseReviewThreadRegistry(metadata: Readonly<Record<string, unkn
     const kind = asString(entry.kind);
     const extra: Record<string, ReviewJsonValue> = {};
     for (const [key, value] of Object.entries(entry)) if (!MODELED_RECORD_FIELDS.has(key) && value !== undefined) extra[key] = value as ReviewJsonValue;
+    const anchor = parseAnchor(entry.anchor);
     threads.push({
       ...(kind === undefined ? {} : { kind }),
       ...(Object.keys(extra).length === 0 ? {} : { extra }),
+      ...(anchor === null ? {} : { anchor }),
       status,
       sentAt: asString(entry.sentAt),
       id,
@@ -275,6 +285,7 @@ export function serializeReviewThreadRegistry(registry: ReviewThreadRegistry): S
       ...(record.side === undefined ? {} : { side: record.side }),
       ...(record.resolvedAt === undefined ? {} : { resolvedAt: record.resolvedAt }),
       ...(record.resolvedBy === undefined ? {} : { resolvedBy: record.resolvedBy }),
+      ...(record.anchor === undefined ? {} : { anchor: serializeAnchor(record.anchor) }),
     })),
   };
 }
@@ -338,6 +349,7 @@ export function joinThreadRecords(records: readonly ReviewThreadRecord[], commen
       ...(record.sentAt === undefined ? {} : { sentAt: record.sentAt }),
       ...(record.resolvedAt === undefined ? {} : { resolvedAt: record.resolvedAt }),
       ...(record.resolvedBy === undefined ? {} : { resolvedBy: record.resolvedBy }),
+      ...(record.anchor === undefined ? {} : { anchor: record.anchor }),
       comments: [root, ...replies],
     });
   }

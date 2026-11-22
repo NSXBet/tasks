@@ -62,7 +62,26 @@ export interface ReviewCommentCard {
   readonly body: string;
   readonly status: ReviewCommentStatus;
   readonly replies: number;
+  /** Present when the comment is a note on a quote of a document (the annotator). */
+  readonly annotation?: ReviewCommentAnnotation;
 }
+
+/** The annotator's note kinds (`@tasks/review/annotate`). */
+export type ReviewAnnotationKind = 'comment' | 'looks_good' | 'delete';
+
+/** What a quote-anchored comment tells its reader: the kind and the quoted source text. */
+export interface ReviewCommentAnnotation {
+  readonly kind: ReviewAnnotationKind;
+  readonly quote: string;
+}
+
+/** The stored `anchor` of a thread record as the card's annotation, or null (a line or file comment). */
+export const reviewCommentAnnotation = (record: Readonly<Record<string, unknown>>): ReviewCommentAnnotation | null => {
+  const anchor = record['anchor'];
+  if (!isObject(anchor) || typeof anchor['quote'] !== 'string' || anchor['quote'] === '') return null;
+  const kind = anchor['kind'];
+  return { kind: kind === 'looks_good' || kind === 'delete' ? kind : 'comment', quote: anchor['quote'] };
+};
 
 export interface ReviewCommentCounts {
   readonly total: number;
@@ -218,7 +237,9 @@ export const reviewComments = (input: Issue): { readonly comments: readonly Revi
     if (typeof record['id'] !== 'string' || record['kind'] === 'message') continue;
     const where = locationOf(record);
     const { body, author } = bodyOf(issue, record);
+    const annotation = reviewCommentAnnotation(record);
     comments.push({
+      ...(annotation === null ? {} : { annotation }),
       id: record['id'], location: where.label, file: where.file, line: where.line, endLine: where.endLine, evidence: where.evidence,
       author, body, status: statusOf(record),
       replies: Array.isArray(record['replyCommentIds']) ? record['replyCommentIds'].length : 0,

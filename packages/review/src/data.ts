@@ -28,6 +28,7 @@ import {
   type TasksSurface,
 } from "@tasks/surface";
 import { taskStoreCommentStore } from "./app/taskStoreCommentStore.js";
+import { parseAnchor } from "./core/annotate/anchor.js";
 import {
   ReviewCommentStoreError,
   reviewThreadCounts,
@@ -492,6 +493,8 @@ export const threadInputFrom = (body: Record<string, unknown>): CreateThreadInpu
   if (typeof text !== "string" || text === "") return null;
   const side = body["side"];
   const line = body["line"];
+  // Optional quote anchor (the annotator); a malformed one is dropped, never trusted.
+  const anchor = parseAnchor(body["anchor"]);
   return {
     filePath,
     body: text,
@@ -499,6 +502,7 @@ export const threadInputFrom = (body: Record<string, unknown>): CreateThreadInpu
     ...(typeof line === "number" && Number.isFinite(line) && line > 0 ? { line: Math.floor(line) } : {}),
     ...(typeof line === "number" && line > 0 && typeof body["endLine"] === "number" && Number.isFinite(body["endLine"]) && Math.floor(body["endLine"]) > Math.floor(line) ? { endLine: Math.floor(body["endLine"]) } : {}),
     ...(side === "old" || side === "new" ? { side } : {}),
+    ...(anchor === null ? {} : { anchor }),
   };
 };
 

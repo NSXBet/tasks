@@ -50,7 +50,7 @@ const describeSaveFailure = (error: { readonly kind: string; readonly message?: 
 };
 
 /** Build the metadata record for one fresh thread. */
-const threadRecord = (threadId: string, placement: ReviewThreadPlacement): ReviewThreadRecord => ({
+const threadRecord = (threadId: string, placement: ReviewThreadPlacement & { readonly anchor?: CreateThreadInput["anchor"] }): ReviewThreadRecord => ({
   id: threadId,
   filePath: placement.filePath,
   ...(placement.line === undefined ? {} : { line: placement.line }),
@@ -62,6 +62,7 @@ const threadRecord = (threadId: string, placement: ReviewThreadPlacement): Revie
   resolved: false,
   status: "open",
   editedAtByCommentId: {},
+  ...(placement.anchor === undefined ? {} : { anchor: placement.anchor }),
 });
 
 /** One comment body this transaction must store or rewrite. */

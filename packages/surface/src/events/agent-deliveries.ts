@@ -58,6 +58,8 @@ export interface AgentDelivery {
     readonly line: number | null;
     readonly location: string | null;
     readonly body: string;
+    /** Present for a note on a quote of a document (the annotator): delivered as numbered feedback. */
+    readonly annotation?: AgentDeliveryAnnotation;
   };
   /** Present for `answer`: the message answered and the reply. */
   readonly answer?: AgentAnswer;
@@ -83,6 +85,21 @@ export interface AgentAnswer {
   readonly note: string | null;
 }
 
+/** A quote-anchored review comment: its kind, the quoted source text, and its last line (null: one line). */
+export interface AgentDeliveryAnnotation {
+  readonly kind: 'comment' | 'looks_good' | 'delete';
+  readonly quote: string;
+  readonly endLine: number | null;
+}
+
+const annotationOf = (value: unknown): AgentDeliveryAnnotation | null => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record['quote'] !== 'string' || record['quote'] === '') return null;
+  const kind = record['kind'];
+  return { kind: kind === 'looks_good' || kind === 'delete' ? kind : 'comment', quote: record['quote'], endLine: typeof record['endLine'] === 'number' ? record['endLine'] : null };
+};
+
 export interface AgentDeliveries {
   readonly session: string;
   /** The session's cursor in this workspace before this read (0 when none). */
@@ -106,6 +123,7 @@ export const deliveryOf = (event: TaskEvent): AgentDelivery | null => {
   }
   if (event.type === 'task.comment' && event.data['kind'] === 'review' && event.data['to'] === 'sent') {
     const line = event.data['line'];
+    const annotation = annotationOf(event.data['annotation']);
     return {
       ...base,
       kind: 'comment',
@@ -115,6 +133,7 @@ export const deliveryOf = (event: TaskEvent): AgentDelivery | null => {
         line: typeof line === 'number' ? line : null,
         location: str(event.data['location']),
         body: typeof event.data['body'] === 'string' ? event.data['body'] : '',
+        ...(annotation === null ? {} : { annotation }),
       },
     };
   }

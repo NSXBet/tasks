@@ -50,6 +50,8 @@ export interface DeliveryComment {
   readonly line: number | null;
   readonly location: string | null;
   readonly body: string;
+  /** A note on a quote of a document (tk's annotator): delivered as numbered feedback. */
+  readonly annotation?: DeliveryAnnotation;
 }
 
 /** One question of an answered message; `answer` is the picked labels, free text, or null (unanswered). */
@@ -69,6 +71,83 @@ export interface DeliveryAnswer {
   readonly questions: readonly DeliveryAnswerQuestion[];
   readonly note: string | null;
 }
+
+export interface DeliveryAnnotation {
+  readonly kind: 'comment' | 'looks_good' | 'delete';
+  readonly quote: string;
+  readonly endLine: number | null;
+}
+
+/*
+ * Numbered feedback, Plannotator's export shape (plannotator-tui `export.rs`).
+ * A byte-identical copy of `packages/review/src/core/annotate/feedback.ts`:
+ * the plugin is installed on its own, so it cannot import the workspace
+ * (plugins/claude/test/deliver.test.ts pins the two together).
+ */
+
+export const ANNOTATION_DEFAULT_BODY = { looks_good: 'Looks good.', delete: "I don't want this." } as const;
+
+export interface FeedbackEntry {
+  readonly kind: 'comment' | 'looks_good' | 'delete';
+  readonly quote: string;
+  readonly body: string;
+  readonly lines: { readonly line: number; readonly endLine: number } | null;
+}
+
+const fenced = (text: string): string => {
+  const longest = Math.max(0, ...text.split(/[^`]+/).map((run) => run.length));
+  const fence = '`'.repeat(Math.max(2, longest) + 1);
+  return `${fence}\n${text}\n${fence}\n`;
+};
+const singleLine = (text: string): string => text.split(/\s+/).filter((word) => word !== '').join(' ');
+const quoteLines = (text: string): string => text.replace(/\n/g, '\n> ');
+
+/** One `## Annotation N (line X)` section. */
+export const feedbackEntry = (number: number, entry: FeedbackEntry): string => {
+  const label = entry.lines === null ? '' : entry.lines.line === entry.lines.endLine ? ` (line ${entry.lines.line})` : ` (lines ${entry.lines.line}–${entry.lines.endLine})`;
+  const out = [`## Annotation ${number}${label}`];
+  const body = entry.body.trim();
+  if (entry.kind === 'delete') {
+    out.push('Remove this:', fenced(entry.quote).trimEnd(), `> ${body === '' ? ANNOTATION_DEFAULT_BODY.delete : quoteLines(body)}`);
+  } else if (entry.kind === 'looks_good') {
+    out.push(`Looks good: "${singleLine(entry.quote)}"`);
+    if (body !== '' && body !== ANNOTATION_DEFAULT_BODY.looks_good) out.push(`> ${quoteLines(body)}`);
+  } else {
+    out.push(`Comment on: "${singleLine(entry.quote)}"`, `> ${quoteLines(body)}`);
+  }
+  return out.join('\n');
+};
+
+/** `# Annotations on <name>` and its numbered entries. */
+export const annotationFeedback = (name: string, entries: readonly FeedbackEntry[]): string => {
+  if (entries.length === 0) return 'No annotations.';
+  return `# Annotations on ${name}\n\n${entries.map((entry, index) => `${feedbackEntry(index + 1, entry)}\n\n`).join('')}`;
+};
+
+/** The thread placement tk's annotator uses for a task's description. */
+export const DESCRIPTION_PATH = 'tk:description';
+
+/** Quote-anchored comments as one `# Annotations on <document>` block per document, in arrival order. */
+const annotationBlocks = (task: string, comments: readonly Delivery[]): string[] => {
+  const byFile = new Map<string, Delivery[]>();
+  for (const item of comments) {
+    const key = item.comment!.file ?? '';
+    byFile.set(key, [...(byFile.get(key) ?? []), item]);
+  }
+  return [...byFile.entries()].map(([file, items]) => annotationFeedback(
+    file === DESCRIPTION_PATH ? `the description of ${task}` : file === '' ? task : file,
+    items.map((item) => {
+      const comment = item.comment!;
+      const annotation = comment.annotation!;
+      return {
+        kind: annotation.kind,
+        quote: annotation.quote,
+        body: comment.body,
+        lines: comment.line === null ? null : { line: comment.line, endLine: annotation.endLine ?? comment.line },
+      };
+    }),
+  ).trimEnd());
+};
 
 export interface Delivery {
   readonly project: { readonly key: string; readonly path: string };
@@ -217,10 +296,14 @@ export const formatPrompt = (items: readonly Delivery[], session: string, cwd: s
     }
     if (comments.length > 0) {
       lines.push(`${comments.length} review comment${comments.length === 1 ? '' : 's'} sent to you:`);
-      comments.forEach((item, index) => {
+      // Notes on a quote (tk's annotator) read as Plannotator's numbered feedback; line comments stay a list.
+      const plain = comments.filter((item) => item.comment!.annotation === undefined);
+      const annotated = comments.filter((item) => item.comment!.annotation !== undefined);
+      plain.forEach((item, index) => {
         const body = clip(item.comment!.body);
         lines.push(`${index + 1}) ${where(item.comment!)}${body ? ` — ${body}` : ''}`);
       });
+      for (const block of annotationBlocks(task, annotated)) lines.push('', block, '');
     }
     if (verdict?.kind === 'approved') {
       lines.push(`${task} is approved; the reviewer's \`tk close\` lands it — do not merge by hand.${comments.length > 0 ? ' Comments above are for the record; no new commit is needed unless they ask for one.' : ''}`);

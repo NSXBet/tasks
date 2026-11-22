@@ -91,6 +91,8 @@ const commentEvents = (before: Issue, after: Issue): EventDraft[] => {
       data: {
         kind: 'review', comment: entry.commentId, from: entry.from, to: entry.to, actor: entry.actor, file: entry.file, line: entry.line,
         location: card?.location ?? null, author: card?.author ?? null, body: card?.body ?? null,
+        // A note on a quote (the annotator): its kind, the quoted text and the last line, for numbered feedback.
+        ...(card?.annotation === undefined ? {} : { annotation: { ...card.annotation, endLine: card.endLine } }),
       },
     });
   }

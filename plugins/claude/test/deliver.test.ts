@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { formatPrompt, parseDeliveries, ReviewWake, type Delivery, type Host, type RunResult } from '../hooks/deliver';
+import { annotationFeedback as pluginFeedback, formatPrompt, parseDeliveries, ReviewWake, type Delivery, type Host, type RunResult } from '../hooks/deliver';
+import { annotationFeedback as sharedFeedback, type FeedbackEntry } from '../../../packages/review/src/core/annotate/feedback';
 
 const P1 = { key: 'tasks-1a2b3c', path: '/w/tasks' };
 const P2 = { key: 'other-9f8e7d', path: '/w/other' };
@@ -149,6 +150,37 @@ describe('formatPrompt', () => {
     expect(text).toContain('Answer on other-7 (project other-9f8e7d)');
     expect(text).toContain('`tk -C /w/other ask other-7 --session s1`');
     expect(text).toContain('Review on tasks-x1 (project tasks-1a2b3c): approved by yuri.');
+  });
+
+  it('notes on a quote (tk annotator) read as Plannotator numbered feedback per document; line comments stay a list', () => {
+    const annotated = (seq: number, file: string, line: number, kind: 'comment' | 'looks_good' | 'delete', quote: string, body: string, endLine: number | null = null): Delivery => ({
+      project: P1, seq, task: 'tasks-x1', kind: 'comment', at: '2026-11-21T00:00:00Z', actor: 'yuri',
+      comment: { id: `a${seq}`, file, line, location: `${file}:${line}`, body, annotation: { kind, quote, endLine } },
+    });
+    const text = formatPrompt([
+      comment(1),
+      annotated(2, 'tk:description', 12, 'comment', 'login page', 'Which page?\nBe specific.'),
+      annotated(3, 'tk:description', 14, 'delete', 'Drop the `legacy` path.', "I don't want this."),
+      annotated(4, 'docs/plan.md', 3, 'looks_good', 'the plan', 'Looks good.', 5),
+    ], 's1', '/w/tasks');
+    expect(text).toContain('4 review comments sent to you:\n1) src/a.ts:1 — fix 1\n');
+    expect(text).toContain(
+      '# Annotations on the description of tasks-x1\n\n'
+      + '## Annotation 1 (line 12)\nComment on: "login page"\n> Which page?\n> Be specific.\n\n'
+      + '## Annotation 2 (line 14)\nRemove this:\n```\nDrop the `legacy` path.\n```\n> I don\'t want this.\n',
+    );
+    expect(text).toContain('# Annotations on docs/plan.md\n\n## Annotation 1 (lines 3–5)\nLooks good: "the plan"\n');
+    expect(text).not.toContain('> Looks good.');
+    expect(text).toContain('tk comments tasks-x1');
+  });
+
+  it('the plugin feedback renderer is the shared one, byte for byte', () => {
+    const entries: FeedbackEntry[] = [
+      { kind: 'comment', quote: 'a  b\nc', body: 'x\ny', lines: { line: 1, endLine: 2 } },
+      { kind: 'delete', quote: 'has ``` fence', body: '', lines: null },
+      { kind: 'looks_good', quote: 'q', body: 'nice', lines: { line: 4, endLine: 4 } },
+    ];
+    expect(pluginFeedback('doc.md', entries)).toBe(sharedFeedback('doc.md', entries));
   });
 
   it('parseDeliveries keeps well-formed items and refuses other output', () => {

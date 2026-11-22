@@ -10,7 +10,8 @@
     "./watch": "./src/watch.ts",
     "./lifecycle": "./src/core/review/lifecycle.ts",
     "./taskview": "./src/core/taskview/model.ts",
-    "./data": "./src/data.ts"
+    "./data": "./src/data.ts",
+    "./annotate": "./src/core/annotate/index.ts"
   },
   "scripts": {
     "build": "tsc --project tsconfig.json",
