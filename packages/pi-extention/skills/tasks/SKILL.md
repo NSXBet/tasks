@@ -42,6 +42,35 @@ Work runs as one loop over the issue's status. Each action emits an event (`task
 6. **Review rides the record.** `tk review <id>` reviews the recorded worktree, branch, and derived diff (`tk review a b c` reviews that ordered list as one bundle, ids may be `<key>:<id>` and span projects, then the link is `/p/<key>/tasks/<id>?review=<key>:<id>,…` — what the handoff line links to; `tk review` with no ids means every task in `ready-to-review`, a provisional default; `--web` opens it in the browser); reviewer comments and verdicts land on the task (`tk comments <id>` lists review comments with location and status; `tk comments send <id>` hands the open ones to the agent as one batch). TUI and web show the same record.
 7. **Report on close.** Approved → `tk close <id> --reason "<what changed, where, evidence ids>"`. Rejected → read the comments, `tk work <id>` again, fix, `tk finish`, re-hand over. "Done" is a report on the record, not a chat message.
 
+**A decision only the person can make: ask it on the task, then end your turn.** Do not guess and do not ask it in
+chat: `tk ask <id> --session "$CLAUDE_CODE_SESSION_ID"` with the body as arguments or on stdin, one `:::question`
+block per decision, then end your turn:
+
+```bash
+tk ask tk-a1b2 --session "$CLAUDE_CODE_SESSION_ID" <<'EOF'
+:::question
+Which queue should failed webhook deliveries retry on?
+
+Retries share the jobs queue today, so one slow endpoint delays every job.
+
+Holds up: retry worker
+
+- [ ] The existing jobs queue — no new infrastructure
+- [ ] A dedicated retries queue — isolates slow retries
+
+Recommended: A dedicated retries queue
+:::
+EOF
+```
+
+`:::question` picks one choice, `:::question-multi` any number, `:::question-text` takes free text. The first line is
+the question, then one to three plain sentences of context; choices `- [ ] label — why` in natural order;
+`Recommended: <label>` on its own line (never move it first or mark a label); `Stopped: <why>` only when you cannot go
+on; `Holds up: <work>` when other work waits; `--attach <file>` adds files (stored as evidence). `tk say <id>
+--session … "…"` sends a plain message. The person answers in one reply (`tk answer <id> <thread> --pick q1=2 --note
+"…"`, or the web and TUI); with the tk Claude Code plugin the answer arrives as your next prompt ("Answers to your
+questions": each pick, free text, and their note). Without the plugin, `tk messages <id>` shows it.
+
 Lifecycle: `tk close` on an approved task first lands its branch on the base branch (strategy from `merge.strategy`, default rebase; `--strategy` overrides, `--no-merge` skips) and then prunes the task's worktree and `tk/<id>` branch; a conflict or dirty tree refuses the close and the task stays `approved`. Agents never run `git merge`, `git rebase` onto main, or `git worktree` by hand. When a close is refused with a conflict, or `tk finish`/`tk show` says the branch is behind its base, run `tk sync <id>` (`--check` reports without changing anything): it rebases `tk/<id>` onto the base inside the task worktree and re-pins the changeset base. On a sync conflict the rebase is left in progress there: resolve the files, `git add` them, then `git rebase --continue` (or `tk sync <id> --continue`), or `tk sync <id> --abort`; that is the one place an agent runs `git rebase` by hand. Closing a task that is not approved is refused while its branch has commits not on the base (`--force` overrides), else prunes only when merged and clean (a refusal is a note on the close line; the close still succeeds); `tk worktree clean` lists leftover worktrees of closed tasks, `--yes` removes them.
 
 ## Verbs
@@ -56,6 +85,8 @@ Lifecycle: `tk close` on an approved task first lands its branch on the base bra
 | update / claim | `tk update <id> [--status --branch --title --priority --assignee --owner]` / `--claim` | `--claim` = assignee + in-progress, atomic |
 | comment | `tk comment <id> "body"` | `--stdin` for pipes |
 | note | `tk note <id> "text"` | appends to the issue notes |
+| ask / say | `tk ask <id> --session <sid> [body\|-]` / `tk say <id> --session <sid> "text"` | questions (`:::question` blocks) or a message to the person; the answer comes back to that session |
+| messages / answer | `tk messages [<id>] [-A]` / `tk answer <id> <thread> --pick q1=<choice> --text q2="…" --note "…"` | the person's side: open questions (across projects with `-A`), one reply |
 | attach / detach | `tk attach <id> <path>` / `tk detach <id> <path\|name\|id>` | see below |
 | finish | `tk finish <id> --session <sid>` | into `ready-to-review`; prints the stat card, then the handoff line to relay |
 | review | `tk review [<id>…] [--web]` | one id = that task; several = one ordered bundle; none = all `ready-to-review` (provisional) |
