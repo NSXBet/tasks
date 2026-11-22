@@ -120,6 +120,18 @@ export const MergeConfigSchema = z.object({
 }).strict();
 export type MergeConfig = z.output<typeof MergeConfigSchema>;
 
+/**
+ * `reopen` block of `.tasks/config.json` (`tk reopen`):
+ * - `mode`: what reopening a task whose branch was already landed does —
+ *   `fresh` (default) archives the landed round on the task and starts a new
+ *   branch and pinned base at the next `tk work`; `refuse` declines and tells
+ *   the person to create a follow-up task.
+ */
+export const ReopenConfigSchema = z.object({
+  mode: z.enum(['fresh', 'refuse']).optional(),
+}).strict();
+export type ReopenConfig = z.output<typeof ReopenConfigSchema>;
+
 /** File is the default backend: git-friendly, no native driver, works with zero configuration. */
 export const DEFAULT_STORAGE: StorageConfig = Object.freeze({ backend: 'file' });
 
@@ -135,6 +147,8 @@ export const WorkspaceConfigSchema = z.object({
   worktree: WorktreeConfigSchema.optional(),
   /** How approved work lands (see MergeConfigSchema). */
   merge: MergeConfigSchema.optional(),
+  /** What reopening a landed task does (see ReopenConfigSchema). */
+  reopen: ReopenConfigSchema.optional(),
   /** tk-tui's attachment-image cell size (width x height terminal cells); the `tk-tui --image-size WxH` flag overrides it. */
   tuiImage: z.object({ width: z.number().int().min(1), height: z.number().int().min(1) }).strict().optional(),
 }).passthrough();

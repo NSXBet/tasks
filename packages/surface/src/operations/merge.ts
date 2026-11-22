@@ -146,7 +146,7 @@ export const landOnClose = async (
   opts: { readonly noMerge?: boolean; readonly strategy?: MergeStrategy; readonly runner?: ProcessRunner } = {},
 ): Promise<LandResult | null> => {
   if (issue.status !== 'approved' || opts.noMerge === true) return null;
-  if (issue.branch === null || issue.branch === '' || readLanding(issue) !== null) return null;
+  if (issue.branch === null || issue.branch === '' || readLanding(issue) !== null || issue.metadata['landedOutside'] !== undefined) return null;
   if (!(await readMergeSettings(ctx.tasksDir)).onClose) return null;
   const runner = opts.runner ?? bunRunner;
   const mainRoot = await mainRootOf(ctx.root, runner);

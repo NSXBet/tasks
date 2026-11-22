@@ -258,6 +258,8 @@ Instruction-file block (tk onboard install)
 
 Git hook sections carry their own stamp (`# --- BEGIN TK INTEGRATION v<tk version> ---`); `tk hooks list` reports those.
 
+Managed git hooks are `pre-commit`, `post-merge`, `post-rewrite`, `pre-push`, `post-checkout` and `prepare-commit-msg`. After a merge or rewrite (`post-merge`, `post-rewrite`) the hook also runs `tk landed`, which records any `tk/<id>` branch that reached its base outside `tk close` (`metadata.landedOutside` plus a task note, once) and prints a warning; it is skipped (`TK_SKIP_LANDED_HOOK`) while `tk close`, `tk sync`, `tk finish`, `tk reopen` or `tk landed` itself run git.
+
 ## Webhooks & Callbacks
 
 **Incoming:**

@@ -193,6 +193,22 @@ tk worktree clean [--yes]      # prune merged, clean worktrees of closed tasks (
   is not landed again. Because tk recorded the landing, prune accepts a squash-landed branch
   (not an ancestor of the base) as merged while the branch tip is still the one tk landed.
   Config: `{ "merge": { "strategy": "rebase", "onClose": true } }`.
+- **Reopen after landing (`reopen.mode`).** `tk reopen <id>` on a task that never landed only flips the
+  status, as before. On a task whose branch was landed (`metadata.landed`, or a by-hand merge recorded as
+  `metadata.landedOutside`) the default `fresh` mode keeps the earlier round as history in
+  `metadata.rounds[]` (round number, landed record, pinned base, frozen changeset, reopen time;
+  `tk show` lists them under `EARLIER ROUNDS`), clears `landed`, `changeset`, `worktree` and the
+  branch pin, and removes the merged `tk/<id>` branch and worktree (refused, naming the reason, when
+  the worktree is dirty or the branch has commits that were not landed). Reopen does this bookkeeping;
+  the next `tk work <id>` then creates a new `tk/<id>` from the current base tip and pins a new base,
+  so the changeset shows only the new round. `{ "reopen": { "mode": "refuse" } }` declines instead
+  and tells the person to create a follow-up task. The web `issue.status` reopen takes the same path.
+- **Landed outside `tk close`.** `tk show`, `tk finish`, `tk close` and the `post-merge` /
+  `post-rewrite` git hooks (via `tk landed`) notice a `tk/<id>` branch whose commits are on the base
+  but that tk did not land. The first notice records `metadata.landedOutside` (`commit`, `branchHead`,
+  `baseBranch`, `at`) and a "landed outside tk close at <sha>" line in the task notes, once, and
+  warns on stderr; `tk close` then closes it cleanly without landing again. A branch with no commits
+  beyond its pinned base is never flagged.
 - **`tk sync <id>`.** Keeps a task branch current with its base (the recorded `changeset.baseBranch`) without
   ever touching the base. `--check` is read-only: it reports commits ahead/behind, whether an update
   would conflict (a trial `git merge-tree --write-tree`, so no working tree is touched; it predicts a

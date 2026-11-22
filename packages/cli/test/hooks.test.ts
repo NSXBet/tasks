@@ -26,7 +26,8 @@ describe("tk hooks (ported from bd hooks)", () => {
     expect(existsSync(join(repo, ".git", "hooks", "post-merge"))).toBe(true);
     expect(existsSync(join(repo, ".git", "hooks", "prepare-commit-msg"))).toBe(true);
     const list = json<{ hooks: readonly { name: string; installed: boolean; outdated: boolean }[] }>(repo, ["hooks", "list"]);
-    expect(list.hooks).toHaveLength(5);
+    expect(list.hooks).toHaveLength(6);
+    expect(existsSync(join(repo, ".git", "hooks", "post-rewrite"))).toBe(true);
     expect(list.hooks.every((status) => status.installed && !status.outdated)).toBe(true);
   });
 

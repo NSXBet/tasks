@@ -18,7 +18,7 @@ import { cwd } from "node:process";
 import { VERSION } from "./presentation.js";
 import { gitAddSync, gitCommonDir, gitConfigGetSync, gitConfigSetSync, gitConfigUnsetSync, gitDiffCachedNamesSync, gitIsTrackedSync, gitToplevel, mainWorktreeRoot, type GitSyncResult } from "@tasks/git";
 /** Git hooks managed by tk; content is generated dynamically by generateHookSection(). */
-export const managedHookNames: readonly string[] = ["pre-commit", "post-merge", "pre-push", "post-checkout", "prepare-commit-msg"];
+export const managedHookNames: readonly string[] = ["pre-commit", "post-merge", "post-rewrite", "pre-push", "post-checkout", "prepare-commit-msg"];
 
 const hookSectionBeginPrefix = "# --- BEGIN TK INTEGRATION";
 const hookSectionEndPrefix = "# --- END TK INTEGRATION";
@@ -716,6 +716,19 @@ async function importJsonlForSync(startDir: string, reason: string): Promise<voi
 }
 
 /**
+ * D17: after a merge or rewrite, `tk landed` records any `tk/<id>` branch that
+ * now sits on its base without `tk close` having landed it. Warnings only.
+ */
+async function noteLandedOutside(startDir: string): Promise<void> {
+  if (process.env["TK_SKIP_LANDED_HOOK"] === "1") return;
+  const found = await hookWorkspace(startDir);
+  if (found === null) return;
+  const result = runTk(["landed"], { cwd: found.workspace, scrub: true });
+  if (!result.ok) console.error(`tk: landed-check warning: ${result.stderr.trim()}`);
+  else if (result.stdout.trim() !== "" && !result.stdout.includes("no branches landed")) console.error(result.stdout.trim());
+}
+
+/**
  * Stages one file with GIT_* hook env scrubbed, silently skipping when the
  * target lies outside the hook's worktree (the shared-workspace redirect case)
  * or when the index is locked.
@@ -751,6 +764,10 @@ export async function runHookCommand(hookName: string, hookArgs: readonly string
       return 0;
     case "post-merge":
       await importJsonlForSync(startDir, "post-merge");
+      await noteLandedOutside(startDir);
+      return 0;
+    case "post-rewrite":
+      await noteLandedOutside(startDir);
       return 0;
     case "pre-push":
       return 0;

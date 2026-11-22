@@ -19,6 +19,7 @@ import {
   HUMAN_HELP, INIT_HELP, LINT_SECTIONS, PRIME, QUICKSTART, SWITCH_BACKEND_HELP, VERSION, cyan, dim, duration, formatError, formatMarkdown, green, issueWire, output, rasterizeSvgImages, treeNodeWire,
 } from "./presentation.js";
 import { withEventLog, resolveChanges, changesWire, prCreate, prSync, prShow, prClose, prMerge, PR_MERGE_METHODS, attachEvidenceUow, attachPathUow, detachBlobUow, deriveChangeset, pruneIssueWorktree, evidenceReadUow, finishIssueUow, freezeChangesetUow, readChangesetBase, readChangesetSnapshot, reviewComments, reviewCommentListUow, reviewCommentSendUow, reviewCommentSetStatusUow, messageSendUow, messageListUow, messageAnswerUow, openMessages, inboxEntries, markInboxArchived, markInboxRead, openSurfaceStore, probeWebServer, readActivity, readInboxMarkers, readRuntimeRegistry, resolveWebBase, resolveWebPort, unregisterRuntime, WEB_DEFAULT_PORT, type ActivityRow, type BlobContent, type BlobSource, type InboxEntry, type RuntimeRow, acquirePolling, clampTtl, LeaseBusyError, LeaseStateError, readLeases, releaseLeaseFile, renewLeaseFile, waitDeadline, getOrThrow, landOnClose, readLanding, refuseUnlandedClose, refuseSyncInProgress, syncIssueUow, syncReport, branchBehind, type SyncResult, type SyncReport, type LeaseRequest, type LeaseRow } from "@tasks/surface";
+import { outsideLandingWarning, readOutsideLanding, readRounds, recordOutsideLanding, recordOutsideLandings, startFreshRound } from "@tasks/surface";
 import { addressToAgent, pollableWorkspaces, QualifiedIdError, tryResolveQualified, listWorkspaces, pruneWorkspaces, recordWorkspace, resolveWebHost, rootFrom, webBindWarning, webProbeUrl, workspaceKey } from "@tasks/surface";
 import { ALL_PROJECTS_COMMANDS, connectRootless, runAllProjects, sessionHandoffAcrossProjects, verifyProjectTasks } from "./all-projects.js";
 import { answersFromFlags, formatInbox as formatMessageInbox, formatMessage, formatMessageList, messageSession, requireQuestions, runMessagesAllProjects } from "./messages.js";
@@ -39,7 +40,7 @@ const generateId = (): string => randomBytes(6).toString("base64url").toLowerCas
 /** Start at 3 chars (like bd), grow on collision pressure. */
 const idLength = (taken: number): number => (taken < 50 ? 3 : taken < 1_000 ? 4 : 6);
 
-const writers = new Set(["init", "create", "q", "update", "close", "reopen", "defer", "undefer", "comment", "note", "assign", "priority", "tag", "dep", "label", "set-state", "import", "migrate", "delete", "remove", "rename", "link", "duplicate", "supersede", "todo", "backup", "rename-prefix", "switch-backend", "hooks", "attach", "detach", "sprint", "agent", "run", "archive", "unarchive", "work", "finish", "lease", "pr", "ask", "say", "answer"]);
+const writers = new Set(["init", "landed", "create", "q", "update", "close", "reopen", "defer", "undefer", "comment", "note", "assign", "priority", "tag", "dep", "label", "set-state", "import", "migrate", "delete", "remove", "rename", "link", "duplicate", "supersede", "todo", "backup", "rename-prefix", "switch-backend", "hooks", "attach", "detach", "sprint", "agent", "run", "archive", "unarchive", "work", "finish", "lease", "pr", "ask", "say", "answer"]);
 type JsonError = { readonly error: { readonly kind: "parse" | "validation" | "readonly" | "conflict" | "not_found" | "runtime"; readonly message: string } };
 type Config = WorkspaceConfig;
 const fail: (message: string) => never = (message) => { throw new Error(message); };
@@ -461,11 +462,15 @@ class CommandService {
     });
   }
   async show(args: ParsedArgs): Promise<Issue> { return transaction(this.database, (uow) => this.selected(args).then((id) => get(uow, id))); }
+  /** `tk landed`: sweep every task with a branch for by-hand landings (the post-merge / post-rewrite hooks run it). */
+  async landedSweep(): Promise<readonly Issue[]> { return transaction(this.database, async (uow) => recordOutsideLandings(uow, { root: this.root, tasksDir: join(this.root, ".tasks") }, unwrap(await uow.list({ limit: 100_000 })).items)); }
   /** `tk show` data plus image-blob bytes for terminals that render them inline; same read-only transaction. */
   async showWithImages(args: ParsedArgs): Promise<readonly [Issue, ReadonlyMap<string, BlobContent>]> {
     const images = new Map<string, BlobContent>();
     const issue = await transaction(this.database, async (uow) => {
-      const loaded = await get(uow, await this.selected(args));
+      const got = await get(uow, await this.selected(args));
+      // D17: note a by-hand landing once; a read-only workspace just shows the task.
+      const loaded = await recordOutsideLanding(uow, { root: this.root, tasksDir: join(this.root, ".tasks") }, got).catch(() => got);
       for (const attachment of loaded.attachments) {
         if (!isBlobAttachment(attachment) || !attachment.mime.startsWith("image/")) continue;
         const content = await evidenceReadUow(uow, { root: this.root, tasksDir: join(this.root, ".tasks") }, loaded.id, attachment.id);
@@ -647,7 +652,9 @@ class CommandService {
   }
   async mutate(args: ParsedArgs, command: string): Promise<Issue> { const labelOperation = args.positionals[1]; const tuicrLabel = command === "label" && (labelOperation === "add" || labelOperation === "remove"); const id = command === "label" ? (tuicrLabel ? args.positionals[2] : args.positionals[1]) ?? fail("label requires issue id") : await this.selected(args); return transaction(this.database, async (uow) => { let issue = await get(uow, id);
     // Closing an approved task lands its branch first (merge.onClose, --no-merge); a refusal throws and rolls the close back, so the task stays approved.
-    if (command === "close" || (command === "set-state" && args.positionals[2] === "closed") || stringFlag(args, "status") === "closed") { const ctx = { root: this.root, tasksDir: join(this.root, ".tasks") }; const strategy = stringFlag(args, "strategy"); if (strategy !== undefined && !isMergeStrategy(strategy)) fail(`invalid --strategy ${strategy}; expected ${MERGE_STRATEGIES.join(" | ")}`); await refuseSyncInProgress(ctx, issue, "close"); await refuseUnlandedClose(ctx, issue, { force: booleanFlag(args, "force") }); const landed = await landOnClose(uow, ctx, issue, { noMerge: booleanFlag(args, "no-merge"), ...(strategy !== undefined ? { strategy: strategy as MergeStrategy } : {}) }); if (landed !== null) issue = landed.issue; }
+    if (command === "close" || (command === "set-state" && args.positionals[2] === "closed") || stringFlag(args, "status") === "closed") { const ctx = { root: this.root, tasksDir: join(this.root, ".tasks") }; const strategy = stringFlag(args, "strategy"); if (strategy !== undefined && !isMergeStrategy(strategy)) fail(`invalid --strategy ${strategy}; expected ${MERGE_STRATEGIES.join(" | ")}`); await refuseSyncInProgress(ctx, issue, "close"); issue = await recordOutsideLanding(uow, ctx, issue); await refuseUnlandedClose(ctx, issue, { force: booleanFlag(args, "force") }); const landed = await landOnClose(uow, ctx, issue, { noMerge: booleanFlag(args, "no-merge"), ...(strategy !== undefined ? { strategy: strategy as MergeStrategy } : {}) }); if (landed !== null) issue = landed.issue; }
+    // D16: reopening a landed task starts a fresh round (or is refused, reopen.mode); a never-landed task reopens as before.
+    if (command === "reopen") issue = await startFreshRound({ root: this.root, tasksDir: join(this.root, ".tasks") }, issue);
     if (command === "update" && booleanFlag(args, "claim")) return unwrap(await uow.claimReady(issue.id, this.actor)); let patch: Partial<Issue> = {};
     if (["close", "reopen", "set-state"].includes(command)) { const status = command === "close" ? "closed" : command === "reopen" ? "open" : args.positionals[2] ?? fail("set-state requires state"); patch = { status, closedAt: status === "closed" ? new Date() : null, startedAt: status === "in_progress" ? issue.startedAt ?? new Date() : issue.startedAt }; const reason = stringFlag(args, "reason"); if (reason !== undefined) patch = { ...patch, notes: [issue.notes, reason].filter(Boolean).join("\n") }; }
     else if (command === "defer") patch = { deferUntil: parseDate(args.positionals[2] ?? stringFlag(args, "until")) ?? new Date(Date.now() + 86_400_000) }; else if (command === "undefer") patch = { deferUntil: null };
@@ -971,7 +978,8 @@ WORKING WITH ISSUES
   update <id> [flags]     Update fields (--title --status --branch ...)
   close <id> [--reason] [--no-merge] [--strategy s] [--force]  Close issue (an approved task is landed on its base first, then pruned; a not-approved task whose branch has unmerged commits is refused unless --force)
   sync <id> [--check|--continue|--abort]  Branch standing vs its base (--check: ahead/behind/conflict, changes nothing); else rebase tk/<id> onto the base tip in its worktree and re-pin the changeset base. Conflict leaves a resumable rebase
-  reopen <id>             Reopen closed issue
+  reopen <id>             Reopen closed issue (a landed task starts a fresh round at the next tk work; reopen.mode refuse declines)
+  landed                  Record branches merged into their base outside tk close (git hooks run it)
   defer <id> [until]      Defer issue (default: +24h)
   undefer <id>            Restore deferred issue
   comment <id> <body> [--to-agent]  Add comment (--stdin for pipe); --to-agent addresses it to the agent that finished the task (the Claude Code plugin delivers it to that session)
@@ -1735,7 +1743,7 @@ async function runHooks(args: ParsedArgs, start: string, json: boolean): Promise
 }
 
 async function main(): Promise<void> { const rawTokens = process.argv.slice(2); // `-d` after the `web` token is daemon mode, not the global description alias (covers `tk web -d` and `tk -C ws web -d`)
-  const webIdx = rawTokens.indexOf("web"); let args = parseArgs(webIdx === -1 ? rawTokens : rawTokens.map((token, index) => index > webIdx && token === "-d" && rawTokens[index - 1] !== "-d" && rawTokens[index - 1] !== "--description" ? "--daemon" : token)); const command = args.positionals[0] ?? "help"; const json = booleanFlag(args, "json"); const markdown = !json && (booleanFlag(args, "markdown") || booleanFlag(args, "md")); let start = directory(args, cwd());
+  const webIdx = rawTokens.indexOf("web"); let args = parseArgs(webIdx === -1 ? rawTokens : rawTokens.map((token, index) => index > webIdx && token === "-d" && rawTokens[index - 1] !== "-d" && rawTokens[index - 1] !== "--description" ? "--daemon" : token)); const command = args.positionals[0] ?? "help"; /* D17: commands that run git inside a store transaction must not have their own hooks re-enter the store. */ if (["close", "sync", "finish", "reopen", "set-state", "landed"].includes(command)) process.env["TK_SKIP_LANDED_HOOK"] = "1"; const json = booleanFlag(args, "json"); const markdown = !json && (booleanFlag(args, "markdown") || booleanFlag(args, "md")); let start = directory(args, cwd());
   // Qualified ids (tasks-c2g8): `<key>:<id>` positionals run the command against that workspace, whatever the cwd.
   // `tk review` is the one command whose ids may span projects, so it plans its own.
   let crossReview: readonly ProjectTaskRef[] | null = null;
@@ -1861,6 +1869,7 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
     else if (command === "work") { const result = await service.work(args); value = result.value; human = result.human; }
     else if (command === "show") {
       const [issue, blobImages] = await service.showWithImages(args);
+      const landedWarning = outsideLandingWarning(issue); if (landedWarning !== null) console.error(landedWarning);
       const images = await rasterizeSvgImages(blobImages);
       const wire = issueWire(issue);
       const doors = reviewDoors(issue.id, await webBase(root!), root!);
@@ -1887,6 +1896,11 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
       const behind = await branchBehind({ root: root!, tasksDir }, issue);
       value = { id: issue.id, changes: changesWire(view), ...(behind !== null && behind.behind > 0 ? { behind: { behind: behind.behind, base_branch: behind.baseBranch } } : {}) };
       human = () => formatChanges(view, readPrRecord(issue.metadata)) + (behind !== null && behind.behind > 0 ? `\n${behindLine(issue.id, behind)}` : "");
+    }
+    else if (command === "landed") {
+      const recorded = await service.landedSweep();
+      value = recorded.map((issue) => ({ id: issue.id, branch: issue.branch, landed_outside: issue.metadata["landedOutside"] }));
+      human = () => recorded.length === 0 ? dim("no branches landed outside tk close") : recorded.map((issue) => outsideLandingWarning(issue) ?? `${issue.id}: landed outside tk close`).join("\n");
     }
     else if (command === "sync") {
       const outcome = await service.sync(args);
@@ -1967,7 +1981,7 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
     else if (command === "version") { value = { version: VERSION, service: "tk" }; human = () => formatVersion(); }
     else if (command === "quickstart") { value = { text: QUICKSTART }; human = () => QUICKSTART; }
     else if (command === "prime") { const installs = await tryInstallStatus(import.meta.dir, workspace); const warning = installs === null ? null : installWarning(installs); const text = warning === null ? PRIME : `${PRIME}\n\n${warning}`; value = { text, ...(warning === null ? {} : { warning }) }; human = () => text; }
-    else if (command === "finish") { const issue = await service.finish(args); await seedFinishCursor(tasksDir, stringFlag(args, "session") ?? process.env["TK_SESSION"] ?? "", issue.id); const wire = issueWire(issue);
+    else if (command === "finish") { const issue = await service.finish(args); const landedWarning = outsideLandingWarning(issue); if (landedWarning !== null) console.error(landedWarning); await seedFinishCursor(tasksDir, stringFlag(args, "session") ?? process.env["TK_SESSION"] ?? "", issue.id); const wire = issueWire(issue);
       // PR-02: one stat card (counts + changes-view links, never a diff) on both the human and JSON paths.
       const view = await resolveChanges({ cwd: workspace, workspace }, issue, await webBase(root!)); wire["changes"] = changesWire(view);
       // 11-03: the handoff card links the recorded PR (local mirror only — finish never runs gh).
@@ -1983,7 +1997,7 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
       const behind = await branchBehind({ root: root!, tasksDir }, issue); const behindNote = behind !== null && behind.behind > 0 ? behind : null;
       if (behindNote !== null) wire["behind"] = { behind: behindNote.behind, base_branch: behindNote.baseBranch };
       value = wire; human = () => formatFinish(issue, view, handoff, undefined, behindNote); }
-    else if (["update", "close", "reopen", "defer", "undefer", "label", "set-state"].includes(command)) { const issue = await service.mutate(args, command); warnUnfrozenChangeset(issue); value = issueWire(issue); const verbs: Readonly<Record<string, string>> = { update: "Updated issue", close: "Closed", reopen: "Reopened", defer: "Deferred", undefer: "Restored", label: "Labels updated on", "set-state": "State changed on" }; human = () => confirmation(verbs[command] ?? "Updated", issue, command === "close" && stringFlag(args, "reason") !== undefined ? `: ${stringFlag(args, "reason")}` : "") + (command === "close" ? landSuffix(issue) + pruneSuffix(issue) : ""); }
+    else if (["update", "close", "reopen", "defer", "undefer", "label", "set-state"].includes(command)) { const issue = await service.mutate(args, command); warnUnfrozenChangeset(issue); const outside = command === "close" ? readOutsideLanding(issue) : null; if (outside !== null) console.error(`warning: ${issue.id}: branch was merged into ${outside.baseBranch} outside tk close (at ${outside.commit.slice(0, 7)}); closed without landing it again`); value = issueWire(issue); const verbs: Readonly<Record<string, string>> = { update: "Updated issue", close: "Closed", reopen: "Reopened", defer: "Deferred", undefer: "Restored", label: "Labels updated on", "set-state": "State changed on" }; human = () => confirmation(verbs[command] ?? "Updated", issue, command === "close" && stringFlag(args, "reason") !== undefined ? `: ${stringFlag(args, "reason")}` : "") + (command === "close" ? landSuffix(issue) + pruneSuffix(issue) : ""); }
     else if (command === "sprint") {
       const sub = args.positionals[1] ?? "list";
       const sprintValue = (sprint: Sprint): Record<string, unknown> => ({ id: sprint.id, name: sprint.name, status: sprint.status, completed_at: sprint.completedAt === null ? null : sprint.completedAt.toISOString(), created_at: sprint.createdAt.toISOString(), updated_at: sprint.updatedAt.toISOString() });

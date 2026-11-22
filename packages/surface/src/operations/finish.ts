@@ -21,6 +21,7 @@ import { MessageError } from '../errors.js';
 import { bunRunner, type ProcessRunner } from '@tasks/git';
 import { reportStampFor } from './changes.js';
 import { refuseSyncInProgress } from './sync.js';
+import { recordOutsideLanding } from './rounds.js';
 
 const now = (): Date => new Date();
 const changed = (issue: Issue, patch: Partial<Issue>): Issue => ({ ...issue, ...patch, updatedAt: now() });
@@ -54,7 +55,7 @@ export const finishIssueUow = async (
   runner: ProcessRunner = bunRunner,
 ): Promise<Issue> => {
   if (session.trim() === '') throw new MessageError('finish requires a non-empty session id');
-  const issue = await getOrThrow(uow, id);
+  const issue = await recordOutsideLanding(uow, { root: ctx.cwd, tasksDir: '' }, await getOrThrow(uow, id), runner);
   const meta = issue.metadata['changeset'];
   const pinned = meta !== null && typeof meta === 'object' && !Array.isArray(meta) && typeof (meta as Record<string, unknown>)['base'] === 'string' && (meta as Record<string, unknown>)['base'] !== '';
   if (issue.branch === null || issue.branch === '' || !pinned)

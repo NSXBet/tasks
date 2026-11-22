@@ -9,6 +9,7 @@ import { freezeChangesetUow } from './changeset.js';
 import { pruneIssueWorktree } from './prune.js';
 import { landOnClose, refuseUnlandedClose } from './merge.js';
 import { refuseSyncInProgress } from './sync.js';
+import { recordOutsideLanding, startFreshRound } from './rounds.js';
 
 const now = (): Date => new Date();
 const changed = (issue: Issue, patch: Partial<Issue>): Issue => ({ ...issue, ...patch, updatedAt: now() });
@@ -120,10 +121,13 @@ export const changeStatus = (store: SurfaceStore, id: string, change: StatusChan
   if (status === 'closed') {
     const ctx = { root: store.root, tasksDir: store.tasksDir };
     await refuseSyncInProgress(ctx, issue, 'close');
+    issue = await recordOutsideLanding(uow, ctx, issue);
     await refuseUnlandedClose(ctx, issue, { force: change.force === true });
     const landed = await landOnClose(uow, ctx, issue, { ...(change.noMerge === true ? { noMerge: true } : {}), ...(change.strategy !== undefined ? { strategy: change.strategy } : {}) });
     if (landed !== null) issue = landed.issue;
   }
+  // D16: reopening a landed task starts a fresh round (or is refused, `reopen.mode`).
+  if (status === 'open' && issue.status === 'closed') issue = await startFreshRound({ root: store.root, tasksDir: store.tasksDir }, issue);
   let next = changed(issue, {
     status,
     closedAt: status === 'closed' ? now() : null,

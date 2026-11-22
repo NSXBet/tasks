@@ -17,6 +17,7 @@ export * from './gh.js';
 export * from './operations/mutate.js';
 export * from './operations/prune.js';
 export * from './operations/merge.js';
+export * from './operations/rounds.js';
 export * from './operations/sync.js';
 export type { SprintStartOutcome } from './operations/sprint.js';
 export * from './operations/deps.js';
