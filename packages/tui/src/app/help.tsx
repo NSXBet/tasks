@@ -4,7 +4,7 @@ import { colors } from "../theme.js";
 
 const sections: readonly { readonly title: string; readonly lines: readonly string[] }[] = [
   { title: "navigate", lines: [
-    "nav rail (left): click views or use 1/2/3/4 · b/g/i shortcuts too · \\ hides / shows the rail",
+    "nav rail (left): click views or use 1/2/3/4/5 · b/g/i shortcuts too · \\ hides / shows the rail",
     "a task's pages — t task view · v diff · o artifact — open from the list, board or detail; esc returns",
     ": command palette — every command with its key, type to filter",
     "/ search · n new issue · ? this help · ctrl+c/ctrl+q quit",
@@ -44,6 +44,12 @@ const sections: readonly { readonly title: string; readonly lines: readonly stri
   { title: "board", lines: ["h/l column · j/k card · enter modal · x jump to top blocker"] },
   { title: "graph", lines: ["j/k walk nodes · enter center (enter again → detail)"] },
   { title: "insights", lines: ["tab next panel · j/k row · enter detail"] },
+  { title: "inbox (5 · I · tk://inbox)", lines: [
+    "open work across every registered project, newest updated first: project · id · status · title · age",
+    "j/k move · enter open the task (a task of another project cannot open here: the toast gives the tk-tui command)",
+    "p project picker (all + each registered project; j/k, enter) · a all projects · esc back to the list",
+    "starts on the project the TUI was started in (a all), or on all outside a workspace · live from the cross-project stream",
+  ] },
   { title: "review (tk review <id> · v on a task)", lines: [
     "keys are hunk's own: ] [ hunk · . , file · 1 2 unified/split · g G first/last hunk · q quit",
     "c note · R reply · E edit note · J K next/prev thread",

@@ -195,6 +195,7 @@
         "@opentui/core": "0.5.11",
         "@opentui/react": "0.5.11",
         "@tasks/application": "workspace:*",
+        "@tasks/daemon": "workspace:*",
         "@tasks/domain": "workspace:*",
         "@tasks/git": "workspace:*",
         "@tasks/review": "workspace:*",

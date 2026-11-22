@@ -4,6 +4,7 @@ import { recordWorkspace, rootFrom } from "@tasks/surface";
 import { readWorkspaceConfig } from "@tasks/workspace";
 import { App } from "./app/App.js";
 import { bootSink, resolveTarget, type BootSlots } from "./app/routes.js";
+import { daemonInboxSource } from "./inbox.js";
 import { openTuiStore, parseImageSize, resolveImageSize, type ImageSize } from "./store.js";
 
 /**
@@ -62,9 +63,12 @@ const config = await readWorkspaceConfig(store.surface.store.tasksDir);
 const imageSize = resolveImageSize(sizeFlag, config.tuiImage);
 const renderer = await createCliRenderer({ exitOnCtrlC: false, screenMode: "alternate-screen", useMouse: true });
 const actor = process.env["USER"] ?? "unknown";
+/** The Inbox's cross-project data: connects to the daemon lazily, on first entry into the view. */
+const inboxSource = daemonInboxSource();
 
 /** Renderer ownership: destroy the store first, then the renderer, on every exit path. */
 const shutdown = async (): Promise<void> => {
+  try { inboxSource.close(); } catch { /* never connected */ }
   try { await store.close(); } catch { /* already closed */ }
   renderer.destroy();
 };
@@ -81,7 +85,7 @@ try {
   createRoot(renderer).render(
     <>
       <GlobalKeys />
-      <App store={store} actor={actor} onQuit={quit} imageSize={imageSize} boot={boot} />
+      <App store={store} inboxSource={inboxSource} actor={actor} onQuit={quit} imageSize={imageSize} boot={boot} />
     </>,
   );
 } catch (cause) {

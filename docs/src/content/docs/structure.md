@@ -85,7 +85,7 @@ packages/<name>/
 - Purpose: CLI frontends. `tk.ts` = dispatch; `args.ts` = parser; `presentation.ts` = all output formatting (and the `PRIME` context); `hooks.ts`/`hooks-json.ts`/`agent-hooks.ts` = hook integrations; `onboard.ts` = the managed AGENTS.md block; `tree.ts` = tree view; `update.ts` = self-update; `skill.ts` = skill install. `skills/tasks/SKILL.md` is the shipped skill and `templates/agents/tk-section.md` the onboard block body; `assets.ts` imports both as text so compiled binaries embed them. Git access goes through `@tasks/git`.
 
 **`packages/tui`:**
-- Purpose: terminal UI. `src/main.tsx` = entry/renderer lifecycle; `src/store.ts` = pure board model + graph algorithms (dependency trees, Tarjan cycles, critical chain, kanban grouping) + the event-log tail; `src/app/` = one file per panel (`task.tsx` task view, `tasklist.tsx` TASKS column (with the review filter; its list logic is `review-filter.ts`), `diff.tsx` review, `artifact.tsx` artifact view, `hunkEdit.tsx` inline edit); `src/review/` = review source, live watch, guarded edits, selection; `src/theme.ts`, `src/format.ts` = styling/format helpers.
+- Purpose: terminal UI. `src/main.tsx` = entry/renderer lifecycle; `src/inbox.ts` = the Inbox's daemon-backed data source (view: `app/inbox.tsx`); `src/store.ts` = pure board model + graph algorithms (dependency trees, Tarjan cycles, critical chain, kanban grouping) + the event-log tail; `src/app/` = one file per panel (`task.tsx` task view, `tasklist.tsx` TASKS column (with the review filter; its list logic is `review-filter.ts`), `diff.tsx` review, `artifact.tsx` artifact view, `hunkEdit.tsx` inline edit); `src/review/` = review source, live watch, guarded edits, selection; `src/theme.ts`, `src/format.ts` = styling/format helpers.
 
 **`packages/web`:**
 - Purpose: local web UI. `src/main.ts` = entry (flags, port resolution, daemonize), `src/server.ts` = Bun HTTP server + JSON API + SSE + `/ws` + new-app serving, `src/app.html` = the legacy page (served under `/legacy/`), `src/app-assets.ts` = embedded new-app files (empty stub in source; generated for release builds), `src/review.ts` = review/task-view payloads and guarded file I/O, `src/client/review-island.tsx` = the `@pierre/diffs` review island (served as `/assets/review-island.js`), `src/app.html` = single-page shell.
@@ -131,6 +131,7 @@ packages/<name>/
 **Core Logic:**
 - `packages/surface/src/store.ts`: storage open + `transact()` error classification.
 - `packages/surface/src/operations/*.ts`: every business operation (one file per area).
+- `packages/tui/src/inbox.ts`: the Inbox view's daemon-backed data source (list, registry, cross-project stream); `packages/tui/src/app/inbox.tsx`: the view (`5`).
 - `packages/tui/src/store.ts`: board derivation + dependency graph algorithms (pure functions).
 
 **Testing:**

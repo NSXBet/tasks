@@ -88,10 +88,11 @@ const CLIENT_CONTRACT = { protocol: PROTOCOL_VERSION, verbs: VERBS_VERSION };
  * Connects to the global tkd daemon, spawning one when the socket is dead or
  * stale (self-heal: stale files are unlinked, then a fresh daemon starts).
  * The given workspace root is stamped onto every request so the daemon serves
- * the right surface. Verifies the hello contract before returning; version
+ * the right surface; `undefined` opens a rootless client (fan-out reads, the
+ * cross-project event stream). Verifies the hello contract before returning; version
  * drift throws {@link ContractMismatch}.
  */
-export const connectOrSpawn = async (root: string, options: ConnectOptions = {}): Promise<RpcClient> => {
+export const connectOrSpawn = async (root: string | undefined, options: ConnectOptions = {}): Promise<RpcClient> => {
   const { socket, socketPath } = await connectRawSocket(options);
   const client = new SocketClient(socket, socketPath, root, options.onEvent, options.onClose);
   await verifyHello(client);

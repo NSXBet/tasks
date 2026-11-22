@@ -6,8 +6,9 @@ import type { Board, FilterKind, ImageSize, TuiStore } from "../store.js";
 import type { ReviewSource } from "../review/source.js";
 import type { WatchEvent } from "@tasks/surface";
 import type { MainTab, TasksFilter } from "./review-filter.js";
+import type { InboxViewState } from "./inbox.js";
 
-export type ViewKind = "list" | "board" | "graph" | "insights" | "task" | "artifact" | "diff";
+export type ViewKind = "list" | "board" | "graph" | "insights" | "inbox" | "task" | "artifact" | "diff";
 
 /** The nav rail's column width when shown (nav.tsx). */
 export const NAV_RAIL_WIDTH = 18;
@@ -167,12 +168,16 @@ export interface AppState {
   readonly taskTab: MainTab;
   /** The artifact view's target; null = the review's selected file. */
   readonly artifact: ArtifactTarget | null;
+  /** The cross-project Inbox (`5`): rows, filter and registry; `enabled` false without a daemon source. */
+  readonly inbox: InboxViewState;
   readonly toast: string | null;
 }
 
 export interface AppActions {
   readonly refresh: () => Promise<void>;
   readonly setView: (view: ViewKind) => void;
+  /** Inbox project filter: a registry key, or null for all projects. */
+  readonly setInboxFilter: (key: string | null) => void;
   readonly toggleNav: () => void;
   readonly toggleHelp: () => void;
   readonly openModal: (id: string) => void;

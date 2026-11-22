@@ -25,10 +25,14 @@ import { TaskModal } from "./modal.js";
 import { CommandPalette } from "./palette.js";
 import { kanbanCardAt, kanbanGroups, visibleIssues, DEFAULT_IMAGE_SIZE, type Board, type FilterKind, type ImageSize, type TuiStore } from "../store.js";
 import { StatusBar } from "./statusbar.js";
+import { InboxView, useInboxModel } from "./inbox.js";
+import type { InboxSource } from "../inbox.js";
 import { collapseToasts, eventToast } from "../events.js";
 
 interface AppProps {
   readonly store: TuiStore;
+  /** Cross-project data for the Inbox view (`5`); absent = the view reports it is unavailable. */
+  readonly inboxSource?: InboxSource | undefined;
   readonly actor: string;
   readonly onQuit: () => void;
   /** WIP limit for the In-Progress column warning; null disables. */
@@ -67,7 +71,7 @@ const emptyBoard: Board = { issues: [], activeSprintId: null, counts: { open: 0,
  * here — the detail pane when open, else the focused row/card — so the same
  * key never hits two panes.
  */
-export const App = ({ store, actor, onQuit, wipLimit = null, imageSize = DEFAULT_IMAGE_SIZE, boot = null }: AppProps) => {
+export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageSize = DEFAULT_IMAGE_SIZE, boot = null }: AppProps) => {
   const [board, setBoard] = useState(emptyBoard);
   const [stale, setStale] = useState(true);
   const [view, setView] = useState<ViewKind>(boot?.view ?? "list");
@@ -97,6 +101,7 @@ export const App = ({ store, actor, onQuit, wipLimit = null, imageSize = DEFAULT
   const [toast, setToast] = useState<string | null>(null);
   const [lastEvent, setLastEvent] = useState<WatchEvent | null>(null);
   const toastTimer = useRef<NodeJS.Timeout | undefined>(undefined);
+  const [inbox, setInboxFilter] = useInboxModel(inboxSource ?? null, store.surface.store.root, view === "inbox");
 
   const refresh = useCallback(async (): Promise<void> => {
     try {
@@ -269,6 +274,7 @@ export const App = ({ store, actor, onQuit, wipLimit = null, imageSize = DEFAULT
   const actions: AppActions = useMemo(() => ({
     refresh,
     setView: (next) => { setView(next); setHelpOpen(false); setPaletteOpen(false); },
+    setInboxFilter,
     toggleNav: () => { setNavHidden((hidden) => !hidden); setPaletteOpen(false); },
     toggleHelp: () => { setHelpOpen((open) => !open); },
     openModal: (id) => { setModalId(id); setPaletteOpen(false); },
@@ -585,8 +591,8 @@ export const App = ({ store, actor, onQuit, wipLimit = null, imageSize = DEFAULT
 
   const state: AppState = useMemo(() => ({
     store, actor, imageSize, board, stale, view, navHidden, helpOpen, modalId, paletteOpen, filter, search, selected, detailId, composer,
-    boardSel: { ...boardSel }, graphId, graphWalk, diffOpen, review, reviewFilter, tasksFilter, taskTab, artifact, insightsSel: { ...insightsSel }, wipLimit, toast,
-  }), [tasksFilter, taskTab, store, actor, imageSize, board, stale, view, navHidden, helpOpen, modalId, paletteOpen, filter, search, selected, detailId, composer, boardSel, graphId, graphWalk, diffOpen, review, reviewFilter, artifact, insightsSel, wipLimit, toast]);
+    boardSel: { ...boardSel }, graphId, graphWalk, diffOpen, review, reviewFilter, tasksFilter, taskTab, artifact, insightsSel: { ...insightsSel }, wipLimit, toast, inbox,
+  }), [inbox, tasksFilter, taskTab, store, actor, imageSize, board, stale, view, navHidden, helpOpen, modalId, paletteOpen, filter, search, selected, detailId, composer, boardSel, graphId, graphWalk, diffOpen, review, reviewFilter, artifact, insightsSel, wipLimit, toast]);
 
   const value: AppContextValue = useMemo(() => ({ state, actions, lastEvent }), [state, actions, lastEvent]);
 
@@ -614,6 +620,8 @@ export const App = ({ store, actor, onQuit, wipLimit = null, imageSize = DEFAULT
                 <KanbanBoard />
               ) : view === "graph" ? (
                 <DependencyGraph />
+              ) : view === "inbox" ? (
+                <InboxView />
               ) : view === "task" ? (
                 // Keyed by the shown task: a switch remounts it, so per-task rail/cursor/focus state and refs reset.
                 <TaskView key={detailId ?? "first"} />
@@ -668,9 +676,10 @@ const ShellKeys = (): null => {
     if (diffTab && HUNK_SHELL_KEYS.has(key.sequence)) return;
     // The artifact view's `g` is its jump-to-top; its other keys are view switches as usual.
     if (state.view === "artifact" && key.sequence === "g") return;
-    // The four views on the rail. Task, artifact and diff are pages of one task, reached from it (t / v / o), not switched to.
-    const viewKey = ({ "1": "list", "2": "board", "3": "graph", "4": "insights", b: "board", g: "graph", i: "insights" } as const)[key.sequence];
+    // The views on the rail. Task, artifact and diff are pages of one task, reached from it (t / v / o), not switched to.
+    const viewKey = ({ "1": "list", "2": "board", "3": "graph", "4": "insights", "5": "inbox", I: "inbox", b: "board", g: "graph", i: "insights" } as const)[key.sequence];
     if (viewKey !== undefined) { actions.setView(viewKey); return; }
+    if (state.view === "inbox") return; // InboxView owns its keys (j/k, enter, p, a, esc → list).
     if (state.view === "artifact") return; // ArtifactView owns all its keys (esc → task).
     if (state.view === "task" || state.view === "diff") {
       // Task and diff views own their keys (review navigation, comments,

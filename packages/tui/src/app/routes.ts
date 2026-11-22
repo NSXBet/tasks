@@ -11,6 +11,7 @@ import { boardRoute } from "./kanban.js";
 import { listRoute } from "./list.js";
 import { taskModalRoute } from "./modal.js";
 import { insightsRoute } from "./insights.js";
+import { inboxRoute } from "./inbox.js";
 import { taskViewRoute } from "./task.js";
 
 /**
@@ -78,6 +79,7 @@ const routeTable = (): RouteTable => {
       board: boardRoute,
       graph: graphRoute,
       insights: insightsRoute,
+      inbox: inboxRoute,
       task: taskViewRoute,
       artifact: artifactRoute,
       diff: diffViewRoute,

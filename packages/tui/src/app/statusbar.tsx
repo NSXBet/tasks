@@ -16,7 +16,7 @@ export const StatusBar = () => {
   const wipOver = state.wipLimit !== null && counts.inProgress > state.wipLimit;
   const hint = state.modalId !== null
     ? `modal ${state.modalId} · esc close`
-    : "1-4 views · : commands · ? keys";
+    : "1-5 views · : commands · ? keys";
   return (
     <box style={{ flexDirection: "row", justifyContent: "space-between", height: 1, backgroundColor: colors.panel, paddingLeft: 1, paddingRight: 1 }}>
       <text>

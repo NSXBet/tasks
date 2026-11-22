@@ -4,11 +4,11 @@ import type { ViewKind } from "./context.js";
 
 /**
  * Persistent left navigation rail — the discoverability layer. Views are
- * named with glyph, label, and live count so the 1-4 accelerators are always
+ * named with glyph, label, and live count so the 1-5 accelerators are always
  * visible (Mobbin kanban pattern: labeled rails + counts + active highlight).
- * Rail items are mouse-clickable; keyboard accelerators stay 1/b/g/i.
+ * Rail items are mouse-clickable; keyboard accelerators stay 1/b/g/i/I.
  *
- * Only the four board views live here. The task view, the artifact view and
+ * Only the five board views live here. The task view, the artifact view and
  * the diff are pages of one task: the list's `t` / `v` keys (or a click on
  * the doors line) open them, `esc` returns. `\` hides the rail (App.tsx).
  */
@@ -24,6 +24,7 @@ const viewEntries: readonly ViewEntry[] = [
   { key: "2", view: "board", glyph: "▦", label: "Board" },
   { key: "3", view: "graph", glyph: "⟐", label: "Graph" },
   { key: "4", view: "insights", glyph: "◎", label: "Insights" },
+  { key: "5", view: "inbox", glyph: "✉", label: "Inbox" },
 ];
 
 export const NavRail = () => {
@@ -35,6 +36,7 @@ export const NavRail = () => {
     board: String(boardCount),
     graph: String(depCount),
     insights: "",
+    inbox: state.inbox.loaded ? String(state.inbox.rows.length) : "",
   };
   const count = (view: ViewKind): string => counts[view] ?? "";
 

@@ -696,7 +696,7 @@ tk tui                  # discover workspace from cwd like the CLI
 tk tui /path/to/ws      # or point it at a workspace
 ```
 
-Four views (`1`–`4`; `b`, `g`, `i` also jump to Board, Graph, Insights) on a persistent nav rail with live counts (`\` hides and shows the rail — every view gets the
+Five views (`1`–`5`; `b`, `g`, `i`, `I` also jump to Board, Graph, Insights, Inbox) on a persistent nav rail with live counts (`\` hides and shows the rail — every view gets the
 columns back; `⇤ hide rail` on the rail and `hide nav rail` in the palette do the same), and a statusbar. A task's
 own pages — the task view, the artifact view and the diff — are not rail entries: they open from the highlighted
 task (`t` task view, `v` diff, `o` artifact; the `❐ task` / `± diff` doors under the list, board and detail are
@@ -708,6 +708,7 @@ clickable) and `esc` returns to the list:
 | Board | `2` | kanban columns (Open / In Progress / Review / Closed, Parked when non-empty), `h/l/j/k` movement, in-place status moves (`s/r/o/d`) |
 | Graph | `3` | dependency tree centered on selection, `▲ BLOCKED BY` / `▼ BLOCKS` sections, `(cycle)` markers |
 | Insights | `4` | ready picks, blocked panel with unblock-gain, critical chain, cycles / DAG health |
+| Inbox | `5` / `I` | open work across every registered project (`tk://inbox`): rows of project · id · status · title · age, newest updated first; `j/k` move, `↵` opens the task (a task of another project cannot open in this TUI: a toast gives the `tk-tui <path>` command), `p` project picker (all + each registered project), `a` all projects; starts on the project the TUI was started in (outside any workspace: all); live from the daemon's cross-project stream; unreadable projects show as one dim `skipped` line — design in Architecture, "TUI Inbox Path" |
 | Task | `t` | the task view (`tk://task`): a `TASKS` column of working tasks on the left (the review filter of `tk review <id> <id> …` lives there), the work in the center under the tabs Evidence · Diff · Comments, a tabbed rail on the right — see below |
 | Artifact | `o` | one artifact of the task opened as a file (`tk://artifact`): code, doc or evidence, with line, block and whole-file comments — see below |
 | Diff | `v` | the full diff review of the selected task (`tk://diff/<id>`, what `tk review <id>` opens) — see [Review](#review) |
