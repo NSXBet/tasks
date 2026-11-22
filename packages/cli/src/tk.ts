@@ -33,7 +33,7 @@ import { runSelfUpdate, UPDATER_HELP } from "./update.js";
 import { installSummary, installWarning, runSkill, tryInstallStatus } from "./skill.js";
 import { runOnboard } from "./onboard.js";
 import { annotateCommand, detectMux, MUXES, openBeside, type Direction, type Mux } from "./annotate.js";
-import { annotateLaunch } from "@tasks/surface";
+import { annotateLaunch, lastReplyLaunch } from "@tasks/surface";
 import { runPluginInstall } from "./plugin.js";
 import { evidenceKindProblem, parseEvidenceKind } from "@tasks/domain";
 
@@ -1024,7 +1024,9 @@ WORKING WITH ISSUES
                          prompt. --gate adds Approve (A): the decision (approved / annotated /
                          dismissed) arrives as "The user approved.", "# Approved with Notes"
                          + notes, or numbered feedback. --result-file <path> --json
-                         [--require-approval] for scripts; --mux, --direction right|down
+                         [--require-approval] for scripts; --mux, --direction right|down;
+                         --last [--session <sid>] the agent's last reply; --terminal --task <id>
+                         [--surface <ref>] [--lines N] [--backend …] a pane's text
   tui [workspace] [tk://route]
                          Launch the terminal UI (board, kanban, graph, insights);
                          a tk:// deep link boots straight into that state, e.g.
@@ -1212,7 +1214,9 @@ const commandHelp = (topic: string): string | null => {
  * and ride into the annotator (they need `--gate --json`).
  */
 async function runAnnotate(args: ParsedArgs, root: string | null, start: string): Promise<void> {
-  const target = args.positionals[1] ?? fail("usage: tk annotate <file|task> [--gate] [--session <sid>] [--task <id>] [--result-file <path>] [--json] [--require-approval] [--mux cmux|herdr|tmux|print] [--direction right|down]");
+  const lastReply = booleanFlag(args, "last");
+  const terminal = booleanFlag(args, "terminal");
+  const target = args.positionals[1] ?? (lastReply || terminal ? "" : fail("usage: tk annotate <file|task> [--gate] [--session <sid>] [--task <id>] [--result-file <path>] [--json] [--require-approval] [--mux cmux|herdr|tmux|print] [--direction right|down]"));
   if (root === null) fail(await beadsHint(start));
   const gate = booleanFlag(args, "gate");
   const json = booleanFlag(args, "json");
@@ -1227,14 +1231,18 @@ async function runAnnotate(args: ParsedArgs, root: string | null, start: string)
     if (!existsSync(dirname(resultFile))) fail(`tk annotate: result file folder does not exist: ${dirname(resultFile)}`);
   }
   const taskFlag = stringFlag(args, "task") ?? null;
-  const surface = await createSurface({ root });
-  let resolved: ReturnType<typeof annotateLaunch>;
-  try {
-    const page = await surface.all();
-    if (!page.ok) fail("tk annotate: cannot read the board");
-    resolved = annotateLaunch({ arg: target, task: taskFlag, issues: page.value, root, cwd: cwd() });
-  } finally { await surface.store.close(); }
-  if (!resolved.ok) fail(`tk annotate: ${resolved.error}`);
+  if (terminal && taskFlag === null) fail("tk annotate --terminal: --task <id> names the task its notes land on");
+  let resolved: { readonly ok: true; readonly link: string } = { ok: true, link: "" };
+  if (!terminal) {
+    const surface = await createSurface({ root });
+    try {
+      const page = await surface.all();
+      if (!page.ok) fail("tk annotate: cannot read the board");
+      const launch = lastReply ? lastReplyLaunch({ session, task: taskFlag, issues: page.value }) : annotateLaunch({ arg: target, task: taskFlag, issues: page.value, root, cwd: cwd() });
+      if (!launch.ok) fail(`tk annotate: ${launch.error}`);
+      resolved = launch;
+    } finally { await surface.store.close(); }
+  }
   const muxFlag = stringFlag(args, "mux");
   if (muxFlag !== undefined && !(MUXES as readonly string[]).includes(muxFlag)) fail(`tk annotate: --mux must be one of ${MUXES.join(", ")}`);
   const directionFlag = stringFlag(args, "direction") ?? "right";
@@ -1242,7 +1250,14 @@ async function runAnnotate(args: ParsedArgs, root: string | null, start: string)
   const entry = join(import.meta.dir, "..", "..", "tui", "src", "main.tsx");
   const runtime = [basename(process.execPath).startsWith("bun") ? process.execPath : "bun", entry];
   const absolute = resolve(target);
-  const argv = annotateCommand({
+  // `--last` (the agent's last reply) and `--terminal` (a pane's text) are main's annotator targets; the gate flags ride along.
+  const argv = lastReply || terminal ? [
+    ...runtime, "annotate",
+    ...(lastReply ? ["--last"] : ["--terminal", ...(["surface", "lines", "backend"] as const).flatMap((name) => { const value = stringFlag(args, name); return value === undefined ? [] : [`--${name}`, value]; })]),
+    ...(session === null || terminal ? [] : ["--session", session]),
+    ...(taskFlag === null ? [] : ["--task", taskFlag]),
+    root,
+  ] : annotateCommand({
     runtime,
     target: existsSync(absolute) ? absolute : target,
     task: taskFlag,

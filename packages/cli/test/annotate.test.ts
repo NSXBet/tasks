@@ -137,6 +137,17 @@ describe("tk annotate: the command (a fake cmux on PATH, never a real terminal)"
     expect(existsSync(log)).toBe(false);
   });
 
+  it("--last and --terminal pass main's annotator targets through", () => {
+    const { root, id, env } = setup();
+    const last = run(root, env, ["annotate", "--last", "--session", "s-1", "--task", id, "--mux", "print"]);
+    expect(last.status, last.stderr).toBe(0);
+    expect(last.stdout).toContain(`annotate --last --session s-1 --task ${id}`);
+    const terminal = run(root, env, ["annotate", "--terminal", "--task", id, "--lines", "50", "--mux", "print"]);
+    expect(terminal.status, terminal.stderr).toBe(0);
+    expect(terminal.stdout).toContain(`annotate --terminal --lines 50 --task ${id}`);
+    expect(run(root, env, ["annotate", "--terminal", "--mux", "print"]).stderr).toContain("--task");
+  });
+
   it("prints the command when no multiplexer is around", () => {
     const { root, id, env } = setup();
     const result = run(root, { ...env, CMUX_WORKSPACE_ID: "", PATH: `${join(process.execPath, "..")}:/usr/bin:/bin` }, ["annotate", id, "--gate", "--session", "s"]);

@@ -10,7 +10,7 @@ const valueFlags: Record<string, true> = {
   // tk ask / tk answer
   "pick": true, "text": true, "note": true,
   // tk annotate
-  "result-file": true, "mux": true, "direction": true,
+  "result-file": true, "mux": true, "direction": true, "surface": true, "lines": true,
   // tk watch
   "root": true, "seq": true, "kinds": true, "ids": true, "interval": true, "after": true, "follow": true, "timeout": true, "as": true, "from": true,
 };
