@@ -32,3 +32,32 @@ describe("agent notes", () => {
     expect(selectDeliveries([note(1, "@agent early"), finish(2, "s1")], "s1", 0)).toEqual([]);
   });
 });
+
+describe("answer deliveries", () => {
+  const answer = (seq: number, session: string | null, task = "t-1") => ev(seq, "task.comment", {
+    kind: "answer", comment: `tkr-m1:${seq}`, thread: "m1", session, author: "yuri", body: "Q1: yes", message: "Ship?",
+    questions: [{ key: "q1", kind: "single", prompt: "Ship?", choices: ["yes", "no"], answer: ["yes"] }, { key: "q2", kind: "text", prompt: "Why?", answer: null }],
+    note: "go",
+  }, task);
+
+  it("goes to the session that asked, whoever finished the task, once past the cursor", () => {
+    const events = [finish(1, "finisher"), answer(2, "asker")];
+    const mine = selectDeliveries(events, "asker", 0);
+    expect(mine).toEqual([{ seq: 2, task: "t-1", kind: "answer", at: "2026-11-22T00:00:00Z", actor: "yuri", answer: {
+      thread: "m1", comment: "tkr-m1:2", message: "Ship?", note: "go",
+      questions: [{ key: "q1", kind: "single", prompt: "Ship?", choices: ["yes", "no"], answer: ["yes"] }, { key: "q2", kind: "text", prompt: "Why?", answer: null }],
+    } }]);
+    expect(selectDeliveries(events, "finisher", 0)).toEqual([]);
+    expect(selectDeliveries(events, "asker", 2)).toEqual([]);
+  });
+
+  it("a message sent without a session falls back to the task's owner", () => {
+    const events = [finish(1, "owner"), answer(2, null)];
+    expect(selectDeliveries(events, "owner", 0).map((d) => d.kind)).toEqual(["answer"]);
+  });
+
+  it("the message itself is never delivered", () => {
+    const sent = ev(2, "task.comment", { kind: "message", thread: "m1", session: "asker", body: "Ship?" });
+    expect(selectDeliveries([finish(1, "asker"), sent], "asker", 0)).toEqual([]);
+  });
+});

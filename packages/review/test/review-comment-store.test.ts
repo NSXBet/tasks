@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { getOrThrow, openSurfaceStore, type SurfaceStore } from '@tasks/surface';
 import type { Issue } from '@tasks/domain';
 import { issueDescription, issueId, issuePriority, issueTitle } from '@tasks/domain';
-import { reviewCommentLog } from '@tasks/surface';
+import { messageAnswer, messageSend, reviewCommentLog } from '@tasks/surface';
 import { parseReviewThreadRegistry } from '../src/core/review/commentStore';
 import { taskStoreCommentStore } from '../src/app/taskStoreCommentStore';
 
@@ -310,5 +310,31 @@ describe('legacy hunk comment import (first read)', () => {
     const list = await reviews.listThreads(id);
     expect(list.counts.resolved).toBe(1);
     expect(list.counts.open).toBe(1);
+  });
+
+  it('task messages share the registry: review listings skip them and review rewrites keep their fields', async () => {
+    const store = await createStore();
+    const id = await newIssue(store);
+    const reviews = taskStoreCommentStore(store);
+    const sent = await messageSend(store, id, { body: ':::question\nShip it?\n- [ ] yes\n- [ ] no\n:::', session: 'sess-1' });
+    if (!sent.ok) throw new Error(sent.error.message);
+
+    // A review comment written after the message rewrites the registry through the review codec.
+    await reviews.createThread(id, { filePath: 'a.ts', line: 3, body: 'nit', author: 'reviewer' });
+    const list = await reviews.listThreads(id);
+    expect(list.threads.map((thread) => thread.filePath)).toEqual(['a.ts']);
+    expect(list.counts.total).toBe(1);
+
+    const outcome = await store.transact((uow) => getOrThrow(uow, id));
+    if (!outcome.ok) throw new Error(outcome.error.message);
+    const record = parseReviewThreadRegistry(outcome.value.metadata).threads.find((entry) => entry.id === sent.value.thread);
+    expect(record?.kind).toBe('message');
+    expect(record?.extra).toMatchObject({ from: 'agent', session: 'sess-1', questions: [{ key: 'q1', kind: 'single', prompt: 'Ship it?' }] });
+
+    // And the message still answers after the review rewrite.
+    const answered = await messageAnswer(store, id, sent.value.thread, { answers: { q1: ['yes'] } });
+    if (!answered.ok) throw new Error(answered.error.message);
+    expect(answered.value.state).toBe('answered');
+    expect((await reviews.listThreads(id)).threads).toHaveLength(1);
   });
 });

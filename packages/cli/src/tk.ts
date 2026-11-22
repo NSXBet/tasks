@@ -8,7 +8,7 @@ import { findBeadsWorkspace, inferPrefix, migrateBeadsJsonl, resolveBeadsJsonl, 
 import { AgentAccessSchema, AgentModeSchema, AgentSchema, RunSchema, RunStateSchema, agentId, agentName, agentSlug, dependencyTarget, isBlobAttachment, issueDescription, issueFromBdWire, issueId, issuePriority, issueTitle, issueToBdWire, runId, reviewDoors, reviewIds, reviewLink, handoffFor, sessionReviewIds, reviewTarget, crossProjectReviewLink, qualifiedTaskId, type Handoff, type ProjectTaskRef, readReportStat, readPrRecord, detectHarness, SprintSchema, type PrRecord, sprintSlug, sprintToBdWire, type Agent, type AgentAccess, type AgentMode, type Issue, type IssueAttachment, type IssueId, type IssuePathAttachment, type Metadata, type Run, type Sprint } from "@tasks/domain";
 import { applyRunSideEffects, canonicalTimestampCodec, err, isActiveRunState, nextRunId, ok, type IssueUnitOfWork, type Result } from "@tasks/application";
 import { DEFAULT_STORAGE, describeStorage, openEphemeralScratch, openStorage, readWorkspaceConfig, resolveStorageConfig, writeWorkspaceConfig, type StorageAdapter, type StorageConfig, type WorkspaceConfig } from "@tasks/workspace";
-import { booleanFlag, directory, parseArgs, stringFlag, ArgumentParseError, type ParsedArgs } from "./args.js";
+import { booleanFlag, directory, flag, parseArgs, stringFlag, ArgumentParseError, type ParsedArgs } from "./args.js";
 import { gitBranchExists, gitCommonDir, gitCreateBranch, gitCurrentBranch, gitDefaultBranch, gitDeleteBranch, ensureWorktreePoolIgnored, gitHasUncommittedChanges, gitHasUnpushedCommits, gitMergeBase, gitStashCount, gitWorktreeAdd, gitWorktreeList, gitWorktreeRemove, mainWorktreeRoot, resolveWorktreePath, runShellHook, runPackageManagerSetup, pruneClosedWorktree, gitIsMergedToBase } from "@tasks/git";
 import {
   confirmation, formatBackup, formatBlocked, formatCount, formatDepList, formatDoctor,
@@ -18,9 +18,10 @@ import {
   formatLeaseList, formatFinish, formatChanges, formatSyncReport, formatSyncResult, behindLine, formatPr, formatReviewComments, formatReviewSend, formatReviewStatus,
   HUMAN_HELP, INIT_HELP, LINT_SECTIONS, PRIME, QUICKSTART, SWITCH_BACKEND_HELP, VERSION, cyan, dim, duration, formatError, formatMarkdown, green, issueWire, output, rasterizeSvgImages, treeNodeWire,
 } from "./presentation.js";
-import { withEventLog, resolveChanges, changesWire, prCreate, prSync, prShow, prClose, prMerge, PR_MERGE_METHODS, attachEvidenceUow, attachPathUow, detachBlobUow, deriveChangeset, pruneIssueWorktree, evidenceReadUow, finishIssueUow, freezeChangesetUow, readChangesetBase, readChangesetSnapshot, reviewComments, reviewCommentListUow, reviewCommentSendUow, reviewCommentSetStatusUow, inboxEntries, markInboxArchived, markInboxRead, openSurfaceStore, probeWebServer, readActivity, readInboxMarkers, readRuntimeRegistry, resolveWebBase, resolveWebPort, unregisterRuntime, WEB_DEFAULT_PORT, type ActivityRow, type BlobContent, type BlobSource, type InboxEntry, type RuntimeRow, acquirePolling, clampTtl, LeaseBusyError, LeaseStateError, readLeases, releaseLeaseFile, renewLeaseFile, waitDeadline, getOrThrow, landOnClose, readLanding, refuseUnlandedClose, refuseSyncInProgress, syncIssueUow, syncReport, branchBehind, type SyncResult, type SyncReport, type LeaseRequest, type LeaseRow } from "@tasks/surface";
+import { withEventLog, resolveChanges, changesWire, prCreate, prSync, prShow, prClose, prMerge, PR_MERGE_METHODS, attachEvidenceUow, attachPathUow, detachBlobUow, deriveChangeset, pruneIssueWorktree, evidenceReadUow, finishIssueUow, freezeChangesetUow, readChangesetBase, readChangesetSnapshot, reviewComments, reviewCommentListUow, reviewCommentSendUow, reviewCommentSetStatusUow, messageSendUow, messageListUow, messageAnswerUow, openMessages, inboxEntries, markInboxArchived, markInboxRead, openSurfaceStore, probeWebServer, readActivity, readInboxMarkers, readRuntimeRegistry, resolveWebBase, resolveWebPort, unregisterRuntime, WEB_DEFAULT_PORT, type ActivityRow, type BlobContent, type BlobSource, type InboxEntry, type RuntimeRow, acquirePolling, clampTtl, LeaseBusyError, LeaseStateError, readLeases, releaseLeaseFile, renewLeaseFile, waitDeadline, getOrThrow, landOnClose, readLanding, refuseUnlandedClose, refuseSyncInProgress, syncIssueUow, syncReport, branchBehind, type SyncResult, type SyncReport, type LeaseRequest, type LeaseRow } from "@tasks/surface";
 import { addressToAgent, pollableWorkspaces, QualifiedIdError, tryResolveQualified, listWorkspaces, pruneWorkspaces, recordWorkspace, resolveWebHost, rootFrom, webBindWarning, webProbeUrl, workspaceKey } from "@tasks/surface";
 import { ALL_PROJECTS_COMMANDS, connectRootless, runAllProjects, sessionHandoffAcrossProjects, verifyProjectTasks } from "./all-projects.js";
+import { answersFromFlags, formatInbox as formatMessageInbox, formatMessage, formatMessageList, messageSession, requireQuestions, runMessagesAllProjects } from "./messages.js";
 import { bridgeStdio, cleanStaleSocket, connectDaemon, connectOrSpawn, daemonSocketPath, probeDaemon, RpcCallError, socketAlive, type DaemonStatus } from "@tasks/daemon";
 import { isMergeStrategy, MERGE_STRATEGIES, type MergeStrategy } from "@tasks/git";
 import { buildTree, type TreeOptions } from "./tree.js";
@@ -38,7 +39,7 @@ const generateId = (): string => randomBytes(6).toString("base64url").toLowerCas
 /** Start at 3 chars (like bd), grow on collision pressure. */
 const idLength = (taken: number): number => (taken < 50 ? 3 : taken < 1_000 ? 4 : 6);
 
-const writers = new Set(["init", "create", "q", "update", "close", "reopen", "defer", "undefer", "comment", "note", "assign", "priority", "tag", "dep", "label", "set-state", "import", "migrate", "delete", "remove", "rename", "link", "duplicate", "supersede", "todo", "backup", "rename-prefix", "switch-backend", "hooks", "attach", "detach", "sprint", "agent", "run", "archive", "unarchive", "work", "finish", "lease", "pr"]);
+const writers = new Set(["init", "create", "q", "update", "close", "reopen", "defer", "undefer", "comment", "note", "assign", "priority", "tag", "dep", "label", "set-state", "import", "migrate", "delete", "remove", "rename", "link", "duplicate", "supersede", "todo", "backup", "rename-prefix", "switch-backend", "hooks", "attach", "detach", "sprint", "agent", "run", "archive", "unarchive", "work", "finish", "lease", "pr", "ask", "say", "answer"]);
 type JsonError = { readonly error: { readonly kind: "parse" | "validation" | "readonly" | "conflict" | "not_found" | "runtime"; readonly message: string } };
 type Config = WorkspaceConfig;
 const fail: (message: string) => never = (message) => { throw new Error(message); };
@@ -216,7 +217,7 @@ const NO_QUALIFIED_IDS = new Set(["create", "q", "init", "help", "migrate", "wor
  */
 async function applyQualifiedIds(args: ParsedArgs, command: string): Promise<{ readonly args: ParsedArgs; readonly workspace: string } | null> {
   if (NO_QUALIFIED_IDS.has(command)) return null;
-  const last = command === "note" || command === "comment" ? 1 : args.positionals.length - 1;
+  const last = command === "note" || command === "comment" || command === "ask" || command === "say" || command === "answer" ? 1 : args.positionals.length - 1;
   let workspace: string | null = null;
   const positionals = [...args.positionals];
   try {
@@ -571,6 +572,34 @@ class CommandService {
   async exportWire(): Promise<readonly Record<string, unknown>[]> { return transaction(this.database, async (uow) => [...unwrap(await uow.listSprints()).map((sprint) => sprintToBdWire({ version: 1, sprint, unknown: sprint.wireUnknown }, canonicalTimestampCodec)), ...unwrap(await uow.list({ limit: 100_000 })).items.map((issue) => issueToBdWire({ version: 1, issue, unknown: issue.wireUnknown }, canonicalTimestampCodec))]); }
   async comment(args: ParsedArgs): Promise<Issue> { const id = await this.selected(args); let body = args.positionals.slice(2).join(" ") || stringFlag(args, "body") || ""; if (booleanFlag(args, "stdin")) body = await readInput(); if (!body) fail("comment requires body"); if (booleanFlag(args, "to-agent")) body = addressToAgent(body); return transaction(this.database, async (uow) => { unwrap(await uow.addComment(issueId(id), this.actor, body)); return get(uow, id); }); }
   /** `tk comments <id>`: the task's review comments as cards + counts (D-01). */
+  /** Body of `tk ask` / `tk say`: the words after the id, `--body`, or stdin (`--stdin`, `-`, or a piped/redirected stdin). */
+  private async messageBody(args: ParsedArgs, command: string): Promise<string> {
+    const words = args.positionals.slice(2);
+    let body = words.length === 1 && words[0] === "-" ? "" : words.join(" ") || stringFlag(args, "body") || "";
+    let piped = false; try { const info = fstatSync(0); piped = info.isFIFO() || info.isSocket() || info.isFile(); } catch { /* no stdin */ }
+    if (booleanFlag(args, "stdin") || (words.length === 1 && words[0] === "-") || (body === "" && piped)) body = await readInput();
+    return body.trim() || fail(`tk ${command}: requires a body (text after the id, --body, or stdin)`);
+  }
+  async messageSend(args: ParsedArgs, command: "ask" | "say") {
+    const id = await this.selected(args);
+    const session = messageSession(args) ?? fail(`tk ${command}: --session <sid> is required (the answer goes back to that session; in Claude Code --session "$CLAUDE_CODE_SESSION_ID", or set TK_SESSION)`);
+    const body = await this.messageBody(args, command);
+    if (command === "ask") requireQuestions(body, fail);
+    const value = flag(args, "attach"); const attachments = typeof value === "string" ? [value] : Array.isArray(value) ? [...value] : [];
+    return transaction(this.database, (uow) => messageSendUow(uow, { actor: this.actor, root: this.root, tasksDir: join(this.root, ".tasks") }, id, { body, session, attachments }));
+  }
+  async messageList(id: string) { return transaction(this.database, (uow) => messageListUow(uow, id)); }
+  async messageInbox(all: boolean) { return openMessages(await this.all(), { all }); }
+  async messageAnswer(args: ParsedArgs) {
+    const id = await this.selected(args);
+    const thread = args.positionals[2] ?? fail("usage: tk answer <id> <thread> [--pick <key>=<choice>]… [--text <key>=<text>]… [--note <text>]");
+    if (args.positionals.length > 3) fail("tk answer: quote the values (--pick q1=\"…\" --note \"…\")");
+    const { messages } = await this.messageList(id);
+    const message = messages.find((entry) => entry.thread === thread) ?? fail(`not found: message ${thread} on ${id} (tk messages ${id} lists them)`);
+    const answers = answersFromFlags(args, message.questions, fail);
+    const note = stringFlag(args, "note");
+    return transaction(this.database, (uow) => messageAnswerUow(uow, this.actor, id, thread, { answers, note }));
+  }
   async reviewList(id: string) { return transaction(this.database, (uow) => reviewCommentListUow(uow, id)); }
   /** `tk comments send <id> [cid…]`: every open comment (or the named ones) → sent in one transaction; unknown cids fail before any write. */
   async reviewSend(id: string, only: readonly string[]) {
@@ -950,6 +979,15 @@ WORKING WITH ISSUES
   comments send <id> [cid…]  Send open review comments to the agent as one batch
   comments resolve|dismiss|reopen <id> <cid>  ✓ done / ✕ remove / reopen one comment
   note <id> <text>        Append a note
+  ask <id> --session <sid> [body|-]  Ask the person questions on a task (agent): the body (args, --body, or stdin) holds :::question blocks
+                          (:::question-multi / :::question-text; "- [ ] label — why" choices, Recommended:, Stopped:, Holds up:);
+                          --attach <path> (repeatable) stores files as evidence; then end your turn — the answer arrives as your next prompt
+  say <id> --session <sid> <text>  Send the person a plain message on a task (agent); their reply comes back the same way
+  messages [<id>] [--all] [-A]  Task messages: one task's messages with state; without an id the open questions in this
+                          project (--all: plain open messages too; -A: across every registered project, rows as <key>:<id>)
+  answer <id> <thread> [--pick <key>=<choice>]… [--text <key>=<text>]… [--note <text>]
+                          Answer a message in one reply (choice: label, number, or unique prefix; --text on a choice
+                          question is "Other"); delivered to the session that asked
   attach <id> <path>      Attach a file path (--attach-metadata k=v,k2=v2); --evidence <path>... ingests blobs instead (--evidence - --name <n> reads stdin; --kind mock|before|after tags them)
   detach <id> <ref>       Remove one attachment: path, blob name, or blob id (evidence bytes deleted with it)
   create/update --plan <path>  Set the issue plan file (kind=plan attachment; replaces prior plan)
@@ -1752,6 +1790,7 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
   // any git repo, like bd hooks). Dispatch before workspace resolution.
   if (command === "workspaces") { await runWorkspaces(args, json); return; }
   if (crossReview !== null) { await runCrossReview(crossReview, args, start, json); return; }
+  if (command === "messages" && booleanFlag(args, "all-projects")) { await runMessagesAllProjects({ start, json, all: booleanFlag(args, "all"), fail }); return; }
   if (booleanFlag(args, "all-projects") && ALL_PROJECTS_COMMANDS.has(command)) { await runAllProjects({ args, command, start, json, markdown, status: statusFilter(args), fail }); return; }
   if (command === "hooks") { await runHooks(args, start, json); return; }
   if (command === "setup") { await runAgentHooksSetup(args, start, json); return; }
@@ -1881,6 +1920,13 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
     else if (command === "doctor") { const all = await service.all(); const installs = await tryInstallStatus(import.meta.dir, workspace); value = { ok: true, backend: storage.backend, database: storage.location, database_path: storage.location, schema_version: 2, issues: all.length, installs }; human = () => `${formatDoctor(value as Record<string, unknown>)}\n${dim("Installs:".padEnd(12))} ${installs === null ? dim("unavailable (shipped skill not found)") : installSummary(installs)}`; }
     else if (command === "ping") { value = { ok: true, service: "tasks", schema_version: 2 }; human = () => "pong"; }
     else if (command === "comment") { const issue = await service.comment(args); value = issueWire(issue); human = () => confirmation("Comment added to", issue); }
+    else if (command === "ask" || command === "say") { const message = await service.messageSend(args, command); value = message; human = () => `${green(`✓ ${command === "ask" ? `Asked ${message.questions.length} question${message.questions.length === 1 ? "" : "s"}` : "Message sent"} on`)} ${cyan(message.task)} ${dim(message.thread)}\n${dim("End your turn: the answer arrives as your next prompt (tk Claude Code plugin); else tk messages " + message.task)}`; }
+    else if (command === "answer") { const message = await service.messageAnswer(args); value = message; human = () => `${green("✓ Answered")} ${cyan(message.task)} ${dim(message.thread)}${message.session !== null ? dim(` → session ${message.session}`) : ""}\n${formatMessage(message)}`; }
+    else if (command === "messages") {
+      const id = args.positionals[1];
+      if (id !== undefined) { const result = await service.messageList(id); value = result; human = () => formatMessageList(id, result); }
+      else { const rows = await service.messageInbox(booleanFlag(args, "all")); value = rows; human = () => formatMessageInbox(rows, "in this project"); }
+    }
     else if (command === "comments") {
       const { op, id, rest } = commentsArgs(args);
       if (op === "list") { const result = await service.reviewList(id); value = result; human = () => formatReviewComments(id, result); }

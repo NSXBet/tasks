@@ -15,6 +15,22 @@ const note = (seq: number, body: string, task = 'tasks-x1', project = P1): Deliv
   comment: { id: `n${seq}`, file: null, line: null, location: null, body },
 });
 
+const answer = (seq: number, task = 'tasks-x1', project = P1): Delivery => ({
+  project, seq, task, kind: 'answer', at: '2026-11-21T00:00:00Z', actor: 'yuri',
+  answer: {
+    thread: 'm-1', comment: 'tkr-m-1:1',
+    message: 'Two decisions before I wire the retry worker.\n\n:::question\nWhich queue?\n- [ ] jobs\n- [ ] retries\n:::',
+    questions: [
+      { key: 'q1', kind: 'single', prompt: 'Which queue?', choices: ['jobs', 'retries'], recommended: 'retries', answer: ['retries'] },
+      { key: 'q2', kind: 'multi', prompt: 'Which alerts?', choices: ['Slack', 'Email', 'Pager'], recommended: 'Slack and Email', answer: ['Slack', 'Pager'] },
+      { key: 'q3', kind: 'single', prompt: 'Which region?', choices: ['eu', 'us'], answer: 'both, eu first' },
+      { key: 'q4', kind: 'text', prompt: 'Name for the queue?', answer: 'retry-hooks\nor hooks-retry' },
+      { key: 'q5', kind: 'text', prompt: 'Anything else?', answer: null },
+    ],
+    note: 'go ahead',
+  },
+});
+
 /**
  * A fake engine + tk daemon: `tk deliveries` answers from `pending` minus what
  * was acked; `ack` moves the per-project cursor; mkdir/rmdir share `dirs`
@@ -110,6 +126,31 @@ describe('formatPrompt', () => {
     expect(text).toContain('1 review comment sent to you:');
   });
 
+  it('an answer reads like Plannotator: note, "Answers to your questions", your recommendation, Other, quoted text, Unanswered', () => {
+    const text = formatPrompt([answer(11)], 's1', '/w/tasks');
+    expect(text.startsWith('[tk answers — delivered to this session by the tk Claude Code plugin]')).toBe(true);
+    expect(text).toContain('Answer on tasks-x1 (project tasks-1a2b3c) from yuri, to your message m-1.');
+    expect(text).toContain('Your message: Two decisions before I wire the retry worker.');
+    expect(text).not.toContain(':::question');
+    expect(text).toContain('yuri wrote: go ahead');
+    expect(text).toContain('Answers to your questions:');
+    expect(text).toContain('### Q1. Which queue?\nAnswer: retries (your recommendation)');
+    expect(text).toContain('### Q2. Which alerts?\nAnswer:\n- Slack\n- Pager');
+    expect(text).toContain('### Q3. Which region?\nAnswer: Other: both, eu first');
+    expect(text).toContain('### Q4. Name for the queue?\nAnswer:\n> retry-hooks\n> or hooks-retry');
+    expect(text).toContain('Unanswered:\n- Q5. Anything else?');
+    expect(text).toContain('`tk ask tasks-x1 --session s1`');
+    expect(text).not.toContain('Review on');
+  });
+
+  it('answers ride beside review items in one prompt; another project gets -C', () => {
+    const text = formatPrompt([answer(2, 'other-7', P2), verdict(3, 'approved')], 's1', '/w/tasks');
+    expect(text.startsWith('[tk review — delivered')).toBe(true);
+    expect(text).toContain('Answer on other-7 (project other-9f8e7d)');
+    expect(text).toContain('`tk -C /w/other ask other-7 --session s1`');
+    expect(text).toContain('Review on tasks-x1 (project tasks-1a2b3c): approved by yuri.');
+  });
+
   it('parseDeliveries keeps well-formed items and refuses other output', () => {
     expect(parseDeliveries('nope')).toBeNull();
     expect(parseDeliveries(JSON.stringify({ items: [comment(1), { seq: 'x' }] }))).toHaveLength(1);
@@ -185,6 +226,17 @@ describe('ReviewWake', () => {
     expect(world.submitted).toHaveLength(1);
     expect(world.submitted[0]).toContain('ping');
     expect(world.dirs.size).toBe(0);
+  });
+
+  it('an answer is delivered once, then acked', async () => {
+    const world = new World();
+    world.pending = [answer(4)];
+    const wake = world.wake();
+    await wake.tick();
+    await wake.tick();
+    expect(world.submitted).toHaveLength(1);
+    expect(world.submitted[0]).toContain('Answers to your questions:');
+    expect(world.cursors.get(P1.path)).toBe(4);
   });
 
   it('a dropped prompt gives the claim back and waits for the next turn, then delivers once', async () => {

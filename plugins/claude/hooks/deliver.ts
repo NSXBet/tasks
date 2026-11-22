@@ -1,7 +1,9 @@
 /**
  * The review wake: what a reviewer does in tk (review comments sent to the
  * agent, approve, reject) arrives in the Claude Code session that finished the
- * task as its next prompt, as Plannotator's Inbox reply wake does.
+ * task as its next prompt, as Plannotator's Inbox reply wake does; so does the
+ * person's answer to a message or questions the session sent on a task
+ * (`tk ask` / `tk say`), as "Answers to your questions".
  *
  * Mechanism (copied from Plannotator's `apps/hook/hooks/mod/inbox.ts`, adapted):
  *
@@ -50,14 +52,34 @@ export interface DeliveryComment {
   readonly body: string;
 }
 
+/** One question of an answered message; `answer` is the picked labels, free text, or null (unanswered). */
+export interface DeliveryAnswerQuestion {
+  readonly key: string;
+  readonly kind: string;
+  readonly prompt: string;
+  readonly choices?: readonly string[];
+  readonly recommended?: string;
+  readonly answer: readonly string[] | string | null;
+}
+
+export interface DeliveryAnswer {
+  readonly thread: string;
+  readonly comment: string;
+  readonly message: string;
+  readonly questions: readonly DeliveryAnswerQuestion[];
+  readonly note: string | null;
+}
+
 export interface Delivery {
   readonly project: { readonly key: string; readonly path: string };
   readonly seq: number;
   readonly task: string;
-  readonly kind: 'comment' | 'approved' | 'rejected' | 'note';
+  /** `answer` comes from tk with verbs 16; older tk never sends it. */
+  readonly kind: 'comment' | 'approved' | 'rejected' | 'note' | 'answer';
   readonly at: string;
   readonly actor: string;
   readonly comment?: DeliveryComment;
+  readonly answer?: DeliveryAnswer;
 }
 
 export interface WakeOptions {
@@ -97,10 +119,84 @@ const byTask = (items: readonly Delivery[]): Delivery[][] => {
   return [...groups.values()];
 };
 
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+/** The labels a `Recommended:` line names (`A, B and C` on a multi question), matched to the choices. */
+const recommendedLabels = (question: DeliveryAnswerQuestion): string[] => {
+  if (question.recommended === undefined) return [];
+  const choices = question.choices ?? [];
+  const find = (text: string): string | undefined => choices.find((label) => label.toLowerCase() === text.trim().toLowerCase());
+  const whole = find(question.recommended);
+  if (whole !== undefined) return [whole];
+  return question.recommended.split(/\s*,\s*|\s+and\s+/).map(find).filter((label): label is string => label !== undefined);
+};
+
+/** The message's own words, without its `:::question` blocks (those come back as the answers). */
+const messageProse = (body: string): string => {
+  const kept: string[] = [];
+  let inBlock = false;
+  for (const line of body.split(/\r?\n/)) {
+    if (/^\s*:::question/.test(line)) { inBlock = true; continue; }
+    if (inBlock) { if (/^\s*:::\s*$/.test(line)) inBlock = false; continue; }
+    kept.push(line);
+  }
+  return kept.join('\n').trim();
+};
+
+/**
+ * One reply to a task message, Plannotator style: the person's note first,
+ * then "Answers to your questions" (`### Q<n>. <prompt>` with `Answer: …`,
+ * marked `(your recommendation)` when the pick is yours; several picks as a
+ * list; free text quoted; text on a choice question as `Other: …`), then the
+ * questions left unanswered.
+ */
+export const formatAnswer = (item: Delivery): string[] => {
+  const answer = item.answer!;
+  const lines: string[] = [];
+  const prose = messageProse(answer.message);
+  if (prose !== '') lines.push(`Your message: ${clip(oneLine(prose))}`);
+  if (answer.note !== null && answer.note.trim() !== '') {
+    const note = answer.note.trim();
+    lines.push(/\r?\n/.test(note) ? `${item.actor} wrote:\n> ${note.replace(/\r?\n/g, '\n> ')}` : `${item.actor} wrote: ${note}`);
+  }
+  const answered = answer.questions.filter((question) => question.answer !== null);
+  const unanswered = answer.questions.filter((question) => question.answer === null);
+  if (answered.length > 0) {
+    lines.push('', 'Answers to your questions:');
+    for (const question of answered) {
+      const number = answer.questions.indexOf(question) + 1;
+      lines.push('', `### Q${number}. ${oneLine(question.prompt)}`);
+      const value = question.answer!;
+      if (typeof value === 'string') {
+        if (question.kind === 'text' || (question.choices ?? []).length === 0) lines.push(`Answer:\n> ${value.trim().replace(/\r?\n/g, '\n> ')}`);
+        else lines.push(`Answer: Other: ${oneLine(value)}`);
+        continue;
+      }
+      const recommended = recommendedLabels(question);
+      const yours = recommended.length > 0 && recommended.length === value.length && value.every((pick) => recommended.includes(pick));
+      const mark = yours ? ' (your recommendation)' : '';
+      if (value.length === 1) lines.push(`Answer: ${oneLine(value[0]!)}${mark}`);
+      else lines.push(`Answer${mark}:`, ...value.map((pick) => `- ${oneLine(pick)}`));
+    }
+  }
+  if (unanswered.length > 0) {
+    lines.push('', 'Unanswered:');
+    for (const question of unanswered) lines.push(`- Q${answer.questions.indexOf(question) + 1}. ${oneLine(question.prompt)}`);
+  }
+  return lines;
+};
+
 /** The one prompt a batch becomes. */
 export const formatPrompt = (items: readonly Delivery[], session: string, cwd: string): string => {
   const sections: string[] = [];
-  for (const group of byTask(items)) {
+  const answers = items.filter((item) => item.kind === 'answer' && item.answer !== undefined);
+  for (const item of answers) {
+    const tk = tkIn(item.project, cwd);
+    const lines = [`Answer on ${item.task} (project ${item.project.key}) from ${item.actor}, to your message ${item.answer!.thread}.`, ...formatAnswer(item)];
+    lines.push('', `Go on with the work on ${item.task} with these answers. To ask again: \`${tk} ask ${item.task} --session ${session}\` (questions) or \`${tk} say ${item.task} --session ${session}\` (a message), then end your turn; \`${tk} messages ${item.task}\` shows the thread.`);
+    sections.push(lines.join('\n'));
+  }
+  for (const group of byTask(items.filter((item) => item.kind !== 'answer'))) {
     const first = group[0]!;
     const { task, project } = first;
     const tk = tkIn(project, cwd);
@@ -133,7 +229,8 @@ export const formatPrompt = (items: readonly Delivery[], session: string, cwd: s
     }
     sections.push(lines.join('\n'));
   }
-  return `[tk review — delivered to this session by the tk Claude Code plugin]\n\n${sections.join('\n\n')}`;
+  const head = answers.length === items.length ? '[tk answers — delivered to this session by the tk Claude Code plugin]' : '[tk review — delivered to this session by the tk Claude Code plugin]';
+  return `${head}\n\n${sections.join('\n\n')}`;
 };
 
 /** Parses `tk deliveries --json`; null when the output is not that shape. */
