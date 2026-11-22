@@ -203,6 +203,15 @@ Without `--head` the working tree is diffed (uncommitted work counts); without `
 - Kill spawned watchers in `afterEach` (`SIGKILL`); in-process tails (the pi inbox, `tasks_watch_start`) are stopped by firing `session_shutdown`.
 - Wait with polling helpers and explicit deadlines (5 s), not fixed sleeps, when asserting that something arrives; a fixed short sleep is fine when asserting that nothing does.
 
+### Tests of filesystem watchers under load
+
+Native recursive `fs.watch` (FSEvents on macOS) has no scan-ready event: the call returning is not the stream delivering, and a change made before it is live is never reported. A fixed `settle` sleep or a one-shot mutation therefore passes alone and fails when the machine is loaded (parallel test files). Rules:
+
+- Wait on the thing that proves readiness, not on a delay. `startWebServer` returns `watchersReady()`, which queues one more worktree/branch-ref sync pass and resolves when it is done; `packages/web/test/live.test.ts` awaits it (`settle(server)`) before touching the worktree. Await frames with a generous deadline (15 s): it only costs time on failure.
+- For a backend with no ready signal (`packages/review/src/core/watch/observer.fs.test.ts`), start with a warm-up mutation repeated until the first event arrives, then drain its trailing events; or, where the observer must re-attach (a missing root recreated), repeat the recreate-and-write cycle until an event shows it is watching again.
+- Bound every wait on its own (`WAIT_MS`) and raise the per-file default test timeout (`setDefaultTimeout`) so a multi-step test is not cut off by bun's 5 s default; a fixed sleep is fine only to assert that nothing happens.
+- Prove a fix by running the file repeatedly and in parallel: `for i in $(seq 10); do bun test --timeout 60000 <file>; done`, plus 6 to 8 copies at once.
+
 ## Assertion Patterns
 
 **Result envelopes** (`packages/application/test/ports.test.ts`):

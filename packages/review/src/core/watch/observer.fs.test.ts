@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { mkdtemp, mkdir, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,7 +10,10 @@ import { createWatchEventSource, createWatchObserver, type WatchObserver } from 
 import type { WatchPlan } from "./plan";
 import { createChunkedTreeWatcher } from "./portableTree";
 
-const WAIT_MS = 3_000;
+const WAIT_MS = 10_000;
+// Real-filesystem tests make several awaited steps each; the 5 s default is tight when the machine is loaded.
+// Each wait is bounded by WAIT_MS on its own, so a real failure still reports which wait timed out.
+setDefaultTimeout(30_000);
 const ABSENCE_MS = 250;
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -48,8 +51,21 @@ function entriesPlan(directory: string, entries: string[]): WatchPlan {
   };
 }
 
-/** Start an observer and expose queued events so mutations cannot race test listeners. */
-async function startObserver(plan: WatchPlan, platform = process.platform) {
+/**
+ * Start an observer and expose queued events so mutations cannot race test listeners.
+ *
+ * Native registration has no scan-ready event: `ready` means the watch call returned, not that the OS stream
+ * is delivering (FSEvents takes a moment to come up, longer under parallel load, and a mutation made before
+ * that is never reported). `warm` is a mutation the plan covers; it is repeated until the first event
+ * arrives (proof the stream is live), then the events it caused are drained, so the test's own mutation
+ * is observed deterministically instead of racing the backend's startup. Omitted for the portable (chokidar)
+ * backend, whose `ready` is a real scan boundary.
+ */
+async function startObserver(
+  plan: WatchPlan,
+  platform = process.platform,
+  warm?: (attempt: number) => Promise<void>,
+) {
   let eventCount = 0;
   let pendingEvents = 0;
   const waiters: Array<() => void> = [];
@@ -73,6 +89,23 @@ async function startObserver(plan: WatchPlan, platform = process.platform) {
     await bounded(observer.closed);
   });
   await bounded(observer.ready);
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  if (warm) {
+    await bounded(
+      (async () => {
+        for (let attempt = 0; eventCount === 0; attempt++) {
+          await warm(attempt);
+          for (let waited = 0; eventCount === 0 && waited < 250; waited += 5) await sleep(5);
+        }
+        // Drain the warm-up's trailing events: wait until the count holds still for a beat.
+        for (let seen = -1; seen !== eventCount; ) {
+          seen = eventCount;
+          await sleep(60);
+        }
+        pendingEvents = 0;
+      })(),
+    );
+  }
 
   return {
     observer,
@@ -146,7 +179,9 @@ describe("filesystem watch observer", () => {
     const directory = await temporaryDirectory();
     const file = join(directory, "input.patch");
     await writeFile(file, "before");
-    const source = await startObserver(entriesPlan(directory, [file]));
+    const source = await startObserver(entriesPlan(directory, [file]), process.platform, (n) =>
+      writeFile(file, `warm-${n}`),
+    );
 
     await writeFile(file, "after");
     await bounded(source.nextEvent());
@@ -157,7 +192,9 @@ describe("filesystem watch observer", () => {
     const file = join(directory, "input.patch");
     const temporary = join(directory, ".input.patch.tmp");
     await writeFile(file, "before");
-    const source = await startObserver(entriesPlan(directory, [file]));
+    const source = await startObserver(entriesPlan(directory, [file]), process.platform, (n) =>
+      writeFile(file, `warm-${n}`),
+    );
 
     await writeFile(temporary, "after");
     await rename(temporary, file);
@@ -168,7 +205,9 @@ describe("filesystem watch observer", () => {
     const directory = await temporaryDirectory();
     const file = join(directory, "input.patch");
     await writeFile(file, "before");
-    const source = await startObserver(entriesPlan(directory, [file]));
+    const source = await startObserver(entriesPlan(directory, [file]), process.platform, (n) =>
+      writeFile(file, `warm-${n}`),
+    );
 
     await unlink(file);
     await bounded(source.nextEvent());
@@ -197,10 +236,14 @@ describe("filesystem watch observer", () => {
     await mkdir(nestedDirectory, { recursive: true });
     const file = join(nestedDirectory, "file.ts");
     await writeFile(file, "before");
-    const source = await startObserver({
-      coverage: "hybrid",
-      targets: [{ kind: "directory-tree", directory, ignoredRoots: [], sources: ["worktree"] }],
-    });
+    const source = await startObserver(
+      {
+        coverage: "hybrid",
+        targets: [{ kind: "directory-tree", directory, ignoredRoots: [], sources: ["worktree"] }],
+      },
+      process.platform,
+      (n) => writeFile(file, `warm-${n}`),
+    );
 
     await writeFile(file, "after");
     await bounded(source.nextEvent());
@@ -213,10 +256,14 @@ describe("filesystem watch observer", () => {
     const file = join(nestedDirectory, "file.ts");
     const temporary = join(nestedDirectory, ".file.ts.tmp");
     await writeFile(file, "before");
-    const source = await startObserver({
-      coverage: "hybrid",
-      targets: [{ kind: "directory-tree", directory, ignoredRoots: [], sources: ["worktree"] }],
-    });
+    const source = await startObserver(
+      {
+        coverage: "hybrid",
+        targets: [{ kind: "directory-tree", directory, ignoredRoots: [], sources: ["worktree"] }],
+      },
+      process.platform,
+      (n) => writeFile(file, `warm-${n}`),
+    );
 
     await writeFile(temporary, "after");
     await rename(temporary, file);
@@ -225,10 +272,14 @@ describe("filesystem watch observer", () => {
 
   test("observes files written into a newly created directory", async () => {
     const directory = await temporaryDirectory();
-    const source = await startObserver({
-      coverage: "hybrid",
-      targets: [{ kind: "directory-tree", directory, ignoredRoots: [], sources: ["worktree"] }],
-    });
+    const source = await startObserver(
+      {
+        coverage: "hybrid",
+        targets: [{ kind: "directory-tree", directory, ignoredRoots: [], sources: ["worktree"] }],
+      },
+      process.platform,
+      (n) => writeFile(join(directory, "warm.txt"), `warm-${n}`),
+    );
     const nestedDirectory = join(directory, "new", "nested");
 
     await mkdir(nestedDirectory, { recursive: true });
@@ -423,16 +474,26 @@ describe("filesystem watch observer", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]).toMatchObject({ code: "ENOENT" });
     for (let index = 0; index < 2; index++) {
-      await mkdir(join(directory, "nested"), { recursive: true });
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      const beforeWrite = events;
-      await writeFile(join(directory, "nested", "file.ts"), "content");
+      // The observer retires the old root and re-attaches to the recreated one on its own schedule (slower under
+      // load), and a write made before it has is never reported. So recreate and write until an event proves it
+      // is watching the new root; an attempt that stays silent removes the root again, giving the observer
+      // another removal-then-creation to see, instead of assuming a fixed delay was long enough.
       await bounded(
         (async () => {
-          while (events === beforeWrite) await new Promise((resolve) => setTimeout(resolve, 5));
+          for (let attempt = 0; ; attempt++) {
+            await mkdir(join(directory, "nested"), { recursive: true });
+            const beforeWrite = events;
+            await writeFile(join(directory, "nested", "file.ts"), `content-${index}-${attempt}`);
+            for (let waited = 0; events === beforeWrite && waited < 400; waited += 5)
+              await new Promise((resolve) => setTimeout(resolve, 5));
+            if (events !== beforeWrite) return;
+            await rm(directory, { recursive: true });
+            await new Promise((resolve) => setTimeout(resolve, 150));
+          }
         })(),
       );
       await rm(directory, { recursive: true });
+      // Let the removal be seen (and the root retired) before the next recreation.
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   });
@@ -441,7 +502,9 @@ describe("filesystem watch observer", () => {
     const directory = await temporaryDirectory();
     const file = join(directory, "input.patch");
     await writeFile(file, "before");
-    const source = await startObserver(entriesPlan(directory, [file]));
+    const source = await startObserver(entriesPlan(directory, [file]), process.platform, (n) =>
+      writeFile(file, `warm-${n}`),
+    );
 
     source.observer.close();
     await bounded(source.observer.closed);
