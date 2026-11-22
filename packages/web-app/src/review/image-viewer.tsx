@@ -46,7 +46,8 @@ export const ImageViewer = ({ project, issueId, images, startId, onClose }: {
   const [view, setView] = useState({ zoom: 1, x: 0, y: 0 });
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
-  const stage = useRef<HTMLDivElement>(null);
+  // State, not a ref: the dialog's content mounts a pass after this component, and the wheel listener needs the node.
+  const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const issue = useRpcQuery("issue.show", { id: issueId }, { project });
@@ -82,7 +83,7 @@ export const ImageViewer = ({ project, issueId, images, startId, onClose }: {
 
   // Wheel zoom keeps the cursor point stationary; non-passive so the page does not scroll.
   useEffect(() => {
-    const el = stage.current;
+    const el = stage;
     if (el === null) return;
     const onWheel = (e: WheelEvent): void => {
       e.preventDefault();
@@ -97,7 +98,7 @@ export const ImageViewer = ({ project, issueId, images, startId, onClose }: {
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [current === undefined]);
+  }, [stage]);
 
   const postComment = async (): Promise<void> => {
     const body = comment.trim();
@@ -159,7 +160,7 @@ export const ImageViewer = ({ project, issueId, images, startId, onClose }: {
             <button className={vbtn} title="esc" aria-label="close" onClick={onClose}>✕</button>
           </div>
           <div
-            ref={stage}
+            ref={setStage}
             className={`flex flex-1 touch-none items-center justify-center overflow-hidden ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
             onPointerDown={(e) => {
               drag.current = { x: e.clientX, y: e.clientY, px: view.x, py: view.y };

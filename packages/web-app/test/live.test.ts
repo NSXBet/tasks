@@ -52,3 +52,21 @@ describe("live channel", () => {
     expect(client.getQueryState(["rpc", "", "board.get"])?.isInvalidated).toBe(true);
   });
 });
+
+describe("review frames", () => {
+  it("a {project, type:'review', id} frame has no seq but still invalidates that project's queries", async () => {
+    const { isReviewFrame } = await import("../src/lib/live");
+    expect(isReviewFrame({ project: "p-1", type: "review", id: "tk-1", reason: "worktree" })).toBe(true);
+    expect(isReviewFrame({ project: "p-1", type: "task.update", id: "tk-1" })).toBe(false);
+    const client = new QueryClient();
+    const live = connectLive(client, { url: "ws://x/ws", WebSocketImpl: FakeSocket as unknown as typeof WebSocket });
+    const socket = FakeSocket.instances.at(-1)!;
+    socket.onopen?.();
+    client.setQueryData(["rpc", "p-1", "review.get", { id: "tk-1" }], 1);
+    client.setQueryData(["rpc", "p-2", "review.get", { id: "tk-1" }], 2);
+    socket.onmessage?.({ data: JSON.stringify({ project: "p-1", type: "review", id: "tk-1", reason: "branch" }) });
+    expect(client.getQueryState(["rpc", "p-1", "review.get", { id: "tk-1" }])?.isInvalidated).toBe(true);
+    expect(client.getQueryState(["rpc", "p-2", "review.get", { id: "tk-1" }])?.isInvalidated).toBe(false);
+    live.stop();
+  });
+});
