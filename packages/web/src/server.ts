@@ -771,7 +771,11 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
       if (request.method === "GET" && blobMatch !== null) {
         const id = decodeURIComponent(blobMatch[1]!);
         const ref = decodeURIComponent(blobMatch[2]!);
-        const outcome = await active.surface.evidenceRead(id, ref);
+        // W10: an <img> cannot send headers, so the blob URL names its project as `?project=<key>` (the header works too).
+        const blobKey = (url.searchParams.get("project") ?? request.headers.get(PROJECT_HEADER) ?? "").trim();
+        const blobTarget = blobKey === "" ? active : await resolveProject(blobKey);
+        if (blobTarget === null) return json({ error: { kind: "project_unknown", message: `no registered project ${JSON.stringify(blobKey)}` } }, 404);
+        const outcome = await blobTarget.surface.evidenceRead(id, ref);
         if (!outcome.ok) return json({ error: outcome.error }, 500);
         const content = outcome.value;
         if (content === null) return json({ error: { kind: "runtime", message: `no stored blob for ${ref}` } }, 404);
