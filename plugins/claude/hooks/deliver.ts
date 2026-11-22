@@ -76,6 +76,10 @@ export interface DeliveryAnnotation {
   readonly kind: 'comment' | 'looks_good' | 'delete';
   readonly quote: string;
   readonly endLine: number | null;
+  /** A note on diff lines: the side they are on; absent for a quote of a document. */
+  readonly side?: 'old' | 'new';
+  /** A diff note on a whole file or the whole change (it has no quote). */
+  readonly scope?: 'file' | 'change';
 }
 
 /*
@@ -124,6 +128,72 @@ export const annotationFeedback = (name: string, entries: readonly FeedbackEntry
   return `# Annotations on ${name}\n\n${entries.map((entry, index) => `${feedbackEntry(index + 1, entry)}\n\n`).join('')}`;
 };
 
+/*
+ * Diff feedback, Plannotator's code-review export (plannotator-tui `export.rs`);
+ * a byte-identical copy of `diffFeedback` in the shared feedback.ts.
+ */
+
+export interface DiffFeedbackEntry {
+  readonly kind: 'comment' | 'looks_good' | 'delete';
+  readonly scope: 'line' | 'file' | 'change';
+  readonly path: string;
+  readonly side: 'old' | 'new';
+  readonly line: number | null;
+  readonly endLine: number | null;
+  readonly quote: string;
+  readonly body: string;
+}
+
+export const DIFF_HIGHLIGHT_MAX_LINES = 40;
+
+const escapeLine = (text: string): string => text.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+const diffFence = (code: string): string => {
+  const longest = Math.max(0, ...code.split(/[^`]+/).map((run) => run.length));
+  const fence = '`'.repeat(Math.max(3, longest + 1));
+  return `${fence}\n${code}\n${fence}`;
+};
+
+const diffBody = (entry: DiffFeedbackEntry): string => {
+  const body = entry.body.trim();
+  if (entry.kind === 'looks_good') return body === '' ? ANNOTATION_DEFAULT_BODY.looks_good : body;
+  if (entry.kind === 'delete') return body === '' ? ANNOTATION_DEFAULT_BODY.delete : body;
+  return body;
+};
+
+const diffLineNote = (entry: DiffFeedbackEntry): string[] => {
+  const line = entry.line ?? 1;
+  const last = entry.endLine ?? line;
+  const out = [`### ${last > line ? `Lines ${line}-${last}` : `Line ${line}`} (${entry.side})`];
+  const body = diffBody(entry);
+  if (body !== '') out.push(body);
+  if (entry.quote !== '') {
+    const lines = entry.quote.split('\n');
+    const shown = lines.slice(0, DIFF_HIGHLIGHT_MAX_LINES).join('\n');
+    out.push('', entry.kind === 'delete' ? '**Remove this:**' : '**Highlighted text:**', diffFence(shown));
+    if (lines.length > DIFF_HIGHLIGHT_MAX_LINES) out.push(`_(${lines.length - DIFF_HIGHLIGHT_MAX_LINES} more lines not shown)_`);
+  }
+  return out;
+};
+
+export const diffFeedback = (diff: string, entries: readonly DiffFeedbackEntry[]): string => {
+  if (entries.length === 0) return '# Code Review\n\nNo feedback provided.';
+  const out = ['# Code Review Feedback', '', `**Diff:** ${escapeLine(diff)}`, ''];
+  const general = entries.filter((entry) => entry.scope === 'change');
+  if (general.length > 0) {
+    out.push('## Global comments', '');
+    for (const entry of general) out.push(diffBody(entry), '');
+  }
+  const paths = [...new Set(entries.filter((entry) => entry.scope !== 'change').map((entry) => entry.path))].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+  for (const path of paths) {
+    out.push(`## ${escapeLine(path)}`, '');
+    const here = entries.filter((entry) => entry.scope !== 'change' && entry.path === path);
+    for (const entry of here.filter((item) => item.scope === 'file')) out.push('### File Comment', diffBody(entry), '');
+    for (const entry of here.filter((item) => item.scope !== 'file').sort((left, right) => (left.line ?? 0) - (right.line ?? 0))) out.push(...diffLineNote(entry), '');
+  }
+  return out.join('\n');
+};
+
 /** The thread placement tk's annotator uses for a task's description. */
 export const DESCRIPTION_PATH = 'tk:description';
 
@@ -134,11 +204,32 @@ const isReplyPath = (file: string | null): boolean => file !== null && file.star
 /** Quote-anchored comments as one `# Annotations on <document>` block per document, in arrival order. */
 const annotationBlocks = (task: string, comments: readonly Delivery[]): string[] => {
   const byFile = new Map<string, Delivery[]>();
-  for (const item of comments) {
+  // Notes on diff lines, a file or the whole change (a side / scope on the annotation) read as one code review.
+  const isDiff = (item: Delivery): boolean => item.comment!.annotation!.side !== undefined || item.comment!.annotation!.scope !== undefined;
+  const diff = comments.filter(isDiff);
+  const blocks: string[] = [];
+  if (diff.length > 0) {
+    blocks.push(diffFeedback(`the changes of ${task}`, diff.map((item): DiffFeedbackEntry => {
+      const comment = item.comment!;
+      const annotation = comment.annotation!;
+      const scope = annotation.scope ?? 'line';
+      return {
+        kind: annotation.kind,
+        scope,
+        path: comment.file ?? '',
+        side: annotation.side ?? 'new',
+        line: comment.line,
+        endLine: annotation.endLine ?? comment.line,
+        quote: annotation.quote,
+        body: comment.body,
+      };
+    })).trimEnd());
+  }
+  for (const item of comments.filter((entry) => !isDiff(entry))) {
     const key = item.comment!.file ?? '';
     byFile.set(key, [...(byFile.get(key) ?? []), item]);
   }
-  return [...byFile.entries()].map(([file, items]) => annotationFeedback(
+  return [...blocks, ...[...byFile.entries()].map(([file, items]) => annotationFeedback(
     isReplyPath(file) ? 'your last reply' : file === DESCRIPTION_PATH ? `the description of ${task}` : file === '' ? task : file,
     items.map((item) => {
       const comment = item.comment!;
@@ -150,7 +241,7 @@ const annotationBlocks = (task: string, comments: readonly Delivery[]): string[]
         lines: comment.line === null ? null : { line: comment.line, endLine: annotation.endLine ?? comment.line },
       };
     }),
-  ).trimEnd());
+  ).trimEnd())];
 };
 
 export interface Delivery {

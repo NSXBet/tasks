@@ -73,14 +73,27 @@ export type ReviewAnnotationKind = 'comment' | 'looks_good' | 'delete';
 export interface ReviewCommentAnnotation {
   readonly kind: ReviewAnnotationKind;
   readonly quote: string;
+  /** A note on a diff: the side its lines are on (the thread's `side`). Absent for a document quote. */
+  readonly side?: 'old' | 'new';
+  /** A diff note on a whole file or the whole change (it has no quote). */
+  readonly scope?: 'file' | 'change';
 }
 
 /** The stored `anchor` of a thread record as the card's annotation, or null (a line or file comment). */
 export const reviewCommentAnnotation = (record: Readonly<Record<string, unknown>>): ReviewCommentAnnotation | null => {
   const anchor = record['anchor'];
-  if (!isObject(anchor) || typeof anchor['quote'] !== 'string' || anchor['quote'] === '') return null;
+  if (!isObject(anchor) || typeof anchor['quote'] !== 'string') return null;
+  const scope = anchor['scope'] === 'file' || anchor['scope'] === 'change' ? anchor['scope'] : undefined;
+  if (anchor['quote'] === '' && scope === undefined) return null;
   const kind = anchor['kind'];
-  return { kind: kind === 'looks_good' || kind === 'delete' ? kind : 'comment', quote: anchor['quote'] };
+  const side = record['side'] === 'old' || record['side'] === 'new' ? record['side'] : undefined;
+  return {
+    kind: kind === 'looks_good' || kind === 'delete' ? kind : 'comment',
+    quote: anchor['quote'],
+    // A diff note carries the side its lines are on; a document quote has none.
+    ...(side === undefined && scope === undefined ? {} : { side: side ?? 'new' }),
+    ...(scope === undefined ? {} : { scope }),
+  };
 };
 
 export interface ReviewCommentCounts {

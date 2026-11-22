@@ -45,8 +45,16 @@ export interface AnnotationSourceRange {
   readonly version: string;
 }
 
+/**
+ * What a note on a diff points at, besides lines: a whole file (`file`) or the
+ * whole change (`change`). Absent: a quote of a document or of diff lines.
+ */
+export type AnnotationScope = "file" | "change";
+
 export interface AnnotationAnchor {
   readonly kind: AnnotationKind;
+  /** A diff note on a whole file or the whole change; such a note has no quote. */
+  readonly scope?: AnnotationScope;
   /** The selected raw-source text. */
   readonly quote: string;
   readonly prefix: string;
@@ -184,7 +192,8 @@ export const parseAnchor = (value: unknown): AnnotationAnchor | null => {
   if (!isObject(value)) return null;
   const quote = typeof value["quote"] === "string" ? value["quote"] : "";
   const rendered = typeof value["rendered"] === "string" ? value["rendered"] : "";
-  if (quote === "" && rendered === "") return null;
+  const scope = value["scope"] === "file" || value["scope"] === "change" ? value["scope"] : undefined;
+  if (quote === "" && rendered === "" && scope === undefined) return null;
   const raw = value["source"];
   const source = isObject(raw) && int(raw["start"]) !== undefined && int(raw["end"]) !== undefined
     ? { start: int(raw["start"])!, end: Math.max(int(raw["start"])!, int(raw["end"])!), version: typeof raw["version"] === "string" ? raw["version"] : "" }
@@ -192,6 +201,7 @@ export const parseAnchor = (value: unknown): AnnotationAnchor | null => {
   const block = int(value["block"]);
   return {
     kind: isAnnotationKind(value["kind"]) ? value["kind"] : "comment",
+    ...(scope === undefined ? {} : { scope }),
     quote,
     prefix: typeof value["prefix"] === "string" ? value["prefix"] : "",
     suffix: typeof value["suffix"] === "string" ? value["suffix"] : "",
@@ -204,6 +214,7 @@ export const parseAnchor = (value: unknown): AnnotationAnchor | null => {
 /** The anchor in its storable (JSON) form. */
 export const serializeAnchor = (anchor: AnnotationAnchor): Record<string, string | number | Record<string, string | number>> => ({
   kind: anchor.kind,
+  ...(anchor.scope === undefined ? {} : { scope: anchor.scope }),
   quote: anchor.quote,
   prefix: anchor.prefix,
   suffix: anchor.suffix,

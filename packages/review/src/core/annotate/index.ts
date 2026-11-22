@@ -5,3 +5,4 @@
  */
 export * from "./anchor";
 export * from "./feedback";
+export * from "./diff";

@@ -27,7 +27,10 @@ const modeLabels: Record<Exclude<ComposerMode, "closed">, string> = {
 
 /** `comment on <file>[:<line>[-<endLine>]]` for a new review thread. */
 const reviewCommentPlaceholder = (review: ReviewComposerContext | null): string =>
-  `comment on ${review?.filePath ?? ""}${review?.line !== null && review?.line !== undefined ? `:${review.line}${review.endLine !== null && review.endLine !== undefined ? `-${review.endLine}` : ""}` : ""}`;
+  review?.note?.anchor.scope === "change" ? "comment on the whole change"
+  : review?.note?.anchor.scope === "file" ? `comment on ${review.filePath ?? ""} (the whole file)`
+  : review?.note !== undefined && review.note.side === "old" ? `comment on ${review.filePath ?? ""}:${review.line ?? ""}${review.endLine !== null ? `-${review.endLine}` : ""} (old side)`
+  : `comment on ${review?.filePath ?? ""}${review?.line !== null && review?.line !== undefined ? `:${review.line}${review.endLine !== null && review.endLine !== undefined ? `-${review.endLine}` : ""}` : ""}`;
 
 /**
  * Bottom composer. One component, many modes: single-line inputs for the

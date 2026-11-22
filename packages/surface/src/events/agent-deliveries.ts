@@ -106,14 +106,27 @@ export interface AgentDeliveryAnnotation {
   readonly kind: 'comment' | 'looks_good' | 'delete';
   readonly quote: string;
   readonly endLine: number | null;
+  /** A note on diff lines: the side they are on (`old` | `new`); absent for a quote of a document. */
+  readonly side?: 'old' | 'new';
+  /** A diff note on a whole file or the whole change (no quote). */
+  readonly scope?: 'file' | 'change';
 }
 
 const annotationOf = (value: unknown): AgentDeliveryAnnotation | null => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
-  if (typeof record['quote'] !== 'string' || record['quote'] === '') return null;
+  if (typeof record['quote'] !== 'string') return null;
+  const scope = record['scope'] === 'file' || record['scope'] === 'change' ? record['scope'] : undefined;
+  if (record['quote'] === '' && scope === undefined) return null;
   const kind = record['kind'];
-  return { kind: kind === 'looks_good' || kind === 'delete' ? kind : 'comment', quote: record['quote'], endLine: typeof record['endLine'] === 'number' ? record['endLine'] : null };
+  const side = record['side'] === 'old' || record['side'] === 'new' ? record['side'] : undefined;
+  return {
+    kind: kind === 'looks_good' || kind === 'delete' ? kind : 'comment',
+    quote: record['quote'],
+    endLine: typeof record['endLine'] === 'number' ? record['endLine'] : null,
+    ...(side === undefined ? {} : { side }),
+    ...(scope === undefined ? {} : { scope }),
+  };
 };
 
 export interface AgentDeliveries {

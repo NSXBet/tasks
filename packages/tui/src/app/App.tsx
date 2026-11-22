@@ -16,7 +16,7 @@ import { TaskView } from "./task.js";
 import { ArtifactView } from "./artifact.js";
 import { AnnotateView } from "./annotate.js";
 import { isDocPath } from "@tasks/review/taskview";
-import { DiffView, DiffModal, HUNK_SHELL_KEYS, locationThreads, reviewTarget } from "./diff.js";
+import { DiffView, DiffModal, HUNK_SHELL_KEYS, railThreads, reviewTarget } from "./diff.js";
 import { needsReview } from "@tasks/review/taskview";
 import { IssueList } from "./list.js";
 import { KanbanBoard } from "./kanban.js";
@@ -179,7 +179,7 @@ export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageS
     let cancelled = false;
     setReview({
       issueId: reviewId, source: null, threads: [], layout: "unified", fileIndex: 0, hunkIndex: null, threadIndex: 0, loading: true, edit: null,
-      watching: false, showFiles: true, showLineNumbers: true, showNotes: true, theme: null, context: "default", selection: null, search: "",
+      watching: false, showFiles: true, showLineNumbers: true, showNotes: true, theme: null, context: "default", selection: null, search: "", cursor: null, viewed: [],
     });
     if (reviewKey === "pending") return;
     void (async () => {
@@ -412,7 +412,7 @@ export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageS
         const fileIndex = Math.max(0, found);
         const hunks = files[fileIndex]?.metadata.hunks.length ?? 0;
         const hunk = hunkIndex === null || hunks === 0 ? null : Math.max(0, Math.min(hunkIndex, hunks - 1));
-        return { ...current, fileIndex, hunkIndex: hunk, threadIndex: 0, selection: null };
+        return { ...current, fileIndex, hunkIndex: hunk, threadIndex: 0, selection: null, cursor: null };
       });
       setDiffOpen(true);
     },
@@ -492,7 +492,7 @@ export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageS
     openReview: (id) => { setReviewId(id); setView("diff"); setHelpOpen(false); setPaletteOpen(false); },
     ensureReview: (id) => setReviewId(id),
     setReviewLayout: (layout) => setReview((current) => current === null ? null : { ...current, layout }),
-    setReviewFile: (index) => setReview((current) => current === null ? null : { ...current, fileIndex: Math.max(0, index), hunkIndex: null, threadIndex: 0, selection: null }),
+    setReviewFile: (index) => setReview((current) => current === null ? null : { ...current, fileIndex: Math.max(0, index), hunkIndex: null, threadIndex: 0, selection: null, cursor: null }),
     setReviewHunk: (index) => setReview((current) => current === null ? null : { ...current, hunkIndex: index }),
     setReviewThread: (index) => setReview((current) => current === null ? null : { ...current, threadIndex: Math.max(0, index) }),
     openReviewComposer: (kind, placement) => {
@@ -503,7 +503,7 @@ export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageS
         return;
       }
       const target = reviewTarget(review);
-      const here = target === null ? review.threads : locationThreads(review.threads, target.location);
+      const here = target === null ? review.threads : railThreads(review.threads, target.location);
       const thread = here[review.threadIndex] ?? null;
       if (kind === "comment" || kind === "file") {
         if (target === null) return;
@@ -528,7 +528,11 @@ export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageS
       const api = reviewStore();
       const placement = composer.review;
       try {
-        if (composer.mode === "review-comment" && placement.filePath !== null) {
+        if (composer.mode === "review-comment" && placement.note !== undefined) {
+          // A note on diff lines, a file or the whole change: the thread carries its anchor and side.
+          await api.createThread(review.issueId, { ...placement.note, body, author: actor });
+          notify(placement.note.anchor.scope === "change" ? "change note added" : "note added");
+        } else if (composer.mode === "review-comment" && placement.filePath !== null) {
           await api.createThread(
             review.issueId,
             placement.evidenceId !== null
@@ -555,7 +559,7 @@ export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageS
     setReviewThreadStatus: async (key) => {
       if (review === null) return;
       const selected = reviewTarget(review);
-      const here = selected === null ? review.threads : locationThreads(review.threads, selected.location);
+      const here = selected === null ? review.threads : railThreads(review.threads, selected.location);
       const thread = here[review.threadIndex] ?? null;
       if (thread === null) return;
       const closed = thread.status === "resolved" || thread.status === "dismissed";
@@ -636,11 +640,17 @@ export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageS
       for (let step = 1; step <= files.length; step += 1) {
         const index = (review.fileIndex + step) % files.length;
         if ((files[index]?.path ?? "").toLowerCase().includes(needle)) {
-          setReview((current) => current === null ? null : { ...current, fileIndex: index, hunkIndex: null, threadIndex: 0, selection: null });
+          setReview((current) => current === null ? null : { ...current, fileIndex: index, hunkIndex: null, threadIndex: 0, selection: null, cursor: null });
           return;
         }
       }
       notify(`no file matches ${query}`);
+    },
+    setReviewCursor: (cursor) => setReview((current) => current === null ? null : { ...current, cursor }),
+    toggleReviewViewed: (path) => setReview((current) => current === null ? null : { ...current, viewed: current.viewed.includes(path) ? current.viewed.filter((entry) => entry !== path) : [...current.viewed, path] }),
+    openDiffNoteComposer: (note) => {
+      if (review === null) return;
+      setComposer({ mode: "review-comment", forId: review.issueId, initial: "", confirm: null, review: { filePath: note.filePath, line: note.line ?? null, endLine: note.endLine ?? null, threadId: null, commentId: null, evidenceId: null, note } });
     },
     setReviewSelection: (anchor) => setReview((current) => current === null ? null : { ...current, selection: anchor === null ? null : { anchor } }),
     copyReviewSelection: (copy) => {

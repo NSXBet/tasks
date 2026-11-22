@@ -5,6 +5,7 @@ export { HunkDiffFileHeader } from "./HunkDiffFileHeader";
 export { HunkDiffView } from "./HunkDiffView";
 export { HunkFileNav } from "./HunkFileNav";
 export { HunkReviewStream } from "./HunkReviewStream";
+export { rowLineNumbers, type DiffSide, type HunkDiffLineMouse, type HunkDiffLineRange, type HunkDiffLineRef } from "./lineSelect";
 export { countHunkDiffStats, createHunkDiffFile, createHunkDiffFilesFromPatch } from "./model";
 export type {
   CanonicalHunkDiffLayout,

@@ -1,5 +1,11 @@
+import { useRef } from "react";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
-import { HUNK_DIFF_THEME_NAMES, HunkDiffView, HunkFileNav } from "@tasks/review/opentui";
+import { HUNK_DIFF_THEME_NAMES, HunkDiffView, HunkFileNav, type HunkDiffLineMouse } from "@tasks/review/opentui";
+import { CHANGE_PATH, type AnnotationKind } from "@tasks/review/annotate";
+import {
+  changeNote, diffLines, edgeLine, fileNote, hunkStart, indexOfLine, isDiffNote, lineNote, moveCursor, numberOn, placeDiffNote, selectHunk, selectionOf, settle, switchSide,
+  type DiffLine, type ReviewCursor,
+} from "../review/lines.js";
 import { HunkEditBuffer } from "./hunkEdit.js";
 import { navWidth as shellNavWidth, useApp, type ReviewState } from "./context.js";
 import type { RouteEntry } from "./routes.js";
@@ -28,6 +34,7 @@ import type { HunkDiffFile } from "@tasks/review/opentui";
 const keysLines: readonly string[] = [
   "q quit  c note  ]/[ hunk  ./, file  1/2 layout  s files  l line numbers  z context  / search  v select  y copy  a notes  t theme  ? help",
   "R reply  E edit note  e edit hunk  x ✓ done · D ✕ remove · S send to agent  J/K note  o open as file  esc back",
+  "i line cursor (h/l side  v/V select  a good  c comment  d delete  y copy  x clear  E send  R resend)  C file note  N change note  m viewed",
 ];
 
 const fileGlyph = (isBinary: boolean): string => (isBinary ? "B" : "+");
@@ -57,6 +64,13 @@ export const reviewTarget = (review: ReviewState): ReviewTarget | null => {
   const file = (review.source?.files ?? [])[review.fileIndex];
   return file === undefined ? null : { kind: "file", file, location: file.path ?? "" };
 };
+
+/**
+ * The threads the notes rail lists for a file: the file's own and the notes on
+ * the whole change (`tk:change`), which belong to no file.
+ */
+export const railThreads = (threads: readonly ReviewThread[], location: string | null): readonly ReviewThread[] =>
+  location === null ? [] : [...locationThreads(threads, location), ...locationThreads(threads, CHANGE_PATH)];
 
 /** Open + sent threads at a location (the `💬 N` count). */
 export const liveCount = (threads: readonly ReviewThread[], location: string): number =>
@@ -96,6 +110,11 @@ const NAV_WIDTH = 34;
  */
 const displayBody = (body: string): string => body.replace(/^\[review [^\]]*\]\s*/, "");
 
+const KIND_GLYPH: Record<AnnotationKind, string> = { comment: "✎", looks_good: "✓", delete: "✗" };
+
+/** The kind glyph of a note on the diff; empty for plain threads. */
+const noteTag = (thread: ReviewThread): string => (isDiffNote(thread) && thread.anchor !== undefined ? `${KIND_GLYPH[thread.anchor.kind]} ` : "");
+
 const ThreadList = ({ threads, all, sel, width = RAIL_WIDTH }: { threads: readonly ReviewThread[]; all: readonly ReviewThread[]; sel: number; width?: number }) => {
   const header = commentsHeader(all);
   const headerRow = (
@@ -119,7 +138,7 @@ const ThreadList = ({ threads, all, sel, width = RAIL_WIDTH }: { threads: readon
         <box key={thread.id} style={{ flexDirection: "column" }}>
           <text
             fg={index === sel ? colors.borderFocus : threadColor(thread)}
-            content={truncate(`${index === sel ? "▸" : " "} ${commentStatusBadge(thread.status)} ${thread.filePath}${thread.line !== undefined ? `:${thread.line}` : ""}`, width - 2)}
+            content={truncate(`${index === sel ? "▸" : " "} ${commentStatusBadge(thread.status)} ${noteTag(thread)}${thread.filePath === CHANGE_PATH ? "whole change" : thread.filePath}${thread.line !== undefined ? `:${thread.line}${thread.endLine !== undefined ? `-${thread.endLine}` : ""}` : ""}${isDiffNote(thread) && thread.line !== undefined ? ` ${thread.side ?? "new"}` : ""}`, width - 2)}
           />
           {thread.comments.map((comment) => (
             <text key={comment.id} fg={colors.text} content={truncate(`   ${comment.author}: ${displayBody(comment.body)}`, width - 2)} />
@@ -144,6 +163,7 @@ export const Workbench = ({ compact, width }: { compact: boolean; width?: number
   const { state, actions } = useApp();
   const review = state.review;
   const { width: termWidth } = useTerminalDimensions();
+  const dragAnchor = useRef<number | null>(null);
   if (review === null || review.source === null) {
     return (
       <box style={{ paddingLeft: 1, paddingTop: 1, flexDirection: "column" }}>
@@ -169,7 +189,24 @@ export const Workbench = ({ compact, width }: { compact: boolean; width?: number
   }
   const target = reviewTarget(review);
   const file = target?.file ?? null;
-  const threads = locationThreads(review.threads, target?.location ?? null);
+  const threads = railThreads(review.threads, target?.location ?? null);
+  const lines = file === null ? [] : diffLines(file);
+  const cursor = review.cursor === null ? null : settle(lines, review.cursor);
+  const picked = cursor === null ? null : selectionOf(lines, cursor);
+  const onLineMouse = (event: HunkDiffLineMouse): void => {
+    const index = indexOfLine(lines, event.side, event.line);
+    if (index < 0) return;
+    if (event.phase === "down") {
+      dragAnchor.current = index;
+      actions.setReviewCursor({ side: event.side, index, anchor: null });
+      actions.setReviewHunk(lines[index]!.hunk);
+    } else if (dragAnchor.current !== null) {
+      const from = dragAnchor.current;
+      // Dragging along one side selects; a click (up where it went down) leaves just the cursor.
+      actions.setReviewCursor({ side: event.side, index, anchor: event.phase === "up" && index === from ? null : from });
+      if (event.phase === "up") dragAnchor.current = null;
+    }
+  };
   const navWidth = compact ? Math.min(28, Math.floor(termWidth / 4)) : NAV_WIDTH;
   const embedded = !compact && width !== undefined;
   const room = embedded ? width : termWidth - shellNavWidth(state);
@@ -182,6 +219,7 @@ export const Workbench = ({ compact, width }: { compact: boolean; width?: number
   const bodyWidth = compact
     ? termWidth - 32
     : room - (showNav ? NAV_WIDTH : 0) - 1 - (showRail ? RAIL_WIDTH : 0);
+  const viewedCount = review.viewed.length;
   const selection = review.selection === null ? null : {
     from: Math.min(review.selection.anchor, review.hunkIndex ?? review.selection.anchor),
     to: Math.max(review.selection.anchor, review.hunkIndex ?? review.selection.anchor),
@@ -206,7 +244,7 @@ export const Workbench = ({ compact, width }: { compact: boolean; width?: number
         <text
           style={{ height: 1, flexShrink: 0 }}
           fg={colors.dim}
-          content={`${statsLine({ additions: source.additions, deletions: source.deletions, branch: source.branch, base: source.base })}${selection === null ? "" : ` · selecting hunks ${selection.from + 1}–${selection.to + 1}`}`}
+          content={truncate(`${statsLine({ additions: source.additions, deletions: source.deletions, branch: source.branch, base: source.base })}${selection === null ? "" : ` · selecting hunks ${selection.from + 1}–${selection.to + 1}`}${cursor === null ? "" : ` · ${picked === null ? "line" : picked.indexes.length > 1 ? `${picked.indexes.length} lines` : "line"} ${picked === null ? "" : `${picked.side} ${picked.from}${picked.to > picked.from ? `–${picked.to}` : ""}`}`}${viewedCount === 0 ? "" : ` · ${file !== null && review.viewed.includes(file.path ?? "") ? "✓ viewed" : "viewed"} ${viewedCount}/${source.files.length}`}`, Math.max(1, bodyWidth))}
         />
         {embedded && !showNav && file !== null ? (
           <text style={{ height: 1, flexShrink: 0 }} fg={colors.text} content={truncate(`file ${review.fileIndex + 1}/${source.files.length} · ${file.path ?? ""}`, Math.max(1, bodyWidth))} />
@@ -224,6 +262,11 @@ export const Workbench = ({ compact, width }: { compact: boolean; width?: number
               showLineNumbers={review.showLineNumbers}
               theme={theme}
               highlight={true}
+              {...(compact || cursor === null ? {} : {
+                lineCursor: { side: cursor.side, line: numberOn(lines[cursor.index]!, cursor.side)! },
+                lineSelection: cursor.anchor === null || picked === null ? null : { side: picked.side, from: picked.from, to: picked.to },
+              })}
+              {...(compact ? {} : { onLineMouse })}
             />
           )}
         </box>
@@ -240,10 +283,11 @@ export const Workbench = ({ compact, width }: { compact: boolean; width?: number
 
 /**
  * The app-shell view-switch keys the review views (diff, artifact) take over,
- * because hunk binds them: `1`/`2` unified/split layout, `g` first hunk.
+ * because hunk binds them: `1`/`2` unified/split layout, `g` first hunk, and
+ * `i` (the line cursor; Insights stays on `4`).
  * `b` stays a view switch — hunk's page-up isn't adopted.
  */
-export const HUNK_SHELL_KEYS: ReadonlySet<string> = new Set(["1", "2", "g"]);
+export const HUNK_SHELL_KEYS: ReadonlySet<string> = new Set(["1", "2", "g", "i"]);
 
 /*
  * Review key map — hunk's own defaults (hunk 0.24.1 command table), plus tk
@@ -296,7 +340,77 @@ export const useReviewKeys = (compact: boolean): void => {
     const target = reviewTarget(review);
     const file = target?.file ?? null;
     const hunkCount = file?.metadata.hunks.length ?? 0;
-    const threads = locationThreads(review.threads, target?.location ?? null);
+    const threads = railThreads(review.threads, target?.location ?? null);
+    const lines = file === null ? [] : diffLines(file);
+    const cursor = review.cursor === null || compact ? null : settle(lines, review.cursor);
+    /** Move the line cursor and keep the hunk selection on its hunk. */
+    const putCursor = (next: ReviewCursor): void => {
+      actions.setReviewCursor(next);
+      const hunk = lines[next.index]?.hunk;
+      if (hunk !== undefined && hunk !== review.hunkIndex) actions.setReviewHunk(hunk);
+    };
+    /** A note of `kind` on the selected lines: a / d at once, c asks for the text. */
+    const noteLines = (kind: AnnotationKind): void => {
+      if (cursor === null || file === null) return;
+      const picked = selectionOf(lines, cursor);
+      if (picked === null) { actions.notify("no line here"); return; }
+      const { body: _body, ...note } = lineNote(file.path ?? "", picked, kind, "");
+      if (kind === "comment") actions.openDiffNoteComposer(note);
+      else { void actions.createNote(review.issueId, { ...note, body: lineNote(file.path ?? "", picked, kind, "").body }); actions.setReviewCursor({ ...cursor, anchor: null }); }
+    };
+    const diffNotes = review.threads.filter((thread) => isDiffNote(thread) && (thread.status === "open" || thread.status === "sent"));
+    if (cursor !== null && file !== null) {
+      const name = key.name;
+      const seq = key.sequence;
+      const half = 10;
+      const handled = ((): boolean => {
+        if (name === "escape") { actions.setReviewCursor(cursor.anchor !== null ? { ...cursor, anchor: null } : null); return true; }
+        if (name === "j" || name === "down") { putCursor(moveCursor(lines, cursor, 1)); return true; }
+        if (name === "k" || name === "up") { putCursor(moveCursor(lines, cursor, -1)); return true; }
+        if (key.ctrl && name === "d") { putCursor(moveCursor(lines, cursor, half)); return true; }
+        if (key.ctrl && name === "u") { putCursor(moveCursor(lines, cursor, -half)); return true; }
+        if (name === "h" || name === "left" || name === "l" || name === "right") { putCursor(switchSide(lines, cursor)); return true; }
+        if (seq === "g" || seq === "G") { putCursor(edgeLine(lines, cursor, seq === "G")); return true; }
+        if (seq === "]" || seq === "[") {
+          const current = lines[cursor.index]?.hunk ?? 0;
+          const next = hunkStart(lines, Math.max(0, Math.min(hunkCount - 1, current + (seq === "]" ? 1 : -1))), cursor.side);
+          if (next !== null) putCursor(next);
+          return true;
+        }
+        if (seq === "v") { actions.setReviewCursor({ ...cursor, anchor: cursor.anchor === null ? cursor.index : null }); return true; }
+        if (seq === "V") { actions.setReviewCursor(selectHunk(lines, cursor)); return true; }
+        if (seq === "a") { noteLines("looks_good"); return true; }
+        if (seq === "c") { noteLines("comment"); return true; }
+        if (seq === "d") { noteLines("delete"); return true; }
+        if (seq === "y") {
+          const picked = selectionOf(lines, cursor);
+          if (picked === null) { actions.notify("nothing to copy"); return true; }
+          actions.notify(renderer.copyToClipboardOSC52(picked.text) ? `copied ${picked.indexes.length} line${picked.indexes.length === 1 ? "" : "s"}` : "clipboard unavailable");
+          actions.setReviewCursor({ ...cursor, anchor: null });
+          return true;
+        }
+        if (seq === "x") {
+          const picked = selectionOf(lines, cursor);
+          const ids = picked === null ? [] : review.threads
+            .filter((thread) => isDiffNote(thread) && thread.filePath === file.path && thread.line !== undefined && (thread.status === "open" || thread.status === "sent"))
+            .filter((thread) => (thread.side ?? "new") === picked.side)
+            .filter((thread) => { const range = placeDiffNote(lines, thread).range; return range !== null && range.from <= picked.to && range.to >= picked.from; })
+            .map((thread) => thread.id);
+          if (ids.length === 0) actions.notify("no notes on these lines");
+          else void actions.removeNotes(review.issueId, ids);
+          return true;
+        }
+        if (seq === "E" || seq === "R") {
+          const ids = (seq === "E" ? diffNotes.filter((thread) => thread.status === "open") : diffNotes).map((thread) => thread.id);
+          if (ids.length === 0) actions.notify(seq === "E" ? "nothing new to send" : "no notes to send");
+          else void actions.sendNotes(review.issueId, ids, seq === "R");
+          return true;
+        }
+        if (seq === "A") { actions.setReviewView({ showNotes: !review.showNotes }); return true; }
+        return false;
+      })();
+      if (handled) return;
+    }
     const stepHunk = (): void => {
       if (hunkCount === 0 || (review.hunkIndex !== null && review.hunkIndex + 1 >= hunkCount)) return;
       actions.setReviewHunk(review.hunkIndex === null ? 0 : review.hunkIndex + 1);
@@ -317,7 +431,13 @@ export const useReviewKeys = (compact: boolean): void => {
       case "2": case "p": actions.setReviewLayout("split"); break;
       // `c` notes the selected hunk's line; the compact modal takes it too (04-04 deferral).
       case "c": actions.openReviewComposer("comment"); break;
-      case "C": if (compact) actions.openReviewComposer("file"); break;
+      case "C": if (compact) actions.openReviewComposer("file"); else if (file !== null) actions.openDiffNoteComposer({ filePath: file.path ?? "", side: "new", anchor: fileNote(file.path ?? "", "comment", "").anchor }); break;
+      case "N": if (!compact) actions.openDiffNoteComposer({ filePath: CHANGE_PATH, side: "new", anchor: changeNote("comment", "").anchor }); break;
+      case "m": if (!compact && file?.path !== undefined) actions.toggleReviewViewed(file.path); break;
+      case "i": if (!compact && file !== null) {
+        const start = hunkStart(lines, review.hunkIndex ?? 0, "new");
+        if (start !== null) { actions.setReviewCursor(start); actions.setReviewHunk(lines[start.index]!.hunk); } else actions.notify("no lines to select");
+      } break;
       case "f": if (compact) { actions.closeDiffModal(); actions.setView("diff"); } break;
       case "R": if (!compact) actions.openReviewComposer("reply"); break;
       case "E": if (!compact) actions.openReviewComposer("edit"); break;

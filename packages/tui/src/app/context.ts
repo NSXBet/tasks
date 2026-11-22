@@ -4,6 +4,7 @@ import type { HunkDiffFile, HunkDiffThemeName } from "@tasks/review/opentui";
 import type { CreateThreadInput, ReviewThread } from "@tasks/review";
 import type { Board, FilterKind, ImageSize, TuiStore } from "../store.js";
 import type { ReviewSource } from "../review/source.js";
+import type { DiffNoteInput, ReviewCursor } from "../review/lines.js";
 import type { WatchEvent } from "@tasks/surface";
 import type { MainTab, TasksFilter } from "./review-filter.js";
 import type { InboxViewState } from "./inbox.js";
@@ -51,6 +52,8 @@ export interface ReviewComposerContext {
   readonly commentId: string | null;
   /** Set when the comment targets an evidence entry: placement `evidence:<id>`, line null. */
   readonly evidenceId: string | null;
+  /** A note on diff lines, a file or the whole change: the thread it creates (anchor, side) minus the body the composer types. */
+  readonly note?: Omit<DiffNoteInput, "body">;
 }
 
 export interface ComposerState {
@@ -119,6 +122,10 @@ export interface ReviewState {
   readonly selection: { readonly anchor: number } | null;
   /** Last `/` file-search query (prefills the next search). */
   readonly search: string;
+  /** The line cursor (`i`, a click or a drag): a line of the file's diff, its side, and the selection anchor; null in the hunk mode. */
+  readonly cursor: ReviewCursor | null;
+  /** Paths of the files marked viewed (`m`); kept for the session. */
+  readonly viewed: readonly string[];
 }
 
 /** The hunk being edited: its worktree file, new-side range, and the text it opened with. */
@@ -298,6 +305,12 @@ export interface AppActions {
   readonly toggleReviewContext: () => Promise<void>;
   /** Select the next changed file (wrapping) whose path contains the query, case-insensitive; toasts on no match. */
   readonly searchReviewFiles: (query: string) => void;
+  /** Set (or with null, leave) the line cursor mode of the diff review. */
+  readonly setReviewCursor: (cursor: ReviewCursor | null) => void;
+  /** Mark a file viewed, or unmark it. */
+  readonly toggleReviewViewed: (path: string) => void;
+  /** Open the composer for a note on diff lines, a file or the whole change (`c` / `C` / `N`): the thread is created with its anchor. */
+  readonly openDiffNoteComposer: (note: Omit<DiffNoteInput, "body">) => void;
   /** Start a hunk-range selection anchored at a hunk index, or clear it with null. */
   readonly setReviewSelection: (anchor: number | null) => void;
   /** Copy the selected hunks (else the selected hunk, else the file patch) through the injected clipboard writer. */

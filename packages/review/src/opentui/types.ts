@@ -1,5 +1,6 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
 import type { HunkDiffThemeName } from "./themes";
+import type { HunkDiffLineMouse, HunkDiffLineRange, HunkDiffLineRef } from "./lineSelect";
 
 /** @deprecated Use the canonical `unified` layout. */
 export type LegacyHunkDiffLayout = "stack";
@@ -56,6 +57,14 @@ export interface HunkDiffBodyProps {
   highlight?: boolean;
   selectedHunkIndex?: number;
   hunkGap?: number;
+  /** The line cursor: the row carrying this line on this side is painted as the cursor. */
+  lineCursor?: HunkDiffLineRef | null;
+  /** A line selection: every row carrying a line of the range on its side is painted selected. */
+  lineSelection?: HunkDiffLineRange | null;
+  /** Pointer events on the body (down / drag / up), resolved to the line under the pointer. */
+  onLineMouse?: (event: HunkDiffLineMouse) => void;
+  /** The body row (0-based) the cursor sits on, so a scroll container can keep it visible. */
+  onCursorRow?: (row: number | null) => void;
 }
 
 /** Public props for the reusable OpenTUI diff convenience component. */

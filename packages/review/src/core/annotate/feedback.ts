@@ -68,3 +68,97 @@ export const annotationFeedback = (name: string, entries: readonly FeedbackEntry
   if (entries.length === 0) return "No annotations.";
   return `# Annotations on ${name}\n\n${entries.map((entry, index) => `${feedbackEntry(index + 1, entry)}\n\n`).join("")}`;
 };
+
+/*
+ * Diff feedback: notes on a change as Plannotator's code-review export
+ * (plannotator-tui `crates/plannotator-tui-review/src/export.rs`, the
+ * browser's `exportReviewFeedback`):
+ *
+ *   # Code Review Feedback
+ *
+ *   **Diff:** <what is reviewed>
+ *
+ *   ## Global comments                 (notes on the whole change)
+ *   <body>
+ *
+ *   ## <file>                          (files sorted by path)
+ *   ### File Comment                   (file notes first)
+ *   <body>
+ *   ### Line 12 (new)  /  ### Lines 12-14 (old)
+ *   <body>
+ *   **Highlighted text:**              (first 40 lines of the quote)
+ *   ```...```
+ *
+ * Left out against Plannotator: its closing "treat the findings as
+ * unverified" suffix, which the tk delivery prompt replaces with the tk
+ * workflow (comments, fix, finish). `delete` notes quote their lines as
+ * **Remove this:**; a `looks_good` note says so in its body.
+ */
+
+export type DiffNoteScope = "line" | "file" | "change";
+
+export interface DiffFeedbackEntry {
+  readonly kind: AnnotationKind;
+  readonly scope: DiffNoteScope;
+  /** Repo-relative path; empty for a note on the whole change. */
+  readonly path: string;
+  readonly side: "old" | "new";
+  readonly line: number | null;
+  readonly endLine: number | null;
+  /** The annotated diff lines, joined with `\n`. */
+  readonly quote: string;
+  readonly body: string;
+}
+
+/** Lines of a note's code quoted as its highlighted text. */
+export const DIFF_HIGHLIGHT_MAX_LINES = 40;
+
+const escapeLine = (text: string): string => text.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+
+/** A fence longer than any backtick run inside the code (the browser's `codeFenceFor`). */
+const diffFence = (code: string): string => {
+  const longest = Math.max(0, ...code.split(/[^`]+/).map((run) => run.length));
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return `${fence}\n${code}\n${fence}`;
+};
+
+const diffBody = (entry: DiffFeedbackEntry): string => {
+  const body = entry.body.trim();
+  if (entry.kind === "looks_good") return body === "" ? ANNOTATION_DEFAULT_BODY.looks_good : body;
+  if (entry.kind === "delete") return body === "" ? ANNOTATION_DEFAULT_BODY.delete : body;
+  return body;
+};
+
+const diffLineNote = (entry: DiffFeedbackEntry): string[] => {
+  const line = entry.line ?? 1;
+  const last = entry.endLine ?? line;
+  const out = [`### ${last > line ? `Lines ${line}-${last}` : `Line ${line}`} (${entry.side})`];
+  const body = diffBody(entry);
+  if (body !== "") out.push(body);
+  if (entry.quote !== "") {
+    const lines = entry.quote.split("\n");
+    const shown = lines.slice(0, DIFF_HIGHLIGHT_MAX_LINES).join("\n");
+    out.push("", entry.kind === "delete" ? "**Remove this:**" : "**Highlighted text:**", diffFence(shown));
+    if (lines.length > DIFF_HIGHLIGHT_MAX_LINES) out.push(`_(${lines.length - DIFF_HIGHLIGHT_MAX_LINES} more lines not shown)_`);
+  }
+  return out;
+};
+
+/** The whole diff feedback, in the order Plannotator writes it. */
+export const diffFeedback = (diff: string, entries: readonly DiffFeedbackEntry[]): string => {
+  if (entries.length === 0) return "# Code Review\n\nNo feedback provided.";
+  const out = ["# Code Review Feedback", "", `**Diff:** ${escapeLine(diff)}`, ""];
+  const general = entries.filter((entry) => entry.scope === "change");
+  if (general.length > 0) {
+    out.push("## Global comments", "");
+    for (const entry of general) out.push(diffBody(entry), "");
+  }
+  const paths = [...new Set(entries.filter((entry) => entry.scope !== "change").map((entry) => entry.path))].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+  for (const path of paths) {
+    out.push(`## ${escapeLine(path)}`, "");
+    const here = entries.filter((entry) => entry.scope !== "change" && entry.path === path);
+    for (const entry of here.filter((item) => item.scope === "file")) out.push("### File Comment", diffBody(entry), "");
+    for (const entry of here.filter((item) => item.scope !== "file").sort((left, right) => (left.line ?? 0) - (right.line ?? 0))) out.push(...diffLineNote(entry), "");
+  }
+  return out.join("\n");
+};

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { annotationFeedback as pluginFeedback, formatPrompt, parseDeliveries, ReviewWake, type Delivery, type Host, type RunResult } from '../hooks/deliver';
-import { annotationFeedback as sharedFeedback, type FeedbackEntry } from '../../../packages/review/src/core/annotate/feedback';
+import { annotationFeedback as pluginFeedback, diffFeedback as pluginDiffFeedback, formatPrompt, parseDeliveries, ReviewWake, type Delivery, type Host, type RunResult } from '../hooks/deliver';
+import { annotationFeedback as sharedFeedback, diffFeedback as sharedDiffFeedback, type DiffFeedbackEntry, type FeedbackEntry } from '../../../packages/review/src/core/annotate/feedback';
 
 const P1 = { key: 'tasks-1a2b3c', path: '/w/tasks' };
 const P2 = { key: 'other-9f8e7d', path: '/w/other' };
@@ -193,6 +193,39 @@ describe('formatPrompt', () => {
       { kind: 'looks_good', quote: 'q', body: 'nice', lines: { line: 4, endLine: 4 } },
     ];
     expect(pluginFeedback('doc.md', entries)).toBe(sharedFeedback('doc.md', entries));
+  });
+
+  it('notes on diff lines, files and the whole change read as Plannotator\'s code-review feedback', () => {
+    const diff = (seq: number, file: string | null, line: number | null, annotation: NonNullable<Delivery['comment']>['annotation'], body: string): Delivery => ({
+      project: P1, seq, task: 'tasks-x1', kind: 'comment', at: '2026-11-21T00:00:00Z', actor: 'yuri',
+      comment: { id: `d${seq}`, file, line, location: null, body, annotation },
+    });
+    const text = formatPrompt([
+      comment(1),
+      diff(2, 'src/a.ts', 12, { kind: 'comment', quote: 'const t = req.headers.authorization;\nnext();', endLine: 13, side: 'new' }, 'Missing auth check here.'),
+      diff(3, 'src/a.ts', 7, { kind: 'delete', quote: 'legacy()', endLine: 7, side: 'old' }, ''),
+      diff(4, 'src/a.ts', null, { kind: 'comment', quote: '', endLine: null, side: 'new', scope: 'file' }, 'Split this file.'),
+      diff(5, 'tk:change', null, { kind: 'comment', quote: '', endLine: null, side: 'new', scope: 'change' }, 'Two PRs, please.'),
+    ], 's1', '/w/tasks');
+    expect(text).toContain('5 review comments sent to you:\n1) src/a.ts:1 — fix 1\n');
+    expect(text).toContain(
+      '# Code Review Feedback\n\n**Diff:** the changes of tasks-x1\n\n## Global comments\n\nTwo PRs, please.\n\n## src/a.ts\n\n### File Comment\nSplit this file.\n\n'
+      + "### Line 7 (old)\nI don't want this.\n\n**Remove this:**\n```\nlegacy()\n```\n\n"
+      + '### Lines 12-13 (new)\nMissing auth check here.\n\n**Highlighted text:**\n```\nconst t = req.headers.authorization;\nnext();\n```',
+    );
+    expect(text).not.toContain('# Annotations on');
+  });
+
+  it('the plugin diff feedback renderer is the shared one, byte for byte', () => {
+    const entries: DiffFeedbackEntry[] = [
+      { kind: 'comment', scope: 'line', path: 'b.ts', side: 'new', line: 2, endLine: 5, quote: 'a ``` b', body: 'x\ny' },
+      { kind: 'delete', scope: 'line', path: 'a.ts', side: 'old', line: 9, endLine: 9, quote: '', body: '' },
+      { kind: 'looks_good', scope: 'file', path: 'a.ts', side: 'new', line: null, endLine: null, quote: '', body: 'fine' },
+      { kind: 'comment', scope: 'change', path: 'tk:change', side: 'new', line: null, endLine: null, quote: '', body: 'all' },
+      { kind: 'comment', scope: 'line', path: 'c\n.ts', side: 'new', line: 1, endLine: 1, quote: Array.from({ length: 45 }, (_, i) => `l${i}`).join('\n'), body: 'long' },
+    ];
+    expect(pluginDiffFeedback('the changes of t', entries)).toBe(sharedDiffFeedback('the changes of t', entries));
+    expect(pluginDiffFeedback('x', [])).toBe(sharedDiffFeedback('x', []));
   });
 
   it('parseDeliveries keeps well-formed items and refuses other output', () => {
