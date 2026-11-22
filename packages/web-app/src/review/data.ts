@@ -46,6 +46,8 @@ export const useReviewWrite = (project: string): (<M extends RpcMethod>(method: 
 };
 
 export interface ReviewThreadApi {
+  /** The task these verbs act on (comment bodies resolve `evidence:ev-…` references against it). */
+  readonly scope?: { readonly project: string; readonly id: string };
   readonly create: (input: { readonly filePath?: string; readonly evidenceId?: string; readonly body: string; readonly line?: number; readonly side?: string; readonly endLine?: number }) => Promise<unknown>;
   readonly reply: (thread: string, body: string) => Promise<unknown>;
   readonly editComment: (thread: string, comment: string, body: string) => Promise<unknown>;
@@ -58,12 +60,13 @@ export const useThreadApi = (project: string, id: string): ReviewThreadApi => {
   const write = useReviewWrite(project);
   return useMemo(
     () => ({
+      scope: { project, id },
       create: (input) => write("review.thread.create", { id, ...input }),
       reply: (thread, body) => write("review.thread.reply", { id, thread, body }),
       editComment: (thread, comment, body) => write("review.thread.editComment", { id, thread, comment, body }),
       setStatus: (thread, status) => write("review.thread.setStatus", { id, thread, status }),
       send: () => write("review.send", { id }),
     }),
-    [write, id],
+    [write, project, id],
   );
 };

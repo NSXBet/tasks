@@ -2,7 +2,8 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ImageViewer } from "../src/review/image-viewer";
-import { useToast } from "../src/review/toast";
+import { useToasts } from "../src/store/toast";
+const lastToast = () => useToasts.getState().items.at(-1);
 import { stubRpc, withClient } from "./helpers";
 
 const images = [
@@ -27,13 +28,13 @@ const zoom = () => screen.getByTestId("viewer-zoom").textContent;
 const img = () => screen.getByRole("img") as HTMLImageElement;
 
 beforeEach(() => { Element.prototype.setPointerCapture = vi.fn(); });
-afterEach(() => { vi.unstubAllGlobals(); useToast.setState({ message: null }); });
+afterEach(() => { vi.unstubAllGlobals(); useToasts.setState({ items: [] }); });
 
 describe("ImageViewer", () => {
   it("shows name, mime · size · i/N, prev/next, 100%, fit, delete and close; the image is the blob URL", async () => {
     open();
     expect(screen.getByTestId("viewer-name")).toHaveTextContent("one.png");
-    expect(img()).toHaveAttribute("src", "/api/issue/tk-1/blob/ev-aaaaaa");
+    expect(img()).toHaveAttribute("src", "/api/issue/tk-1/blob/ev-aaaaaa?project=p-1");
     await waitFor(() => expect(screen.getByTestId("viewer-meta")).toHaveTextContent("image/png · 2.0 KB · 1/3"));
     expect(zoom()).toBe("100%");
     for (const name of ["previous image", "next image", "fit", "delete", "close"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
@@ -115,7 +116,7 @@ describe("ImageViewer", () => {
     expect(rpc.of("review.thread.create")[0]).toMatchObject({ project: "p-1", params: { id: "tk-1", evidenceId: "ev-bbbbbb", body: "too dark" } });
     // It is a review thread, never an issue comment.
     expect(rpc.of("issue.comment")).toHaveLength(0);
-    await waitFor(() => expect(useToast.getState().message).toBe("commented at evidence:ev-bbbbbb"));
+    await waitFor(() => expect(lastToast()?.text).toBe("commented at evidence:ev-bbbbbb"));
     expect(box).toHaveValue("");
   });
 
@@ -132,7 +133,7 @@ describe("ImageViewer", () => {
     expect(rpc.of("issue.detachBlob")[0]).toMatchObject({ project: "p-1", params: { id: "tk-1", ref: "ev-aaaaaa" } });
     await waitFor(() => expect(screen.getByTestId("viewer-name")).toHaveTextContent("two.png"));
     expect(screen.getByTestId("viewer-meta")).toHaveTextContent("1/2");
-    expect(useToast.getState().message).toBe("deleted one.png (comments preserved)");
+    expect(lastToast()?.text).toBe("deleted one.png (comments preserved)");
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -143,8 +144,8 @@ describe("ImageViewer", () => {
     withClient(<ImageViewer project="p" issueId="tk-1" images={[images[0]!]} startId="ev-aaaaaa" onClose={onClose} />);
     expect(screen.queryByRole("button", { name: "next image" })).toBeVisible; // single image: arrows hidden (visibility)
     await userEvent.click(screen.getByRole("button", { name: "delete" }));
-    await waitFor(() => expect(useToast.getState().message).toBe("busy"));
-    expect(useToast.getState().error).toBe(true);
+    await waitFor(() => expect(lastToast()?.text).toBe("busy"));
+    expect(lastToast()?.error).toBe(true);
     expect(onClose).not.toHaveBeenCalled();
     stubRpc({ "issue.show": () => ({ id: "tk-1", attachments: [] }), "issue.detachBlob": () => ({}), "review.get": () => ({}) });
     await userEvent.click(screen.getByRole("button", { name: "delete" }));

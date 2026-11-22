@@ -1,20 +1,17 @@
 /**
- * MOUNT POINTS for tasks-5ogj (the diff screens, being built in parallel).
- * The task view needs five things from them and builds none:
+ * Mount points between the task view and the review screens (`src/review/*`):
  *
- *  - {@link DiffTabMount}   the Diff tab's panel body (the diff mounted once per task, `embedded`);
+ *  - {@link DiffTabMount}   the Diff tab's panel body: the real embedded diff review, mounted once per task;
  *  - {@link diffHref}       the full diff page address `/p/<key>/tasks/<id>/diff[?file=]`;
  *  - {@link fileHref}       the file artifact view `/p/<key>/tasks/<id>/file?path=`;
  *  - {@link evidenceHref}   the evidence artifact view `/p/<key>/tasks/<id>/file?evidence=`;
- *  - `useArtifactViews`     openers for the diff modal and the image viewer.
- *
- * Until 5ogj lands, the openers fall back to plain navigation (a full-page
- * link, or the image blob in a new tab), so nothing here is a dead end.
- * 5ogj replaces {@link DiffTabMount}'s body and calls `useArtifactViews.setState`
- * with its modal/viewer openers; the task view code does not change.
+ *  - `useArtifactViews`     openers for the diff modal and the image viewer (rendered by `ArtifactOverlays`).
  */
+import { Component, type ErrorInfo, type ReactNode } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
-import { blobUrl } from "./format";
+import { DiffReview } from "@/review/diff-review";
+import { useDiffModalOpen, useOverlays } from "@/review/overlays";
 
 const base = (project: string, id: string): string => `/p/${encodeURIComponent(project)}/tasks/${encodeURIComponent(id)}`;
 
@@ -23,30 +20,58 @@ export const fileHref = (project: string, id: string, path: string): string => `
 export const evidenceHref = (project: string, id: string, evidence: string): string => `${base(project, id)}/file?evidence=${encodeURIComponent(evidence)}`;
 
 export interface ArtifactViews {
-  /** Open the diff modal on `file` (at `hunk` when given). */
+  /** Open the diff modal on `file` (at `hunk` when given; null: the first file needing review). */
   readonly openDiff: (project: string, id: string, file: string | null, hunk: number | null) => void;
   /** Open the image viewer on one evidence image (zoom, pan). */
   readonly openViewer: (project: string, id: string, evidence: string) => void;
 }
 
 export const useArtifactViews = create<ArtifactViews>(() => ({
-  openDiff: (project, id, file) => { location.assign(diffHref(project, id, file ?? undefined)); },
-  openViewer: (project, id, evidence) => { window.open(blobUrl(project, id, evidence), "_blank", "noopener"); },
+  openDiff: (project, id, file, hunk) => useOverlays.getState().openDiff(project, id, file, hunk),
+  openViewer: (project, id, evidence) => useOverlays.getState().openViewer(project, id, evidence),
 }));
 
 export interface DiffTabProps { readonly project: string; readonly id: string; readonly reviewable: boolean }
 
-/** The Diff tab's panel. Placeholder: tasks-5ogj mounts the embedded diff here. */
-export const DiffTabMount = ({ project, id, reviewable }: DiffTabProps) => (
-  <div data-mount="task-diff-tab" data-project={project} data-task={id} className="rounded-md border border-dashed border-border p-6 text-sm text-muted-foreground">
-    {reviewable ? (
-      <>
-        The embedded diff mounts here (tasks-5ogj). <a className="underline" href={diffHref(project, id)}>Open the full diff page</a>.
-      </>
-    ) : (
-      <span id="noDiff">
-        no changes to review yet on {id}. It needs a branch and a changeset base (<code>tk work {id}</code>)
-      </span>
-    )}
-  </div>
-);
+/** A render error inside the diff must not take the task view down (inventory 2.4 item 15). */
+class DiffBoundary extends Component<{ readonly children: ReactNode }, { readonly failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError(): { failed: boolean } { return { failed: true }; }
+  override componentDidCatch(error: Error, info: ErrorInfo): void { console.error("diff view failed", error, info.componentStack); }
+  override render(): ReactNode {
+    return this.state.failed ? <div id="noDiff" role="alert" className="p-6 text-sm text-muted-foreground">the diff view failed to load — reload the page</div> : this.props.children;
+  }
+}
+
+/**
+ * The Diff tab's panel: the embedded diff review, mounted once per task (the caller keys it by task and
+ * drops it on a tab switch) and kept across data refreshes. While the modal is open the tab holds no
+ * diff: one diff instance at a time.
+ */
+export const DiffTabMount = ({ project, id, reviewable }: DiffTabProps) => {
+  const navigate = useNavigate();
+  const modalOpen = useDiffModalOpen();
+  if (!reviewable) {
+    return (
+      <div data-mount="task-diff-tab" data-project={project} data-task={id} className="p-6 text-sm text-muted-foreground">
+        <span id="noDiff">
+          no changes to review yet on {id}. It needs a branch and a changeset base (<code>tk work {id}</code>)
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div data-mount="task-diff-tab" data-project={project} data-task={id} className="rounded-md border border-border">
+      {modalOpen ? null : (
+        <DiffBoundary>
+          <DiffReview
+            project={project}
+            issueId={id}
+            embedded
+            onOpenFile={(path) => void navigate({ to: "/p/$key/tasks/$id/file", params: { key: project, id }, search: { path } })}
+          />
+        </DiffBoundary>
+      )}
+    </div>
+  );
+};

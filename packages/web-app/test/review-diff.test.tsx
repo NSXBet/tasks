@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DiffModal } from "../src/review/diff-modal";
 import { DiffReview } from "../src/review/diff-review";
-import { useToast } from "../src/review/toast";
+import { useToasts } from "../src/store/toast";
+const lastToast = () => useToasts.getState().items.at(-1);
 import { payload, stubRpc, thread, threadList, withClient } from "./helpers";
 
 vi.mock("@pierre/diffs/react", () => import("./pierre-stub"));
@@ -14,7 +15,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   useRouter: () => undefined,
 }));
 
-afterEach(() => { vi.unstubAllGlobals(); useToast.setState({ message: null }); });
+afterEach(() => { vi.unstubAllGlobals(); useToasts.setState({ items: [] }); });
 
 const baseHandlers = (threads = [thread()] as ReturnType<typeof thread>[], pl = payload()) => ({
   "board.get": () => ({ actor: "yuri", issues: [] }),
@@ -206,7 +207,7 @@ describe("DiffReview (full page)", () => {
     expect(screen.getByText(/editing a\.txt ●/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "save" })).toBeEnabled();
     await userEvent.click(screen.getByRole("button", { name: /src\/b\.ts/ }));
-    expect(useToast.getState().message).toBe("unsaved edits — save or discard first");
+    expect(lastToast()?.text).toBe("unsaved edits — save or discard first");
     expect(screen.getByTestId("file-diff")).toHaveAttribute("data-file", "a.txt");
 
     // A live frame lands while dirty: refetched, but the page keeps showing what the editor was built on.

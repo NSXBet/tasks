@@ -10,7 +10,7 @@ import { useActor, useReviewPayload, useThreadApi, useThreadList } from "./data"
 import { evidenceThreadsOf, messageOf, threadCounts } from "./format";
 import { DraftCard, ReviewHeader, SentPanel, ThreadCard, useSendToAgent } from "./threads";
 
-export const blobUrl = (issueId: string, ref: string): string => `/api/issue/${encodeURIComponent(issueId)}/blob/${encodeURIComponent(ref)}`;
+import { blobUrl } from "@/features/task/format";
 
 export const EvidenceView = ({ project, issueId, evidenceId }: { readonly project: string; readonly issueId: string; readonly evidenceId: string }) => {
   const actor = useActor(project);
@@ -53,7 +53,7 @@ export const EvidenceView = ({ project, issueId, evidenceId }: { readonly projec
           {item.mime.startsWith("image/") ? (
             <img
               className="max-h-[75vh] max-w-full cursor-pointer rounded-md border border-border"
-              src={blobUrl(issueId, item.id)}
+              src={blobUrl(project, issueId, item.id)}
               alt={item.name}
               title="click to comment on the evidence"
               onClick={() => document.getElementById(composer)?.focus()}

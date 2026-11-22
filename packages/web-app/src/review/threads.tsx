@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { type ReviewThreadApi } from "./data";
+import { CommentBody } from "./comment-body";
 import { age, displayBody, messageOf, threadStatus } from "./format";
 import { toast } from "@/store/toast";
 import type { Draft, ReviewCard, ReviewStatus, ReviewThread, ReviewThreadList } from "./types";
@@ -140,7 +141,7 @@ export const ThreadCard = ({ thread, actor, api }: { thread: ReviewThread; actor
               </span>
             ) : (
               <span onDoubleClick={() => startEdit(c.id, c.body)} className="whitespace-pre-wrap">
-                {displayBody(c.body)}
+                <CommentBody body={displayBody(c.body)} scope={api.scope} />
                 {c.editedAt !== undefined ? <span className="text-xs text-muted-foreground"> · edited</span> : null}
                 {c.author === actor ? <button className="ml-2 text-xs text-muted-foreground hover:text-foreground" onClick={() => startEdit(c.id, c.body)}>edit</button> : null}
               </span>

@@ -2,7 +2,8 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ReviewHeader, DraftCard, SentPanel, ThreadCard, useSendToAgent } from "../src/review/threads";
-import { useToast } from "../src/review/toast";
+import { useToasts } from "../src/store/toast";
+const lastToast = () => useToasts.getState().items.at(-1);
 import type { ReviewThreadApi } from "../src/review/data";
 import { thread, threadList } from "./helpers";
 
@@ -95,8 +96,8 @@ describe("ThreadCard", () => {
     const api = makeApi({ setStatus: vi.fn(async () => { throw new Error("boom"); }) });
     render(<ThreadCard thread={thread() as never} actor="yuri" api={api} />);
     await userEvent.click(screen.getByRole("button", { name: "✓ done" }));
-    await waitFor(() => expect(useToast.getState().message).toBe("boom"));
-    expect(useToast.getState().error).toBe(true);
+    await waitFor(() => expect(lastToast()?.text).toBe("boom"));
+    expect(lastToast()?.error).toBe(true);
     expect(screen.getByTestId("thread-card")).toBeInTheDocument();
   });
 });
@@ -154,7 +155,7 @@ describe("DraftCard", () => {
     render(<DraftCard draft={{ filePath: "a.txt", line: 1, side: "new" }} actor="y" api={api} cancel={cancel} />);
     await userEvent.type(screen.getByRole("textbox"), "x");
     await userEvent.click(screen.getByRole("button", { name: "Comment" }));
-    await waitFor(() => expect(useToast.getState().message).toBe("nope"));
+    await waitFor(() => expect(lastToast()?.text).toBe("nope"));
     expect(cancel).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox")).toHaveValue("x");
   });
@@ -191,9 +192,9 @@ describe("ReviewHeader and the send batch", () => {
 
     send.mockImplementation(async () => ({ sent: [], counts: {} }));
     await act(async () => { await result.current.send(); });
-    expect(useToast.getState().message).toBe("nothing open to send");
+    expect(lastToast()?.text).toBe("nothing open to send");
     send.mockImplementation(async () => { throw new Error("down"); });
     await act(async () => { await result.current.send(); });
-    expect(useToast.getState().message).toBe("send failed: down");
+    expect(lastToast()?.text).toBe("send failed: down");
   });
 });

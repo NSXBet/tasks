@@ -1,7 +1,11 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { payload, threadList } from "./helpers";
 import { KEY, board, fakeRpc, issue, mount, reviewable, taskview } from "./task-helpers";
+
+vi.mock("@pierre/diffs/react", () => import("./pierre-stub"));
+vi.mock("@pierre/diffs/edit", () => ({ Editor: class {} }));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -37,11 +41,11 @@ describe("main tabs", () => {
     expect(screen.getByRole("tab", { name: /EVIDENCE · 0/ })).toHaveTextContent("⚠");
   });
 
-  it("the Diff tab leaves a named mount point for the diff (tasks-5ogj) with a link to the full page", async () => {
-    standard();
+  it("the Diff tab mounts the embedded diff review at its named mount point", async () => {
+    standard({}, { "review.get": () => payload(), "review.thread.list": () => threadList([]) });
     await mount(`/p/${KEY}/tasks/t-1?tab=diff`);
     const mountPoint = await waitFor(() => { const el = document.querySelector("[data-mount=task-diff-tab]"); expect(el).not.toBeNull(); return el!; });
-    expect(within(mountPoint as HTMLElement).getByRole("link", { name: "Open the full diff page" })).toHaveAttribute("href", `/p/${KEY}/tasks/t-1/diff`);
+    expect(await within(mountPoint as HTMLElement).findByTestId("file-diff")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /DIFF/ })).toHaveAttribute("aria-selected", "true");
   });
 

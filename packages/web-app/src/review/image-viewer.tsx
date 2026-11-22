@@ -14,7 +14,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { rpc } from "@/lib/rpc";
 import { useRpcQuery } from "@/lib/queries";
-import { blobUrl } from "./evidence-view";
+import { blobUrl } from "@/features/task/format";
 import { invalidateReview } from "./data";
 import { fmtSize, inEditable, messageOf } from "./format";
 import { toast } from "@/store/toast";
@@ -175,7 +175,7 @@ export const ImageViewer = ({ project, issueId, images, startId, onClose }: {
             onDoubleClick={reset}
           >
             <img
-              src={blobUrl(issueId, current.id)}
+              src={blobUrl(project, issueId, current.id)}
               alt={current.name}
               draggable={false}
               className="max-h-full max-w-[94vw] select-none rounded-md shadow-2xl"

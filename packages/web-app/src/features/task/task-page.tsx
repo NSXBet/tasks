@@ -2,7 +2,7 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import type { BoardIssue as Issue } from "@/lib/rpc";
 import { nextToReview, stepTask } from "@tasks/domain/review-record";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Button } from "@/components/ui/button";
 import { TabsContent } from "@/components/ui/tabs";
 import { rpc } from "@/lib/rpc";
@@ -23,6 +23,7 @@ import { MAIN_TABS, mainTabOf, tabSearch } from "./search";
 import { TasksColumn } from "./tasks-column";
 import { modeFor, useTaskUi } from "./ui-store";
 import { VerdictRow } from "./verdict";
+import { ArtifactOverlays, useDiffModalOpen } from "@/review/overlays";
 
 const FROM = "/p/$key/tasks/$id" as const;
 
@@ -119,6 +120,11 @@ export const TaskPage = () => {
     if (done && next !== null) goTask({ project: next.project, id: next.taskId });
   };
 
+  // While the diff modal is open the task view does not re-render (inventory 2.3 item 3): the last tree stays.
+  const modalOpen = useDiffModalOpen();
+  const lastTree = useRef<ReactElement | null>(null);
+  if (modalOpen && lastTree.current !== null) return lastTree.current;
+
   if (board.isError) {
     return (
       <div className="p-6 text-sm" role="alert">
@@ -136,7 +142,7 @@ export const TaskPage = () => {
   const next = issue.status === "approved" ? null : nextToReview(verdictRows(model, shown), qualify(shown));
   const panelTab = tab;
 
-  return (
+  const tree = (
     <div
       data-testid="task-view"
       data-task={id}
@@ -155,7 +161,10 @@ export const TaskPage = () => {
         <Doors project={project} issue={issue} origin={window.location.origin} />
       </div>
       <Rail project={project} issue={issue} view={view} error={viewError} canReview={canReview} />
+      <ArtifactOverlays />
     </div>
   );
+  lastTree.current = tree;
+  return tree;
 };
 

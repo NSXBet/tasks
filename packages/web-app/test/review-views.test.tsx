@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EvidenceView } from "../src/review/evidence-view";
 import { FileView } from "../src/review/file-view";
-import { useToast } from "../src/review/toast";
+import { useToasts } from "../src/store/toast";
+const lastToast = () => useToasts.getState().items.at(-1);
 import { payload, stubRpc, thread, threadList, withClient } from "./helpers";
 
 vi.mock("@pierre/diffs/react", () => import("./pierre-stub"));
@@ -13,7 +14,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   Link: ({ children, to }: { children: React.ReactNode; to: string }) => <a href={to}>{children}</a>,
 }));
 
-afterEach(() => { vi.unstubAllGlobals(); useToast.setState({ message: null }); });
+afterEach(() => { vi.unstubAllGlobals(); useToasts.setState({ items: [] }); });
 
 const handlers = (over: Record<string, (p: Record<string, unknown>) => unknown> = {}) => ({
   "board.get": () => ({ actor: "yuri", issues: [] }),
@@ -134,7 +135,7 @@ describe("evidence view", () => {
     const rpc = stubRpc(handlers({ "review.thread.list": () => threadList([thread({ id: "e1", filePath: "evidence:ev-aaaaaa", evidenceId: "ev-aaaaaa", line: undefined }), thread({ id: "x", filePath: "a.txt" })]) }));
     withClient(<EvidenceView project="p-1" issueId="tk-1" evidenceId="ev-aaaaaa" />);
     const img = await screen.findByRole("img", { name: "one.png" });
-    expect(img).toHaveAttribute("src", "/api/issue/tk-1/blob/ev-aaaaaa");
+    expect(img).toHaveAttribute("src", "/api/issue/tk-1/blob/ev-aaaaaa?project=p-1");
     expect(screen.getByText("evidence:ev-aaaaaa · one.png · image/png")).toBeInTheDocument();
     expect(screen.getByTestId("file-mode")).toHaveTextContent("EVIDENCE");
     await waitFor(() => expect(screen.getAllByTestId("thread-card")).toHaveLength(1));
