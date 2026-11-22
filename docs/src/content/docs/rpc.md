@@ -278,7 +278,11 @@ Verbs marked **fan-out** also accept `workspaces?: string[]` (registry keys); se
 | `views.duplicates` | fan-out; `{ minSimilarity? }` |
 | `views.lint` | fan-out; `{ ids?, type?, status? }` |
 | `workspaces.list` | — (no root needed) → `{ workspaces: [{ key, path, lastSeen }] }` — the machine-level [workspace registry](/architecture/#workspace-registry), most recently seen first. Named `workspaces.*` because `inbox.*` is taken by agent-run inbox entries |
-| `agent.deliveries` | fan-out; `{ session }` → `{ session, cursor, items: [{ seq, task, kind: comment|approved|rejected|note, at, actor, comment? }] }` — review deliveries for the agent session that finished a task (see [Agent deliveries](#agent-deliveries)) |
+| `message.send` | `{ id, body, session?, attachments? }` → `TaskMessage` `{ task, thread, from, author, session, at, body, attachments: [{ path, evidence? }], questions, replies, state, unanswered }` — an agent's message on a task (see [Task messages](#task-messages)); `:::question` blocks in `body` become `questions`; each attachment path is stored as evidence. Added in `verbs: 16`, as are all `message.*` verbs |
+| `message.list` | `{ id }` → `{ messages, counts: { total, open, answered, openQuestions } }` — the task's messages, oldest first |
+| `message.answer` | `{ id, thread, answers?, note? }` → `TaskMessage` — one reply: `answers` maps a question key to picks (`string[]`: label, 1-based number or unique prefix, normalized to labels) or text (`string`; on a choice question it is "Other"); at least one answer or a note. An unknown key or choice, several picks on a single question, or picks on a text question fail `validation`; an unknown thread `not_found` |
+| `message.inbox` | fan-out; `{ all? }` → open agent messages that still ask something (`all`: plain open messages too), newest first: each a `TaskMessage` plus `id` (the task id), `title`, `status`, `updatedAt`; closed tasks are left out. `mergeFanoutLists` qualifies rows as `<key>:<id>` |
+| `agent.deliveries` | fan-out; `{ session }` → `{ session, cursor, items: [{ seq, task, kind: comment|approved|rejected|note|answer, at, actor, comment?, answer? }] }` — deliveries for an agent session: review on the tasks it finished, answers to the messages it sent (see [Agent deliveries](#agent-deliveries)). `answer` added in `verbs: 16` |
 | `agent.ack` | `{ session, seq }` → `{ session, cursor }` — marks that workspace's deliveries up to `seq` delivered; the cursor never moves back |
 | `runtime.list` | — |
 | `runtime.activity` | `{ limit? }` |
@@ -291,7 +295,7 @@ Verbs marked **fan-out** also accept `workspaces?: string[]` (registry keys); se
 
 ### Cross-workspace fan-out
 
-The read verbs marked **fan-out** (`board.get`, `issue.list|ready|blocked|search|query|stale|orphans`, `views.*`, `agent.deliveries`) answer for every registered workspace when a daemon request carries no `root` (over MCP: no `transport.bind` root and no `root` argument). With a `root` they behave exactly as before and return the verb's bare value. Write verbs and id-addressed reads (`issue.show`, `issue.children`, `issue.epic`, …) are not fanned out: without `root` they still fail `root_invalid`. The in-process web dispatcher always injects a root, so it never fans out.
+The read verbs marked **fan-out** (`board.get`, `issue.list|ready|blocked|search|query|stale|orphans`, `views.*`, `agent.deliveries`, `message.inbox`) answer for every registered workspace when a daemon request carries no `root` (over MCP: no `transport.bind` root and no `root` argument). With a `root` they behave exactly as before and return the verb's bare value. Write verbs and id-addressed reads (`issue.show`, `issue.children`, `issue.epic`, …) are not fanned out: without `root` they still fail `root_invalid`. The in-process web dispatcher always injects a root, so it never fans out.
 
 ```jsonc
 // request: no root
@@ -316,8 +320,17 @@ The actor identity for mutations comes from the workspace (the daemon's store ac
 
 - Ownership comes from the event log: a task belongs to the session named in its latest finish line (`task.status` to `ready-to-review` carrying `data.session`, written by `tk finish --session`) until another session finishes it.
 - Delivered kinds, for tasks the session owns at the time of the event: `comment` (a review comment moved to `sent`; `comment: { id, file, line, location, body }`), `approved`, `rejected` (a `task.status` to that verdict), and `note` (a plain task comment whose text starts with `@agent`, the marker `tk comment <id> --to-agent` / `issue.comment` with `toAgent` adds; delivered with the marker stripped and `comment.file`/`line` null; added in `verbs: 15`).
+- `answer` (added in `verbs: 16`): the person's reply to a [task message](#task-messages), delivered to the session the message recorded (`message.send`'s `session`), whoever finished the task; a message sent without a session goes to the task's owner. `answer: { thread, comment, message, questions: [{ key, kind, prompt, choices?, recommended?, answer: string[] | string | null }], note }` (`null`: unanswered); `actor` is the person who answered.
 - The cursor is the subscriber `agent:<session>` in that workspace's `.tasks/cursors.json`. `agent.deliveries` is a read: it lists items with `seq` past the cursor (oldest first) until `agent.ack` moves the cursor to the last delivered `seq`.
 - Rootless on the daemon it fans out over every registered workspace like the other fan-out reads; `tk deliveries --session <sid> [--wait <sec>] --json` flattens the envelope to `{ session, items: [{ project: { key, path }, …item }], skipped }` (one workspace registered under two spellings is read once; the CLI passes the `workspaces` filter so registry entries whose `.tasks/` is gone, or that sit under the OS temp dir unless `TK_STATE_DIR` is set, are not opened on every poll) and `tk deliveries ack --session <sid> --root <path> --seq N` acks one project.
+
+### Task messages
+
+`message.send|list|answer|inbox` (verbs 16) carry Plannotator's Inbox loop on a task (plan D5, D12): an agent sends the person a message, optionally with questions; the person answers in one reply; the answer goes back to the asking session through `agent.deliveries`. Logic: `packages/surface/src/operations/task-messages.ts`.
+
+- Storage: a message is a review thread with `kind: "message"` in the task's `metadata.reviewThreads`; its root comment is the markdown body, each reply a comment rendering the answer, so `tk show` lists both. Old threads and readers are unaffected (`filePath` is `(message)`; `comments.list`, `review.thread.list` and comment counts skip message threads).
+- Questions are `:::question` (one choice), `:::question-multi` (any number) and `:::question-text` (free text; also a block with no choices) blocks: the first line is the prompt, other lines context, `- [ ] label — why` (or ` - `) choices (`- [x]` settled), and `Recommended:`, `Stopped:`, `Holds up:` lines (a negative `Stopped: none` is dropped). Keys are `q1`, `q2`, … in order. Blocks inside code fences are ignored. Each question: `{ key, kind: single|multi|text, prompt, context?, choices?: [{ label, description?, settled? }], recommended?, stopped?, holdsUp? }`.
+- State: `open` until a reply, then `answered` (`unanswered` lists the keys no reply covered); a thread resolved or dismissed without a reply is `closed`.
 
 ### Resource leases
 

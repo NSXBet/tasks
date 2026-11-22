@@ -1036,9 +1036,10 @@ WORKING WITH ISSUES
   watch [--kinds k1,k2] [--ids id1,id2] [--label l] [--interval ms] [--after seq]
                           Frame mode (no --until/--drain/--follow): NDJSON ready/event frames
   deliveries --session <sid> [--wait <sec>] [--json]
-                          Review deliveries for an agent session across every registered
-                          project (comments sent to the agent, approve, reject on tasks
-                          that session finished), via the daemon; --wait long-polls
+                          Deliveries for an agent session across every registered project
+                          (comments sent to the agent, notes, approve, reject on tasks that
+                          session finished; answers to the messages it sent), via the daemon;
+                          --wait long-polls
   deliveries ack --session <sid> --root <path> --seq N
                           Mark them delivered up to seq in that project (never re-listed)
   plugin install claude [--source <path|owner/repo>] [--yes]

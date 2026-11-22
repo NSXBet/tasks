@@ -630,6 +630,40 @@ Reviewer line/file comments and their resolve state are written straight to the 
 sync step. Comments imported earlier by the removed Hunk sync command are carried into review threads
 automatically the first time the task's review is read.
 
+### Task messages
+
+An agent asks the person a decision on a task instead of guessing or asking in chat, then ends its turn; the person answers when they can, and the answer comes back to that agent session (with the [Claude Code plugin](/integrations/#claude-code-plugin-review-wake), as its next prompt). This is Plannotator's Inbox loop, attached to tasks.
+
+```bash
+# agent: one :::question block per decision (body as args, --body, or stdin)
+tk ask tk-abc --session "$CLAUDE_CODE_SESSION_ID" <<'EOF'
+:::question
+Which queue should failed webhook deliveries retry on?
+
+Retries share the jobs queue, so one slow endpoint delays every job.
+
+Stopped: the retry worker cannot start until this is settled
+
+- [ ] The existing jobs queue - no new infrastructure
+- [ ] A dedicated retries queue - isolates slow retries
+
+Recommended: A dedicated retries queue
+:::
+EOF
+tk say tk-abc --session "$CLAUDE_CODE_SESSION_ID" "The migration is done; numbers are in evidence:ev-1"
+
+# person
+tk messages                  # open questions in this project (--all: plain messages too)
+tk messages -A               # across every registered project, rows as <key>:<id>
+tk messages tk-abc           # one task's messages with state (open / answered / closed)
+tk answer tk-abc m-mwr6yj9z-kqc1bi --pick q1=2 --note "go ahead"
+```
+
+- `:::question` picks one choice, `:::question-multi` any number, `:::question-text` takes free text. Choices are `- [ ] label — why`; `Recommended: <label>`, `Stopped: <why>` (you cannot go on) and `Holds up: <work>` are optional lines. `--attach <file>` (repeatable) stores files as evidence on the task. `tk ask` refuses a body with no question block; `tk say` sends plain text.
+- The session is `--session`, else `TK_SESSION`, else `CLAUDE_CODE_SESSION_ID`; `tk ask`/`tk say` refuse to send without one, since the answer is routed to it.
+- `tk answer <id> <thread>`: `--pick <key>=<choice>` (repeatable; a choice is its label, its number or a unique prefix; several on a multi question), `--text <key>=<text>` (free text, or "Other" on a choice question), `--note <text>`; with one question the `<key>=` may be left out. One reply answers any number of the questions; unanswered ones are listed as such to the agent.
+- Storage, verbs (`message.send|list|answer|inbox`) and the delivery: [RPC API → Task messages](/rpc/#task-messages).
+
 ### Waiting for review
 
 Every committed `tk` write (CLI, TUI, web, daemon, agent extension) appends one line per change to
