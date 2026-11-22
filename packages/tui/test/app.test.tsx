@@ -414,7 +414,7 @@ describe("tui app", () => {
     try {
       await waitForFramePredicate(setup, (value) => value.includes("with blobs"));
       await setup.mockInput.pressKey("\r");
-      // Canonical web detail has a single attachments row (app.html attrow):
+      // Canonical web detail has a single attachments row (the old page's attachments row):
       // path chips + inline image blobs. No separate "evidences" heading.
       const frame = await waitForFramePredicate(setup, (value) => value.includes("attachments"));
       expect(frame).toContain("docs/log.txt");

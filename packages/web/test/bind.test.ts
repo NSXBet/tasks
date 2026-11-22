@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "@tasks/rpc";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { networkInterfaces, tmpdir } from "node:os";
@@ -72,7 +73,7 @@ describe("default bind: 127.0.0.1 only", () => {
     const server = await start({ root, port: 0 });
     // The exploit: dial the LAN address, claim to be localhost. There is no listener to answer.
     expect(await send(lan!, server.port, `localhost:${server.port}`)).toEqual({ refused: "ECONNREFUSED" });
-    expect(await send(lan!, server.port, `localhost:${server.port}`, "POST", "/api/issue", JSON.stringify({ title: "from the LAN" }))).toEqual({ refused: "ECONNREFUSED" });
+    expect(await send(lan!, server.port, `localhost:${server.port}`, "POST", "/api/rpc", JSON.stringify({ v: PROTOCOL_VERSION, method: "issue.create", params: { title: "from the LAN" } }))).toEqual({ refused: "ECONNREFUSED" });
     expect(await send(lan!, server.port, `${lan}:${server.port}`)).toEqual({ refused: "ECONNREFUSED" });
   });
 
@@ -98,7 +99,7 @@ describe.skipIf(lan === undefined)("--host: opt-in LAN access", () => {
     const row = (await readRuntimeRegistry(join(root, ".tasks"))).find((entry) => entry.kind === "web");
     expect(row).toMatchObject({ host: lan!, url: `http://${lan}:${server.port}` });
     // A state change from that origin passes the same-origin rules.
-    const created = await send(lan!, server.port, `${lan}:${server.port}`, "POST", "/api/issue", JSON.stringify({ title: "via --host" }));
+    const created = await send(lan!, server.port, `${lan}:${server.port}`, "POST", "/api/rpc", JSON.stringify({ v: PROTOCOL_VERSION, method: "issue.create", params: { title: "via --host" } }));
     expect(created).toMatchObject({ status: 200 });
   });
 
@@ -156,7 +157,7 @@ describe("hostAllowlist", () => {
     expect(refused?.status).toBe(403);
     expect(((await refused!.json()) as { error: { message: string } }).error.message).toContain("open it as http://192.168.1.20:4321");
     const post = (headers: Record<string, string>): Response | null =>
-      guardRequest(new Request("http://x/api/issue", { method: "POST", body: "{}", headers: { host: "192.168.1.20:4321", ...headers } }), port, allow);
+      guardRequest(new Request("http://x/api/rpc", { method: "POST", body: "{}", headers: { host: "192.168.1.20:4321", ...headers } }), port, allow);
     expect(post({ "content-type": "application/json", origin: "http://192.168.1.20:4321", "sec-fetch-site": "same-origin" })).toBeNull();
     expect(post({ "content-type": "application/json", origin: "http://evil.example" })?.status).toBe(403);
     expect(post({ "content-type": "text/plain" })?.status).toBe(403);

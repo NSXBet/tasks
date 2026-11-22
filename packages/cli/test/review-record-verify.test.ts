@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -132,13 +132,6 @@ describe("Phase 7 review record — spec verify 1, 6, 7", () => {
       expect(output, args.join(" ")).toContain(`http://127.0.0.1:5999/tasks/<id>?ws=${repo}`);
       expect(output, args.join(" ")).toContain("tk review <id>");
     }
-  });
-
-  it("item 7 (Doors, web): the served shell carries doors on board cards, list rows and the task modal", () => {
-    const html = readFileSync(join(import.meta.dir, "../../web/src/app.html"), "utf8");
-    expect(html).toContain("${esc(doorsFor(issue).tui)}");
-    expect(html).toMatch(/class="ldoors mono"[^>]*>\$\{esc\(doorsFor\(i\)\.tui\)\}/);
-    expect(html).toMatch(/id="mDoors".*\$\{esc\(d\.tui\)\}.*\$\{esc\(d\.web\)\}/);
   });
 
   it("comments row (D-03): open counts open threads, dismissed settles, all settled reads All resolved", () => {

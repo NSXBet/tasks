@@ -95,7 +95,7 @@ Deeper: [Task worktrees](#task-worktrees) · [Finishing a task](#finishing-a-tas
 | `@tasks/review` | tk's review component (vendored from Hunk): diff model, comment lifecycle, task-view model, OpenTUI view |
 | `@tasks/cli` | `tk` CLI executable |
 | `@tasks/tui` | OpenTUI-based terminal UI: list, kanban board, dependency graph, insights, task / artifact / diff review views |
-| `@tasks/web` | `tk web` local web UI: Bun HTTP server, JSON API, `/ws` live channel, the legacy page (under `/legacy/`) and the review island on `@pierre/diffs` |
+| `@tasks/web` | `tk web` local web UI: Bun HTTP server, `/api/rpc`, `/ws` live channel, serving of the built `@tasks/web-app` |
 | `@tasks/web-app` | the new web app (Vite + React + TanStack + Tailwind/shadcn), served by `tk web` at `/` |
 | `@tasks/terminal-image` | Inline terminal image painting (kitty graphics / half blocks) for evidence |
 | `@tasks/lua` | Hand-written Luau tk RPC client |
@@ -296,7 +296,7 @@ done, tasks to review → [tk review tk-abc tk-def](http://localhost:21579/tasks
   session re-finished. Re-finishing a task moves it to the end.
 - **The link** is `reviewLink` from `@tasks/domain`: one id → that task's web door
   (`/tasks/<id>`), several → the first task's view with the list as its review filter
-  (`/tasks/<first>?review=a,b,c`). It carries `ws=` like every web link. Opening it redirects to the new app's task view (`/p/<key>/tasks/<first>?review=…`); the old page under `/legacy/` still serves the same links. `tk web` is assumed
+  (`/tasks/<first>?review=a,b,c`). It carries `ws=` like every web link. Opening it redirects to the new app's task view (`/p/<key>/tasks/<first>?review=…`); old `/legacy/…` addresses redirect the same way. `tk web` is assumed
   running — the link is always printed, there is no plain-command fallback.
 - **Across projects.** When the session's tasks span more than one project (found through the running
   daemon, which reads every registered workspace; without a daemon only the current project is
@@ -334,7 +334,7 @@ block `tk onboard install` writes (`packages/cli/templates/agents/tk-section.md`
 `tk web` has no login, so it listens on `127.0.0.1` only: the UI and its API are reachable from this machine and nowhere else. Open it as `http://localhost:21579` (or `http://127.0.0.1:21579`; `http://[::1]:21579` is not served).
 
 ```bash
-tk web                         # http://localhost:21579 (new app at /, the old page at /legacy/), this machine only
+tk web                         # http://localhost:21579 (the app at /; `/legacy/…` redirects), this machine only
 tk web --port 8080             # another port (TK_WEB_PORT, config webPort)
 tk web --host 192.168.1.20     # serve one LAN address instead (TK_WEB_HOST, config webHost)
 tk web --host 0.0.0.0          # serve every interface
@@ -346,7 +346,7 @@ tk web --host 0.0.0.0          # serve every interface
 
 `tk web` is one shared server that serves one workspace at a time, so every web link tk prints — the review doors, the stat card (`tk finish`, `tk changes`, `tk show`, the agent extension's cards), the TUI doors line and the web task modal's own `web` door — names the workspace it was printed in: `?ws=<absolute workspace root>` (percent-encoded except `/`; built by `webLink` in `@tasks/domain`, `WORKSPACE_PARAM = "ws"`). It composes with other query parameters (`/tasks/<id>/diff?file=a.ts&ws=…`). The one exception is the PR body `tk pr create` writes: it goes to the remote, so its stat card link is left bare rather than leak a local path.
 
-Opening such a link makes tk web serve that workspace before the page loads, then shows the requested view — the same repoint as `tk web` or the workspace picker (`POST /api/open`: known-workspaces list, runtime registry row, watchers), and, as always, every open tk web tab follows the switch. The server answers with a `303` to the same URL without `ws` — `/` goes to the new app's `/p/<key>` (the project key is the registry's `<folder>-<6hex>`), task links and `/review` to the new app's `/p/<key>/tasks/<id>[/diff|/file]` and `/p/<key>/review`, `/list|board|graph|insights` to `/p/<key>/list|board|graph|insights`, every other page to the same path under `/legacy/` — so a reload never switches again. Because any web page can make a browser request localhost, the switch is guarded:
+Opening such a link makes tk web serve that workspace before the page loads, then shows the requested view — the same repoint as `tk web` or the workspace picker (`POST /api/open`: known-workspaces list, runtime registry row, watchers). The server answers with a `303` to the same URL without `ws` — `/` goes to the new app's `/p/<key>` (the project key is the registry's `<folder>-<6hex>`), task links and `/review` to the new app's `/p/<key>/tasks/<id>[/diff|/file]` and `/p/<key>/review`, `/list|board|graph|insights` to `/p/<key>/list|board|graph|insights`, and `/legacy/<x>` to `/<x>` first — so a reload never switches again. Because any web page can make a browser request localhost, the switch is guarded:
 
 - The path must be a real tasks workspace — the check `POST /api/open` applies (a `.tasks` folder at or above it; a subdirectory resolves to its workspace). Anything else gets a `400` page, *Not a tasks workspace*, naming the path and the workspace still served; nothing switches.
 - The switch only happens on a navigation the user started: the browser's `Sec-Fetch-Site` header is `none` (address bar, bookmark, a link opened from the terminal or another app) or `same-origin` (tk web itself). A link followed from another site — or from a browser that does not send the header — gets a confirmation page (*Switch tk web to another workspace?*, never framed) and nothing changes until **Switch workspace** is clicked; **Stay on …** opens the view on the current workspace.
@@ -505,14 +505,14 @@ and the top bar drops the workspace path and the button labels so a half-screen 
 
 Every web comment lands on the same task record as the TUI's: `tk comments <id>` and `tk show <id>` REVIEW.
 
-**Live web board.** The web page does not poll: it listens on the server's `GET /events` stream, which carries
-one `task` frame per line appended to the served workspace's event log, whoever wrote it (a terminal `tk`,
+**Live web board.** The web page does not poll: it listens on the server's `/ws` socket, which carries
+one task frame per line appended to the served workspace's event log, whoever wrote it (a terminal `tk`,
 the TUI, an agent, or the page itself). Each burst of frames refreshes the board, the list, an open task
 modal and the task view on screen once (100ms debounce), and a reconnect after a dropped stream refreshes
-once to catch up; the sidebar dot turns red while the stream is down. Review moments show a toast:
+once to catch up; the sidebar dot turns red while the socket is down. Review moments show a toast:
 `<id> ready for review`, `<id> approved`, `<id> rejected`, `<id> · <author>: <comment>` for a note,
 `<id> · review comment at <location>` for a new review comment, and `<id> · N review comments sent` for a sent
-batch. Repointing the page at another workspace switches the stream to that workspace's log.
+batch. Every registered project's events arrive tagged with its key.
 
 ### All-projects listings
 
@@ -564,8 +564,7 @@ tk review tasks-1a2b3c:tk-abc other-9f8e7d:ot-12 --web
 
 There is no TUI door for a cross-project list (the TUI shows one project), so tk prints the link, or opens it with
 `--web`; `--json` carries `{ ids (qualified), source, web, tui: null }`. The new app opens a cross-project bundle in full (the TASKS column and `/review` follow
-the bundle across projects); the old web page (`/legacy/…`) shows one project at a time and drops the other
-projects' entries.
+the bundle across projects); the app is the only web page.
 
 The list travels to both surfaces as one parameter, `review=<id>,<id>,…` (ids in order, comma-separated):
 
@@ -967,7 +966,7 @@ Re-attaching a name with a different `--kind` updates the kind in place;
 re-attaching it without `--kind` keeps the kind it had (detach and attach again
 to drop a kind). `tk show` prints it after the entry —
 `after.png (ev-a1b2c3, 4.2 kB) · after` — and the web review payload
-(`GET /api/review/<id>`) carries it as `evidence[].kind` (`null` when untagged).
+(`review.get` over `/api/rpc`) carries it as `evidence[].kind` (`null` when untagged).
 It is stored as `metadata.evidence_kind` on the blob attachment entry (the
 entry's own `kind` field stays `evidence` / `inline`), so it needs no schema
 migration and round-trips every storage backend and the JSONL export.

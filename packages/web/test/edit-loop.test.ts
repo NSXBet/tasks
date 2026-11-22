@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { gitDiffPatch } from "@tasks/git";
 import { taskStoreCommentStore } from "@tasks/review";
+import { PROTOCOL_VERSION } from "@tasks/rpc";
 import { openSurfaceStore } from "@tasks/surface";
 import { startWebServer } from "../src/server";
 
@@ -48,40 +49,36 @@ describe("web edit + comment loop (SC3)", () => {
     const { repo, id, bare, worktree, base } = fixture();
     appendFileSync(join(worktree, "src", "new.ts"), "export const n = 0;\n");
     const server = await startWebServer({ appDist: null, root: repo, port: 0 });
-    const api = `${server.url}/api/review`;
-    const fileUrl = (task: string, path: string, side?: string) => `${api}/${encodeURIComponent(task)}/file?path=${encodeURIComponent(path)}${side === undefined ? "" : `&side=${side}`}`;
+    type Answer = { ok: boolean; value?: any; error?: { kind: string } };
+    const call = async (method: string, params: Record<string, unknown>): Promise<Answer> =>
+      (await (await fetch(`${server.url}/api/rpc`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ v: PROTOCOL_VERSION, method, params }) })).json()) as Answer;
     let closed = false;
     try {
-      // Base side: exact bytes at the pinned base; files added on the branch are 404.
-      const baseRead = await fetch(fileUrl(id, "src/a.ts", "base"));
-      expect(baseRead.status).toBe(200);
-      expect(((await baseRead.json()) as { contents: string }).contents).toBe("export const a = 1;\n");
-      expect((await fetch(fileUrl(id, "src/new.ts", "base"))).status).toBe(404);
-      expect((await fetch(fileUrl(id, "src/a.ts", "theirs"))).status).toBe(400);
+      // Base side: exact bytes at the pinned base; files added on the branch are missing.
+      const baseRead = await call("review.file.read", { id, path: "src/a.ts", side: "base" });
+      expect(baseRead.value.contents).toBe("export const a = 1;\n");
+      expect((await call("review.file.read", { id, path: "src/new.ts", side: "base" })).ok).toBe(false);
+      expect((await call("review.file.read", { id, path: "src/a.ts", side: "theirs" })).ok).toBe(false);
 
-      // Edit through the write endpoint.
-      const put = await fetch(fileUrl(id, "src/a.ts"), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ contents: "export const a = 2;\n" }) });
-      expect(put.status).toBe(200);
+      // Edit through the write verb.
+      expect((await call("review.file.write", { id, path: "src/a.ts", contents: "export const a = 2;\n" })).ok).toBe(true);
       expect(readFileSync(join(worktree, "src", "a.ts"), "utf8")).toBe("export const a = 2;\n");
       // The TUI review source's exact call (packages/tui/src/review/source.ts).
       const tuiPatch = await gitDiffPatch(worktree, base, null, {});
       expect(tuiPatch).toContain("+export const a = 2;");
-      const payload = (await (await fetch(`${api}/${encodeURIComponent(id)}`)).json()) as { patch: string | null };
+      const payload = (await call("review.get", { id })).value as { patch: string | null };
       expect(payload.patch).toContain("+export const a = 2;");
 
       // Writes never fall back to the main checkout, and stay under the worktree.
-      const noWorktree = await fetch(fileUrl(bare, "src/a.ts"), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ contents: "clobber\n" }) });
-      expect(noWorktree.status).toBe(400);
-      expect(((await noWorktree.json()) as { error: { kind: string } }).error.kind).toBe("no_worktree");
+      const noWorktree = await call("review.file.write", { id: bare, path: "src/a.ts", contents: "clobber\n" });
+      expect(noWorktree.error?.kind).toBe("no_worktree");
       expect(readFileSync(join(repo, "src", "a.ts"), "utf8")).toBe("export const a = 1;\n");
-      const escape = await fetch(fileUrl(id, "../x"), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ contents: "x" }) });
-      expect(escape.status).toBe(400);
-      expect(((await escape.json()) as { error: { kind: string } }).error.kind).toBe("escape");
+      const escape = await call("review.file.write", { id, path: "../x", contents: "x" });
+      expect(escape.error?.kind).toBe("escape");
       expect(existsSync(join(worktree, "..", "x"))).toBe(false);
 
       // Web comment → task store.
-      const created = await fetch(`${api}/${encodeURIComponent(id)}/threads`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ filePath: "src/a.ts", line: 1, side: "new", body: "web note" }) });
-      expect(created.ok).toBe(true);
+      expect((await call("review.thread.create", { id, filePath: "src/a.ts", line: 1, side: "new", body: "web note" })).ok).toBe(true);
       const shown = run(repo, ["show", id]);
       expect(shown).toContain("REVIEW (1)");
       expect(shown).toContain("web note");

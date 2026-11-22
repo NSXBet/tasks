@@ -59,11 +59,10 @@ jobs:
       - name: Run tests
         run: bun test packages/*/test/*.test.ts
 
-      - name: Embed the web app (new app, legacy page, review island)
+      - name: Embed the web app
         # `bun run build` built packages/web-app/dist; this rewrites
         # packages/web/src/app-assets.ts (on this checkout only) so the
-        # compiled binary serves the new app at `/` and the legacy page at
-        # `/legacy/` (app.html + a prebuilt review island) from inside itself.
+        # compiled binary serves the app at `/` from inside itself.
         run: bun run --filter @tasks/web-app embed
 
       - name: Compile single binaries

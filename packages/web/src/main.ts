@@ -1,13 +1,13 @@
 import { readRuntimeRegistry, resolveWebHost, recordWorkspace, resolveWebPort, rootFrom, webBindWarning } from "@tasks/surface";
 import { readWorkspaceConfig } from "@tasks/workspace";
 import { join } from "node:path";
-import { launchBrowser, PortBusyError, startWebServer, type WebServer } from "./server.js";
+import { appBuilt, launchBrowser, PortBusyError, startWebServer, type WebServer } from "./server.js";
 
 /**
  * tk web entry: serves the web UI over the resolved workspace.
  * Usage: `bun packages/web/src/main.ts [workspace-root] [--dev] [--open] [--port N] [--host ADDR] [--daemon]`.
  * Without a root the workspace is discovered from cwd like the tk CLI;
- * `--dev` live-reloads on shell edits, `--port N` (or TK_WEB_PORT) picks the
+ * `--dev` opens the browser (the app's own Vite dev server does live reload), `--port N` (or TK_WEB_PORT) picks the
  * port, `--host ADDR` (or TK_WEB_HOST) the bind address (default 127.0.0.1 —
  * this machine only), and `--daemon`/`--open` hand off to a detached child / launch the
  * browser. Interactive sessions can press `d` to daemonize or `w` to open the
@@ -126,7 +126,11 @@ try {
 }
 const exposed = webBindWarning(server.host, server.port);
 if (exposed !== null) process.stderr.write(`${exposed}\n`);
-console.log(`tk web → ${server.url}${dev ? "  (dev: live reload on)" : ""}${interactive ? "  (press d to daemonize, w to open, Ctrl-C to quit)" : ""}`);
+console.log(`tk web → ${server.url}${dev ? "  (dev)" : ""}${interactive ? "  (press d to daemonize, w to open, Ctrl-C to quit)" : ""}`);
+
+if (!(await appBuilt())) {
+  process.stderr.write("tk web: the web app is not built — pages answer 503 until you run `bun run --filter @tasks/web-app build` (a release binary embeds it)\n");
+}
 
 const openBrowser = (): void => { if (server !== undefined) launchBrowser(server.url); };
 if (autoOpen) openBrowser();

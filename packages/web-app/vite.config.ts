@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
-// `tk web` serves the built app at `/` and the old page under `/legacy/`.
+// `tk web` serves the built app at `/`.
 // In dev, Vite owns `/` and forwards everything `tk web` owns to it.
 const tkWeb = process.env["TK_WEB_URL"] ?? "http://localhost:21579";
 const src = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
@@ -25,7 +25,7 @@ export default defineConfig({
   },
   build: {
     outDir: "dist",
-    // `/assets/` belongs to the legacy page's review island; the new app's files live under `/_app/`.
+    // The app's files live under `/_app/`.
     assetsDir: "_app",
     sourcemap: false,
   },
@@ -33,9 +33,6 @@ export default defineConfig({
     proxy: {
       "/api": tkWeb,
       "/ws": { target: tkWeb, ws: true },
-      "/legacy": tkWeb,
-      "/events": tkWeb,
-      "/assets": tkWeb,
     },
   },
   test: {

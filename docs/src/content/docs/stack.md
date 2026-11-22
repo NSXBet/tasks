@@ -9,7 +9,7 @@ order: 4
 ## Languages
 
 **Primary:**
-- TypeScript 5.9.3 — source of 18 of the 19 packages in `packages/*`; compiled per-package with `tsc -p tsconfig.json` to `dist/`. TSX in the TUI (`packages/tui/src/app/*.tsx`), the vendored review component (`packages/review`) and the web review island (`packages/web/src/client/review-island.tsx`, bundled by Bun for the browser).
+- TypeScript 5.9.3 — source of 18 of the 19 packages in `packages/*`; compiled per-package with `tsc -p tsconfig.json` to `dist/`. TSX in the TUI (`packages/tui/src/app/*.tsx`), the vendored review component (`packages/review`).
 - Luau — `packages/lua` (hand-written tk RPC client, tested with lune).
 - POSIX Shell — `install.sh` (release installer).
 
@@ -31,7 +31,7 @@ order: 4
 
 **Core:**
 - OpenTUI 0.5.11 (`@opentui/core`, `@opentui/react`) — terminal UI framework for `packages/tui`; renderer, `useKeyboard`, `NativeImage`, `TextareaRenderable` all come from OpenTUI.
-- React ^19.2.0 — component model inside the OpenTUI TUI (`createRoot`, hooks; `packages/tui/src/app/App.tsx`) and the review component; `react-dom` 19.2.8 for the web review island.
+- React ^19.2.0 — component model inside the OpenTUI TUI (`createRoot`, hooks; `packages/tui/src/app/App.tsx`) and the review component.
 - `@pierre/diffs` 1.3.5 — diff and file rendering (and the inline editor) for the web review views and the vendored review component.
 - New web app (`packages/web-app`, W1–W5): Vite 8.3.8, React 19.2.8 + `react-dom`, TanStack Router 1.170.46 (code-based routes) and TanStack Query 5.107.1, Zustand 5.1.0, Tailwind CSS 4.3.5 (`@tailwindcss/vite`, `tw-animate-css`) with shadcn/ui (new-york; Radix `react-slot` and `react-dialog` 1.1.15 (the diff modal and image viewer), `@pierre/diffs` 1.3.5 for the review screens, `class-variance-authority` 0.7.1, `clsx`, `tailwind-merge` 3.7.0, `lucide-react` 1.73.0). Dev tools: Vitest 5.1.0 with jsdom 31.0.1 and Testing Library, Playwright 1.65.1, TypeScript 5.9.3. All pinned exactly; bun is the package manager. `bun run build` builds it into `packages/web-app/dist`; `bun run --filter @tasks/web-app embed` then bundles the legacy review island (`bun build --target=browser`) and generates `packages/web/src/app-assets.ts`, which imports the new app's files, `app.html` and the island with `with { type: "file" }` so `bun build --compile` carries them (the generated file is never committed); the root `bunfig.toml` keeps `bun test` out of the package (Vitest owns it).
 - No HTTP framework — `packages/web/src/server.ts` uses Bun's native HTTP server (`Bun.serve` in tests, `Response`-based handlers).

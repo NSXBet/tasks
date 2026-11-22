@@ -32,8 +32,8 @@ const rpc = (base: string, method: string, params: unknown, project?: string): P
     body: JSON.stringify({ v: PROTOCOL_VERSION, method, params }),
   });
 
-describe("new app at / and legacy page at /legacy/ (W15)", () => {
-  it("serves the built app at /, its files and SPA routes; the old page lives under /legacy/", async () => {
+describe("the app at / (W15); the old page is gone (tasks-7qda)", () => {
+  it("serves the built app at /, its files and SPA routes; the old page and its routes are gone", async () => {
     const root = await workspace();
     const server = await startWebServer({ root, port: 0, appDist: fakeDist() });
     try {
@@ -46,30 +46,31 @@ describe("new app at / and legacy page at /legacy/ (W15)", () => {
       expect(asset.headers.get("content-type")).toContain("javascript");
       expect(asset.headers.get("cache-control")).toContain("immutable");
       expect((await fetch(`${server.url}/_app/../../etc/passwd`)).status).toBe(404);
-      const legacy = await fetch(`${server.url}/legacy/`);
-      expect(await legacy.text()).toContain('id="taskView"');
-      // The legacy page's own pieces keep their paths: bundle, SSE, API.
-      expect((await fetch(`${server.url}/assets/review-island.js`)).status).toBe(200);
-      expect((await fetch(`${server.url}/api/board`)).status).toBe(200);
-      // /legacy without the slash canonicalises.
-      expect((await fetch(`${server.url}/legacy`, { redirect: "manual" })).headers.get("location")).toBe("/legacy/");
+      // The old page's own pieces are gone: bundle, SSE, hand-written REST.
+      for (const gone of ["/assets/review-island.js", "/events", "/api/board", "/api/review/tk-1", "/api/review/tk-1/taskview"]) {
+        expect((await fetch(`${server.url}${gone}`)).status, gone).toBe(404);
+      }
+      expect((await fetch(`${server.url}/api/issue`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(404);
     } finally { await server.close(); }
   });
 
-  it("falls back to the old page at / when the app is not built", async () => {
-    const root = await workspace();
-    const server = await startWebServer({ root, port: 0, appDist: null });
+  it("says how to build the app (503) on every page route when it is not built, and changes nothing", async () => {
+    const first = await workspace();
+    const second = await workspace();
+    expect(await recordWorkspace(second)).toBe(true);
+    const server = await startWebServer({ root: first, port: 0, appDist: null });
+    const nav = { redirect: "manual", headers: { "sec-fetch-site": "none" } } as const;
     try {
-      const home = await fetch(`${server.url}/`);
-      expect(home.status).toBe(200);
-      expect(await home.text()).toContain('id="taskView"');
-      const inbox = await fetch(`${server.url}/inbox`, { redirect: "manual" });
-      expect(inbox.status).toBe(303);
-      expect(inbox.headers.get("location")).toBe("/legacy/");
-      // Unbuilt: the four views fall back to the same path under /legacy/.
-      for (const view of ["list", "board", "graph", "insights"]) {
-        expect((await fetch(`${server.url}/${view}`, { redirect: "manual" })).headers.get("location")).toBe(`/legacy/${view}`);
+      for (const path of ["/", "/inbox", "/list", "/review", "/tasks/tk-1", "/tasks/tk-1/diff?file=a.ts", `/p/${workspaceKey(second)}/tasks/tk-1`, `/tasks/tk-1?ws=${second}`, "/legacy/", "/legacy/list"]) {
+        const res = await fetch(`${server.url}${path}`, nav);
+        if (path.startsWith("/legacy")) { expect(res.status, path).toBe(303); continue; }
+        expect(res.status, path).toBe(503);
+        expect(await res.text(), path).toContain("bun run --filter @tasks/web-app build");
       }
+      // The `?ws=` link did not repoint the server.
+      expect(((await (await fetch(`${server.url}/api/status`)).json()) as { workspace: string }).workspace).toBe(first);
+      // The API stays up without the app.
+      expect((await fetch(`${server.url}/api/status`)).status).toBe(200);
     } finally { await server.close(); }
   });
 
@@ -107,14 +108,23 @@ describe("new app at / and legacy page at /legacy/ (W15)", () => {
         expect((await fetch(`${server.url}/${view}`, { redirect: "manual" })).headers.get("location")).toBe(`/p/${key}/${view}`);
         expect((await fetch(`${server.url}/${view}/?ws=${root}&task=tk-1`, manual)).headers.get("location")).toBe(`/p/${key}/${view}?task=tk-1`);
         expect((await fetch(`${server.url}/p/${key}/${view}`, { redirect: "manual" })).status).toBe(200);
-        expect((await fetch(`${server.url}/legacy/${view}`, { redirect: "manual" })).status).toBe(200);
+        expect((await fetch(`${server.url}/legacy/${view}`, { redirect: "manual" })).headers.get("location")).toBe(`/${view}`);
       }
       const task = await fetch(`${server.url}/tasks/tk-1?review=tk-1,tk-2`, { redirect: "manual" });
       expect(task.headers.get("location")).toBe(`/p/${key}/tasks/tk-1?review=tk-1,tk-2`);
-      // The legacy page keeps working unchanged.
-      for (const legacy of ["/legacy/tasks/tk-1", "/legacy/tasks/tk-1/diff", "/legacy/review"]) {
-        expect((await fetch(`${server.url}${legacy}`, { redirect: "manual" })).status).toBe(200);
-      }
+      // `/legacy/<x>` lands on the matching new address: same path without the prefix, then the table above.
+      const legacyHandoff = await fetch(`${server.url}/legacy/tasks/tk-1?review=tk-1,tk-2&ws=${root}`, { redirect: "manual", headers: { "sec-fetch-site": "none" } });
+      expect(legacyHandoff.headers.get("location")).toBe(`/tasks/tk-1?review=tk-1,tk-2&ws=${root}`);
+      expect((await fetch(`${server.url}/legacy/tasks/tk-1/diff?file=a.ts`, { redirect: "manual" })).headers.get("location")).toBe("/tasks/tk-1/diff?file=a.ts");
+      expect((await fetch(`${server.url}/legacy/review`, { redirect: "manual" })).headers.get("location")).toBe("/review");
+      expect((await fetch(`${server.url}/legacy/`, { redirect: "manual" })).headers.get("location")).toBe("/");
+      expect((await fetch(`${server.url}/legacy`, { redirect: "manual" })).headers.get("location")).toBe("/");
+      // Never an open redirect: extra leading slashes collapse.
+      expect((await fetch(`${server.url}/legacy//evil.example/x`, { redirect: "manual" })).headers.get("location")).toBe("/evil.example/x");
+      // Followed all the way: a legacy task link ends on the new app's address of that project.
+      const followed = await fetch(`${server.url}/legacy/tasks/tk-1?ws=${root}`, { headers: { "sec-fetch-site": "none" } });
+      expect(followed.url).toBe(`${server.url}/p/${key}/tasks/tk-1`);
+      expect(await followed.text()).toContain("new app");
     } finally { await server.close(); }
   });
 });
@@ -151,12 +161,13 @@ describe("one address scheme with qualified ids (tasks-c2g8 x tasks-xric)", () =
       // Entries of the other project stay qualified: the new app reviews a bundle across projects.
       expect(colon.headers.get("location")).toBe(`/p/${k1}/tasks/tk-1?review=tk-1%2C${k2}%3Atk-2`);
       expect(await served()).toBe(first);
-      // review= alone on /review, and the same under /legacy/.
+      // review= alone on /review.
       const review = await fetch(`${server.url}/review?review=${k2}:tk-1,${k2}:tk-2`, nav);
       expect(review.headers.get("location")).toBe(`/p/${k2}/review?review=tk-1%2Ctk-2`);
       expect(await served()).toBe(second);
-      const viaLegacy = await fetch(`${server.url}/legacy/review?review=${k1}:tk-3`, nav);
-      expect(viaLegacy.headers.get("location")).toBe("/legacy/review?review=tk-3");
+      const viaLegacy = await fetch(`${server.url}/legacy/review?review=${k1}:tk-3`, { ...nav, redirect: "follow" });
+      expect(viaLegacy.url).toBe(`${server.url}/p/${k1}/review?review=tk-3`);
+      expect(await served()).toBe(first);
       // Unknown key: a 400 page, nothing switched.
       const unknown = await fetch(`${server.url}/tasks/nope-000000:tk-1`, nav);
       expect(unknown.status).toBe(400);
@@ -165,25 +176,6 @@ describe("one address scheme with qualified ids (tasks-c2g8 x tasks-xric)", () =
       const cross = await fetch(`${server.url}/tasks/${k2}:tk-1/diff`, { redirect: "manual", headers: { "sec-fetch-site": "cross-site" } });
       expect(cross.status).toBe(200);
       expect(await served()).toBe(first);
-    } finally { await server.close(); }
-  });
-
-  it("without the built app, /p/<key>/tasks/<id> opens that workspace's legacy task page", async () => {
-    const first = await workspace();
-    const second = await workspace();
-    expect(await recordWorkspace(second)).toBe(true);
-    const server = await startWebServer({ root: first, port: 0, appDist: null });
-    try {
-      const res = await fetch(`${server.url}/p/${workspaceKey(second)}/tasks/tk-1`, { redirect: "manual", headers: { "sec-fetch-site": "none" } });
-      expect(res.status).toBe(303);
-      expect(res.headers.get("location")).toBe("/legacy/tasks/tk-1");
-      expect(((await (await fetch(`${server.url}/api/status`)).json()) as { workspace: string }).workspace).toBe(second);
-      // Every old address falls back to /legacy/ too when the app is not built.
-      const nav = { redirect: "manual", headers: { "sec-fetch-site": "none" } } as const;
-      expect((await fetch(`${server.url}/p/${workspaceKey(second)}/review`, nav)).headers.get("location")).toBe("/legacy/review");
-      for (const path of ["/review", "/tasks/tk-1/diff?file=a.ts", "/tasks/tk-1/file?path=a.ts"]) {
-        expect((await fetch(`${server.url}${path}`, nav)).headers.get("location")).toBe(`/legacy${path}`);
-      }
     } finally { await server.close(); }
   });
 

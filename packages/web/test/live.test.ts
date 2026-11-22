@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { gitDiffPatch } from "@tasks/git";
+import { PROTOCOL_VERSION } from "@tasks/rpc";
 import { startWebServer } from "../src/server";
 
 const executable = join(import.meta.dir, "../../cli/src/tk.ts");
@@ -32,55 +33,30 @@ function repoWithWorktree(): { readonly repo: string; readonly id: string; reado
 }
 afterEach(() => { while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true }); });
 
-interface Frame { readonly event: string | null; readonly data: string }
-/** Reads SSE frames off GET /events; `next(pred)` resolves with the first matching frame within the deadline. */
+type Frame = Record<string, unknown>;
+/** `/ws` consumer: `next(pred)` resolves with the first matching frame within the deadline. */
 const openEvents = async (url: string): Promise<{ next: (pred: (frame: Frame) => boolean, ms?: number) => Promise<{ match: Frame | null; seen: Frame[] }>; close: () => Promise<void> }> => {
-  const controller = new AbortController();
-  const response = await fetch(`${url}/events`, { signal: controller.signal });
-  const reader = response.body!.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let pending: Promise<ReadableStreamReadResult<Uint8Array>> | null = null;
+  const socket = new WebSocket(`${url.replace("http", "ws")}/ws`);
+  const seen: Frame[] = [];
+  socket.onmessage = (message) => { seen.push(JSON.parse(String(message.data)) as Frame); };
+  await new Promise<void>((resolve, reject) => { socket.onopen = () => resolve(); socket.onerror = () => reject(new Error("ws failed")); });
   const next = async (pred: (frame: Frame) => boolean, ms = 5_000): Promise<{ match: Frame | null; seen: Frame[] }> => {
-    const seen: Frame[] = [];
     const deadline = Date.now() + ms;
     for (;;) {
-      let split: number;
-      while ((split = buffer.indexOf("\n\n")) !== -1) {
-        const raw = buffer.slice(0, split);
-        buffer = buffer.slice(split + 2);
-        let event: string | null = null;
-        const data: string[] = [];
-        for (const line of raw.split("\n")) {
-          if (line.startsWith("event: ")) event = line.slice(7);
-          else if (line.startsWith("data: ")) data.push(line.slice(6));
-        }
-        if (event === null && data.length === 0) continue;
-        const frame = { event, data: data.join("\n") };
-        seen.push(frame);
-        if (pred(frame)) return { match: frame, seen };
-      }
-      const left = deadline - Date.now();
-      if (left <= 0) return { match: null, seen };
-      pending ??= reader.read();
-      const timeout = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), left));
-      const result = await Promise.race([pending, timeout]);
-      if (result === "timeout") return { match: null, seen };
-      pending = null;
-      if (result.done) return { match: null, seen };
-      buffer += decoder.decode(result.value, { stream: true });
+      const match = seen.find(pred) ?? null;
+      if (match !== null || Date.now() > deadline) return { match, seen };
+      await new Promise((resolve) => setTimeout(resolve, 50));
     }
   };
-  const close = async (): Promise<void> => {
-    await reader.cancel().catch(() => {});
-    controller.abort();
-  };
-  return { next, close };
+  return { next, close: async () => { socket.close(); } };
 };
-const isReview = (id: string, reason: string) => (frame: Frame): boolean => {
-  if (frame.event !== "review") return false;
-  try { const parsed = JSON.parse(frame.data) as { id?: unknown; reason?: unknown }; return parsed.id === id && parsed.reason === reason; }
-  catch { return false; }
+const isReview = (id: string, reason: string) => (frame: Frame): boolean => frame["type"] === "review" && frame["id"] === id && frame["reason"] === reason;
+/** One `/api/rpc` call; the value of an ok answer. */
+const rpc = async <T,>(url: string, method: string, params: Record<string, unknown>): Promise<T> => {
+  const response = await fetch(`${url}/api/rpc`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ v: PROTOCOL_VERSION, method, params }) });
+  const body = await response.json() as { ok?: boolean; value: T };
+  expect(response.status, JSON.stringify(body)).toBe(200);
+  return body.value;
 };
 /** Waits until the server has registered its watchers (initial sync pass is async). */
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 600));
@@ -95,9 +71,8 @@ describe("tk web live review", () => {
       appendFileSync(join(worktree, "src", "a.ts"), "export const live = 2;\n");
       const { match, seen } = await events.next(isReview(id, "worktree"));
       expect(match, JSON.stringify(seen)).not.toBeNull();
-      expect(JSON.parse(match!.data)).toEqual({ id, reason: "worktree" });
-      expect(seen.some((frame) => frame.event === null && frame.data === "reload")).toBe(false);
-      const payload = await (await fetch(`${server.url}/api/review/${encodeURIComponent(id)}`)).json() as { patch: string | null };
+      expect(match).toEqual({ project: expect.stringMatching(/-[0-9a-f]{6}$/), type: "review", id, reason: "worktree" });
+      const payload = await rpc<{ patch: string | null }>(server.url, "review.get", { id });
       expect(payload.patch).toContain("+export const live = 2;");
       expect(payload.patch).toBe(await gitDiffPatch(worktree, base, null, { fullIndex: true }));
     } finally {
@@ -115,13 +90,13 @@ describe("tk web live review", () => {
       writeFileSync(join(worktree, "src", "fresh.ts"), "export const fresh = 1;\n"); // NO git add, NO add -N
       const { match, seen } = await events.next(isReview(id, "worktree"));
       expect(match, JSON.stringify(seen)).not.toBeNull();
-      const payload = await (await fetch(`${server.url}/api/review/${encodeURIComponent(id)}`)).json() as { patch: string | null };
+      const payload = await rpc<{ patch: string | null }>(server.url, "review.get", { id });
       expect(payload.patch).toContain("+++ b/src/fresh.ts");
       expect(payload.patch).toContain("--- /dev/null");
-      const view = await (await fetch(`${server.url}/api/review/${encodeURIComponent(id)}/taskview`)).json() as {
+      const view = await rpc<{
         changes: ReadonlyArray<{ kind: string; name: string; path: string; status: string | null }>;
         minimap: ReadonlyArray<{ path: string }>;
-      };
+      }>(server.url, "review.taskview", { id });
       expect(view.changes).toContainEqual(expect.objectContaining({ kind: "file", name: "fresh.ts", status: "A" }));
       expect(view.minimap.some((bar) => bar.path === "src/fresh.ts")).toBe(true);
       const cached = Bun.spawnSync(["git", "diff", "--cached", "--name-only"], { cwd: worktree, stdout: "pipe" });
@@ -141,8 +116,8 @@ describe("tk web live review", () => {
       git(worktree, "commit", "--allow-empty", "-qm", "x");
       const { match, seen } = await events.next(isReview(id, "branch"));
       expect(match, JSON.stringify(seen)).not.toBeNull();
-      expect(JSON.parse(match!.data)).toEqual({ id, reason: "branch" });
-      const payload = await (await fetch(`${server.url}/api/review/${encodeURIComponent(id)}`)).json() as { commits: unknown[] };
+      expect(match).toEqual({ project: expect.stringMatching(/-[0-9a-f]{6}$/), type: "review", id, reason: "branch" });
+      const payload = await rpc<{ commits: unknown[] }>(server.url, "review.get", { id });
       expect(payload.commits).toHaveLength(1);
     } finally {
       await events.close();
@@ -150,35 +125,14 @@ describe("tk web live review", () => {
     }
   }, 20_000);
 
-  it("a closed /events client does not break later broadcasts", async () => {
-    const { repo, id, worktree } = repoWithWorktree();
-    const server = await startWebServer({ appDist: null, root: repo, port: 0 });
-    const stale = await openEvents(server.url);
-    await stale.close();
-    const events = await openEvents(server.url);
-    try {
-      await settle();
-      appendFileSync(join(worktree, "src", "a.ts"), "export const one = 1;\n");
-      expect((await events.next(isReview(id, "worktree"))).match).not.toBeNull();
-      appendFileSync(join(worktree, "src", "a.ts"), "export const two = 2;\n");
-      expect((await events.next(isReview(id, "worktree"))).match).not.toBeNull();
-      expect((await fetch(`${server.url}/api/status`)).status).toBe(200);
-    } finally {
-      await events.close();
-      await server.close();
-    }
-  }, 20_000);
-
-  it("review routes follow a repoint to the active workspace", async () => {
+  it("review verbs follow a repoint to the active workspace", async () => {
     const first = repoWithWorktree();
     const second = repoWithWorktree();
     const server = await startWebServer({ appDist: null, root: first.repo, port: 0 });
     try {
       const opened = await fetch(`${server.url}/api/open`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: second.repo }) });
       expect(opened.status).toBe(200);
-      const response = await fetch(`${server.url}/api/review/${encodeURIComponent(second.id)}`);
-      expect(response.status).toBe(200);
-      const payload = await response.json() as { id: string; worktree: string | null; branch: string | null; head: string | null; patchError: string | null };
+      const payload = await rpc<{ id: string; worktree: string | null; branch: string | null; head: string | null; patchError: string | null }>(server.url, "review.get", { id: second.id });
       expect(payload).toMatchObject({ id: second.id, worktree: second.worktree, branch: `tk/${second.id}`, patchError: null });
       // The head resolves only in the second repo — proof the route used the active root, not the boot root.
       expect(payload.head).toMatch(/^[0-9a-f]{40}$/);

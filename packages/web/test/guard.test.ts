@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,7 +50,10 @@ beforeAll(async () => {
   first = workspace();
   second = workspace();
   id = tk(first, "q", "guarded task");
-  server = await startWebServer({ appDist: null, root: first, port: 0 });
+  const dist = mkdtempSync(join(tmpdir(), "tk-web-guard-dist-"));
+  dirs.push(dist);
+  writeFileSync(join(dist, "index.html"), "<!doctype html><title>new app</title>");
+  server = await startWebServer({ appDist: dist, root: first, port: 0 });
   host = `localhost:${server.port}`;
 });
 afterAll(async () => {
@@ -62,37 +65,16 @@ afterAll(async () => {
 const crossSite = (): Record<string, string> => ({ host, "content-type": "text/plain;charset=UTF-8", "sec-fetch-site": "cross-site", "sec-fetch-mode": "no-cors", origin: "https://evil.example" });
 /** DNS rebinding: the page is "same-origin" with the server, but under the attacker's name. */
 const rebound = (): Record<string, string> => ({ host: `evil.example:${server.port}`, "content-type": "application/json", origin: `http://evil.example:${server.port}` });
-/** This UI's own fetch (app.html `api`, the review island's `postJson`, the ?ws= confirm page). */
+/** This UI's own fetch (the app's `/api/rpc` calls, `/api/stop`, the ?ws= confirm page). */
 const sameOrigin = (): Record<string, string> => ({ host, "content-type": "application/json", "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", origin: `http://${host}` });
 /** The CLI (`tk web`, `tk web stop`), curl, scripts: JSON and nothing a browser adds. */
 const cli = (): Record<string, string> => ({ host, "content-type": "application/json" });
 
 /** Every non-GET route of the server. `/api/stop` is exercised separately (it ends the server). */
 const mutating = (): readonly (readonly [method: string, path: string, body: string])[] => {
-  const e = encodeURIComponent(id);
   return [
     ["POST", "/api/open", JSON.stringify({ path: first })],
     ["POST", "/api/rpc", JSON.stringify({ v: PROTOCOL_VERSION, method: "issue.update", params: { id, title: "changed over rpc" } })],
-    ["POST", "/api/issue", JSON.stringify({ title: "created" })],
-    ["POST", `/api/issue/${e}`, JSON.stringify({ title: "changed" })],
-    ["POST", `/api/issue/${e}/comment`, JSON.stringify({ text: "hello" })],
-    ["POST", `/api/issue/${e}/claim`, "{}"],
-    ["POST", `/api/issue/${e}/archive`, "{}"],
-    ["POST", `/api/issue/${e}/unarchive`, "{}"],
-    ["POST", `/api/issue/${e}/sprint-add`, "{}"],
-    ["POST", `/api/issue/${e}/sprint-remove`, "{}"],
-    ["POST", `/api/issue/${e}/detach-blob`, JSON.stringify({ ref: "none" })],
-    ["POST", "/api/sprint/start", JSON.stringify({ name: "guard sprint" })],
-    ["POST", "/api/sprint/close", "{}"],
-    ["PUT", `/api/review/${e}/file?path=README.md`, JSON.stringify({ contents: "x" })],
-    ["POST", `/api/review/${e}/commit`, JSON.stringify({ message: "x" })],
-    ["POST", `/api/review/${e}/pr`, "{}"],
-    ["POST", `/api/review/${e}/comments/send`, "{}"],
-    ["POST", `/api/review/${e}/threads`, JSON.stringify({ filePath: "a.ts", body: "x", line: 1 })],
-    ["POST", `/api/review/${e}/threads/t1`, JSON.stringify({ body: "x" })],
-    ["POST", `/api/review/${e}/threads/t1/status`, JSON.stringify({ status: "resolved" })],
-    ["POST", `/api/review/${e}/threads/t1/resolve`, JSON.stringify({ resolved: true })],
-    ["PUT", `/api/review/${e}/threads/t1/c1`, JSON.stringify({ body: "x" })],
   ];
 };
 const expectForbidden = (answer: Answer, label: string): void => {
@@ -112,8 +94,8 @@ describe("tk web request guard (tasks-htre)", () => {
     }
     expectForbidden(await send(server.port, "POST", "/api/stop", crossSite(), "{}"), "POST /api/stop");
     expect(server.status().workspace).toBe(first);
-    const board = await (await fetch(`${server.url}/api/board`)).json() as { issues: { id: string; title: string }[] };
-    expect(board.issues.map((issue) => issue.title)).toEqual(["guarded task"]);
+    const board = await (await fetch(`${server.url}/api/rpc`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ v: PROTOCOL_VERSION, method: "board.get", params: {} }) })).json() as { value: { issues: { id: string; title: string }[] } };
+    expect(board.value.issues.map((issue) => issue.title)).toEqual(["guarded task"]);
   });
 
   it("refuses a foreign Host (DNS rebinding) on every mutating route and on reads", async () => {
@@ -122,7 +104,7 @@ describe("tk web request guard (tasks-htre)", () => {
       expectForbidden(await send(server.port, method, path, rebound(), payload), `${method} ${path}`);
     }
     expectForbidden(await send(server.port, "POST", "/api/stop", rebound(), "{}"), "POST /api/stop");
-    for (const path of ["/", "/api/status", "/api/board", "/events", "/api/events", "/assets/review-island.js", `/api/review/${id}`, `/list?ws=${encodeURIComponent(second)}`]) {
+    for (const path of ["/", "/api/status", "/api/events", `/api/issue/${encodeURIComponent(id)}/blob/ev-aaaaaa`, `/list?ws=${encodeURIComponent(second)}`]) {
       expectForbidden(await send(server.port, "GET", path, { host: `evil.example:${server.port}`, "sec-fetch-site": "none" }), `GET ${path}`);
     }
     expect(server.status().workspace).toBe(first);
@@ -159,7 +141,7 @@ describe("tk web request guard (tasks-htre)", () => {
     const preflight = await send(server.port, "OPTIONS", "/api/open", { host, origin: "https://evil.example", "access-control-request-method": "POST", "access-control-request-headers": "content-type", "sec-fetch-site": "cross-site" });
     expectForbidden(preflight, "OPTIONS /api/open");
     expect(preflight.headers["access-control-allow-origin"]).toBeUndefined();
-    const read = await send(server.port, "GET", "/api/board", { host, origin: "https://evil.example", "sec-fetch-site": "cross-site" });
+    const read = await send(server.port, "GET", "/api/status", { host, origin: "https://evil.example", "sec-fetch-site": "cross-site" });
     // A cross-site GET is answered but carries no CORS grant, so the page that sent it cannot read it.
     expect(read.headers["access-control-allow-origin"]).toBeUndefined();
   });
@@ -171,7 +153,7 @@ describe("tk web request guard (tasks-htre)", () => {
     }
     // 127.0.0.1 is the same server under its other name: Origin follows Host.
     const numeric = `127.0.0.1:${server.port}`;
-    const viaIp = await send(server.port, "POST", `/api/issue/${encodeURIComponent(id)}`, { host: numeric, "content-type": "application/json; charset=utf-8", "sec-fetch-site": "same-origin", origin: `http://${numeric}` }, JSON.stringify({ title: "via ip" }));
+    const viaIp = await send(server.port, "POST", "/api/rpc", { host: numeric, "content-type": "application/json; charset=utf-8", "sec-fetch-site": "same-origin", origin: `http://${numeric}` }, JSON.stringify({ v: PROTOCOL_VERSION, method: "issue.update", params: { id, title: "via ip" } }));
     expect(viaIp.status).toBe(200);
   });
 

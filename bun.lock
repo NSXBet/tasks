@@ -215,7 +215,6 @@
       "name": "@tasks/web",
       "version": "0.1.0",
       "dependencies": {
-        "@pierre/diffs": "1.3.5",
         "@tasks/application": "workspace:*",
         "@tasks/domain": "workspace:*",
         "@tasks/git": "workspace:*",
@@ -223,12 +222,6 @@
         "@tasks/rpc": "workspace:*",
         "@tasks/surface": "workspace:*",
         "@tasks/workspace": "workspace:*",
-        "react": "19.2.8",
-        "react-dom": "19.2.8",
-      },
-      "devDependencies": {
-        "@types/react": "^19.2.0",
-        "@types/react-dom": "^19.2.0",
       },
     },
     "packages/web-app": {

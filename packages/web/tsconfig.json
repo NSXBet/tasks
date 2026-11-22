@@ -5,7 +5,6 @@
     "rootDir": "src",
     "outDir": "dist",
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
-    "jsx": "react-jsx",
     "types": ["bun-types"],
     "moduleResolution": "bundler",
     "exactOptionalPropertyTypes": false,

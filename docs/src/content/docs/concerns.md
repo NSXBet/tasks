@@ -56,7 +56,7 @@ No `TODO`/`FIXME`/`HACK`/`XXX` markers exist in `packages/` (verified by grep), 
 ## Security Considerations
 
 **`tk web` has an unauthenticated API (loopback-only by default, tasks-fug7; browser-borne attacks closed, tasks-htre):**
-- Risk: the JSON API has no authentication, so whoever can connect and send their own headers can read and mutate the tracker, stop the server, write files in a task worktree (`PUT /api/review/:id/file`) and commit there. Until tasks-fug7 the server listened on every interface, so that included any LAN peer running `curl -H 'Host: localhost:<port>' http://<machine>:<port>/…` — the request guard checks the `Host` header, which the peer chooses.
+- Risk: the JSON API has no authentication, so whoever can connect and send their own headers can read and mutate the tracker, stop the server, write files in a task worktree (`review.file.write` over `/api/rpc`) and commit there. Until tasks-fug7 the server listened on every interface, so that included any LAN peer running `curl -H 'Host: localhost:<port>' http://<machine>:<port>/…` — the request guard checks the `Host` header, which the peer chooses.
 - Files: `packages/web/src/server.ts` (serve setup), `packages/web/src/guard.ts`, `packages/surface/src/runtime.ts` (`resolveWebHost`, `webUrl`, `webBindWarning`)
 - Current mitigation: `Bun.serve` is given `hostname: 127.0.0.1` unless the user asks otherwise, so nothing off the machine can open a connection (verified: a connect to the LAN address is refused). `--host <addr>` / `TK_WEB_HOST` / config `webHost` opt in to another bind; that prints a one-line warning, and the guard's Host allowlist grows by that address only (a wildcard bind adds the machine's own interface addresses). The daemon-hosted server takes the same host through `web.start`. `guardRequest` still runs before every route and closes the paths that go through the user's browser: a `Host` outside the allowlist is refused on every request (DNS rebinding), and anything but `GET`/`HEAD` needs `content-type: application/json` plus, when the browser sends them, a same-origin `Sec-Fetch-Site` and `Origin`. Rules and reasoning: Architecture → Request guard.
 - What remains: any local process (another user on a shared machine included) can still reach the loopback port, and with a non-loopback `--host` every peer that can reach the address has full access — the warning says so, nothing enforces it. A server started by a tk older than tasks-fug7 keeps its all-interfaces bind until it is restarted; `tk web` says so when it repoints one (`… is bound to every interface (started by an older tk) … run tk web stop, then tk web`). IPv6 loopback (`[::1]`) is no longer served by default; `localhost` URLs rely on the client falling back to `127.0.0.1`, which browsers, curl and Bun's `fetch` do.
@@ -173,8 +173,8 @@ No `TODO`/`FIXME`/`HACK`/`XXX` markers exist in `packages/` (verified by grep), 
 - Priority: High
 
 **Web server and client shell:**
-- What's not tested: the ~1,830-line inline SPA in `packages/web/src/app.html` has no browser tests (board, modal and task-view interactions are verified manually); the server side is covered by `server`, `taskview`, `review`, `live`, `events` and `edit-loop` suites.
-- Files: `packages/web/src/app.html`, `packages/web/src/server.ts`, `packages/web/test/server.test.ts`
+- What's not tested: the new app has Vitest and Playwright suites (`packages/web-app`); the server side is covered by the `server`, `webapp`, `taskview`, `live`, `events` and `edit-loop` suites.
+- Files: `packages/web/src/server.ts`, `packages/web/test/server.test.ts`
 - Risk: Regressions in the browser UI ship unnoticed (only mitigated by manual screenshots under `.agents/tests/`).
 - Priority: High
 

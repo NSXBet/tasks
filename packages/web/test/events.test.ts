@@ -3,11 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION } from "@tasks/rpc";
+import { workspaceKey } from "@tasks/surface";
 import { startWebServer, type WebServer } from "../src/server";
 
 /**
- * 10-04 (D-03): the web's two event channels — `GET /events` SSE `task`
- * frames and `GET /api/events` pages — both read the active workspace's
+ * 10-04 (D-03): the web's two event channels — `/ws` task frames
+ * and `GET /api/events` pages — both read the active workspace's
  * `.tasks/events.jsonl`, and a `POST /api/open` repoint moves both.
  */
 
@@ -39,56 +40,27 @@ interface LogLine { readonly seq: number; readonly type: string; readonly task?:
 const logLines = (root: string): LogLine[] =>
   readFileSync(join(root, ".tasks", "events.jsonl"), "utf8").split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as LogLine);
 
-interface Frame { readonly event: string | null; readonly data: string }
-/** Reads SSE frames off GET /events; `next(pred)` resolves with the first matching frame within the deadline. */
+type Frame = Record<string, unknown>;
+/** `/ws` consumer: `next(pred)` resolves with the first matching frame (seen so far or arriving) within the deadline. */
 const openEvents = async (url: string): Promise<{ next: (pred: (frame: Frame) => boolean, ms?: number) => Promise<{ match: Frame | null; seen: Frame[] }>; close: () => Promise<void> }> => {
-  const controller = new AbortController();
-  const response = await fetch(`${url}/events`, { signal: controller.signal });
-  const reader = response.body!.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let pending: Promise<ReadableStreamReadResult<Uint8Array>> | null = null;
+  const socket = new WebSocket(`${url.replace("http", "ws")}/ws`);
+  const seen: Frame[] = [];
+  socket.onmessage = (message) => { seen.push(JSON.parse(String(message.data)) as Frame); };
+  await new Promise<void>((resolve, reject) => { socket.onopen = () => resolve(); socket.onerror = () => reject(new Error("ws failed")); });
   const next = async (pred: (frame: Frame) => boolean, ms = 5_000): Promise<{ match: Frame | null; seen: Frame[] }> => {
-    const seen: Frame[] = [];
     const deadline = Date.now() + ms;
     for (;;) {
-      let split: number;
-      while ((split = buffer.indexOf("\n\n")) !== -1) {
-        const raw = buffer.slice(0, split);
-        buffer = buffer.slice(split + 2);
-        let event: string | null = null;
-        const data: string[] = [];
-        for (const line of raw.split("\n")) {
-          if (line.startsWith("event: ")) event = line.slice(7);
-          else if (line.startsWith("data: ")) data.push(line.slice(6));
-        }
-        if (event === null && data.length === 0) continue;
-        const frame = { event, data: data.join("\n") };
-        seen.push(frame);
-        if (pred(frame)) return { match: frame, seen };
-      }
-      const left = deadline - Date.now();
-      if (left <= 0) return { match: null, seen };
-      pending ??= reader.read();
-      const timeout = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), left));
-      const result = await Promise.race([pending, timeout]);
-      if (result === "timeout") return { match: null, seen };
-      pending = null;
-      if (result.done) return { match: null, seen };
-      buffer += decoder.decode(result.value, { stream: true });
+      const match = seen.find(pred) ?? null;
+      if (match !== null || Date.now() > deadline) return { match, seen };
+      await new Promise((resolve) => setTimeout(resolve, 25));
     }
   };
-  const close = async (): Promise<void> => {
-    await reader.cancel().catch(() => {});
-    controller.abort();
-  };
-  return { next, close };
+  return { next, close: async () => { socket.close(); } };
 };
 interface TaskFrame { readonly seq: number; readonly kind: string; readonly issueId?: string; readonly data?: Record<string, unknown> }
-const taskFrame = (pred: (event: TaskFrame) => boolean) => (frame: Frame): boolean => {
-  if (frame.event !== "task") return false;
-  try { return pred(JSON.parse(frame.data) as TaskFrame); } catch { return false; }
-};
+/** A `/ws` task frame: `{project, seq, type: <log type>, issueId, data}`. */
+const taskFrame = (pred: (event: { type: string; issueId?: string; seq: number; data?: Record<string, unknown> }) => boolean) => (frame: Frame): boolean =>
+  typeof frame["seq"] === "number" && typeof frame["type"] === "string" && frame["type"] !== "hello" && pred(frame as never);
 const rpc = async (url: string, method: string, params: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> => {
   const response = await fetch(`${url}/api/rpc`, {
     method: "POST", headers: { "content-type": "application/json" },
@@ -100,16 +72,16 @@ interface Page { readonly events: TaskFrame[]; readonly dropped: number; readonl
 const page = async (url: string, query: string): Promise<Page> => (await (await fetch(`${url}/api/events?${query}`)).json()) as Page;
 
 describe("web event wire (10-04)", () => {
-  it("a CLI status change reaches GET /events as an `event: task` frame from the log tail", async () => {
+  it("a CLI status change reaches /ws as a task frame from the log tail", async () => {
     const root = initWorkspace();
     const { id } = tk<{ id: string }>(root, ["create", "tail me"]);
     const server = await start(root);
     const events = await openEvents(server.url);
     try {
       tk(root, ["update", id, "--status", "in-progress"]);
-      const { match, seen } = await events.next(taskFrame((e) => e.kind === "task.status" && e.issueId === id), 2_000);
+      const { match, seen } = await events.next(taskFrame((e) => e.type === "task.status" && e.issueId === id), 2_000);
       expect(match, JSON.stringify(seen)).not.toBeNull();
-      const event = JSON.parse(match!.data) as TaskFrame;
+      const event = match as unknown as TaskFrame;
       expect(event.data?.["to"]).toBe("in-progress");
       const line = logLines(root).find((l) => l.type === "task.status" && l.task === id && l.data["to"] === "in-progress");
       expect(line).toBeDefined();
@@ -118,27 +90,11 @@ describe("web event wire (10-04)", () => {
       // A write through the server's own RPC rides the same stream.
       const updated = await rpc(server.url, "issue.update", { id, title: "renamed in web" });
       expect(updated.status).toBe(200);
-      const own = await events.next(taskFrame((e) => e.kind === "task.update" && e.issueId === id), 2_000);
+      const own = await events.next(taskFrame((e) => e.type === "task.update" && e.issueId === id), 2_000);
       expect(own.match, JSON.stringify(own.seen)).not.toBeNull();
     } finally {
       await events.close();
     }
-  });
-
-  it("the shell is driven by the stream: a `task` listener, debounced refresh, review toasts, no board poll", async () => {
-    const root = initWorkspace();
-    const server = await start(root);
-    const shell = await (await fetch(server.url)).text();
-    expect(shell).toContain('addEventListener("task"');
-    expect(shell).toContain("setTimeout(flushTaskBurst, 100)");
-    expect(shell).not.toContain("setInterval(refresh");
-    for (const text of ["ready for review", "approved`", "rejected`", "review comment at", "review comment${n === 1 ? \"\" : \"s\"} sent"]) expect(shell).toContain(text);
-    // Reconnect reconciles once; the stale dot follows the stream, not a poll.
-    expect(shell).toContain("events.onerror");
-    expect(shell).toContain("if (streamDropped) { streamDropped = false; void refresh(); }");
-    // The 05-01 frames are untouched.
-    expect(shell).toContain('events.onmessage = (m) => { if (m.data === "reload") location.reload(); };');
-    expect(shell).toContain('events.addEventListener("review"');
   });
 
   it("serves GET /api/events straight from the active workspace's log", async () => {
@@ -189,9 +145,6 @@ describe("web event wire (10-04)", () => {
     try {
       const opened = await fetch(`${server.url}/api/open`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: b }) });
       expect(opened.status).toBe(200);
-      // The page reloads on the repoint's `data: reload`; the test reconnects after it like the page does.
-      const reload = await events.next((frame) => frame.event === null && frame.data === "reload");
-      expect(reload.match).not.toBeNull();
       await events.close();
       events = await openEvents(server.url);
 
@@ -199,10 +152,10 @@ describe("web event wire (10-04)", () => {
       tk(a, ["update", inA, "--status", "in-progress"]);
       expect(logLines(a).length).toBe(beforeA + 1);
       tk(b, ["update", inB, "--status", "in-progress"]);
-      const { match, seen } = await events.next(taskFrame((e) => e.kind === "task.status" && e.issueId === inB), 2_000);
+      const { match, seen } = await events.next(taskFrame((e) => e.type === "task.status" && e.issueId === inB), 2_000);
       expect(match, JSON.stringify(seen)).not.toBeNull();
-      // Nothing from A rode the stream before B's frame.
-      expect(seen.filter(taskFrame((e) => e.issueId === inA))).toEqual([]);
+      // /ws also carries other registered projects (tagged with their key); A's event never arrives as the served B.
+      expect(seen.filter(taskFrame((e) => e.issueId === inA)).filter((frame) => frame["project"] === workspaceKey(b))).toEqual([]);
 
       const listed = await page(server.url, "after=0");
       expect(listed.workspace).toBe(b);
@@ -212,7 +165,7 @@ describe("web event wire (10-04)", () => {
       // tasks-qliz: /api/rpc writes land in the active workspace after the repoint.
       const viaRpc = await rpc(server.url, "issue.update", { id: inB, title: "renamed after repoint" });
       expect(viaRpc.status, JSON.stringify(viaRpc.body)).toBe(200);
-      const rpcFrame = await events.next(taskFrame((e) => e.kind === "task.update" && e.issueId === inB), 2_000);
+      const rpcFrame = await events.next(taskFrame((e) => e.type === "task.update" && e.issueId === inB), 2_000);
       expect(rpcFrame.match, JSON.stringify(rpcFrame.seen)).not.toBeNull();
       expect(logLines(a).some((l) => l.type === "task.update")).toBe(false);
     } finally {

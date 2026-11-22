@@ -242,7 +242,7 @@ describe("tkd daemon", () => {
       const client = await connectOrSpawn(root, { spawnTimeoutMs: 2000 });
       try {
         const started = (await client.call("web.start", { root, port: 0 })) as { readonly url: string };
-        expect(((await fetch(`${started.url}/api/board`)).status)).toBe(200);
+        expect(((await fetch(`${started.url}/api/status`)).status)).toBe(200);
 
         // Route-driven stop: the server tears itself down inside the daemon.
         // The host must drop its reference — a stale `hosting: true` here is
@@ -259,7 +259,7 @@ describe("tkd daemon", () => {
 
         // The next web.start must boot a genuinely new server, not echo the ghost.
         const restarted = (await client.call("web.start", { root, port: 0 })) as { readonly url: string };
-        expect(((await fetch(`${restarted.url}/api/board`)).status)).toBe(200);
+        expect(((await fetch(`${restarted.url}/api/status`)).status)).toBe(200);
       } finally {
         client.close();
       }

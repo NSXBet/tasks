@@ -22,7 +22,6 @@ describe("project key in the address", () => {
     expect(taskPath("tasks-a1b2c3", "tk-1")).toBe("/p/tasks-a1b2c3/tasks/tk-1");
     expect(projectFromPath("/p/tasks-a1b2c3/tasks/tk-1")).toBe("tasks-a1b2c3");
     expect(projectFromPath("/review")).toBeNull();
-    expect(projectFromPath("/legacy/list")).toBeNull();
   });
 
   it("the task page asks the server for its board and review view, naming the project from the address", async () => {

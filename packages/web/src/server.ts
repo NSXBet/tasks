@@ -1,9 +1,10 @@
 /**
  * tk web — local web UI over a tasks workspace, the browser sibling of the TUI.
- * One Bun HTTP server serves the single-page shell (app.html) plus a small
- * JSON API over the same typed surface the CLI and TUI use. Dev mode (`--dev`)
- * adds an SSE channel that live-reloads the page when the shell file changes
- * and opens the browser automatically.
+ * One Bun HTTP server serves the built new app (`@tasks/web-app`: from its
+ * `dist/`, or embedded in a release binary) plus the `/api/rpc` verb endpoint,
+ * the `/ws` event socket and a few plain routes (status, stop, blobs). Dev
+ * mode (`--dev`) only opens the browser automatically; the app's own dev
+ * server (`bun run --filter @tasks/web-app dev`) handles live reload.
  *
  * Instance model: one shared interface. The first server binds the default
  * port; a later `tk web` from any workspace repoints that live instance at
@@ -11,12 +12,10 @@
  * so exactly one web UI exists to keep open in a browser tab.
  */
 import { watch as nativeWatch, type FSWatcher } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
 import { isIP } from "node:net";
 import { networkInterfaces } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
-import { reviewOps, reviewThreads, worktreeOf, type ReviewIssueLike, type ReviewOpOutcome } from "./review.js";
-import { ReviewCommentStoreError } from "@tasks/review";
+import { worktreeOf, type ReviewIssueLike } from "./review.js";
 import { gitBranchHead, gitCommonDir } from "@tasks/git";
 import { REVIEW_PARAM, WORKSPACE_PARAM } from "@tasks/domain";
 import {
@@ -25,7 +24,7 @@ import {
   type SurfaceError, type TasksSurface, type WebRuntimeRow, type WebServerStatus,
 } from "@tasks/surface";
 import { guardRequest, hostAllowlist } from "./guard.js";
-import { embeddedApp, embeddedLegacy } from "./app-assets.js";
+import { embeddedApp } from "./app-assets.js";
 import { dispatchRpc, rpcResponse, PROTOCOL_VERSION, type RpcOutcome, type RpcRequest, type SurfaceLease } from "@tasks/rpc";
 import { lastEventSeq, listWorkspaces, mergedTail, normalizeKinds, readEvents, tailEvents, toWatchEvent, type MergedTailHandle, type TailHandle, type WatchEvent } from "@tasks/surface";
 
@@ -43,7 +42,7 @@ export interface WebServerOptions {
    */
   readonly host?: string;
   readonly dev?: boolean;
-  /** Directory of the built new app. Omitted: the embedded files, else `packages/web-app/dist`. `null`: no new app (`/` serves the legacy page) — tests. */
+  /** Directory of the built new app. Omitted: the embedded files, else `packages/web-app/dist`. `null`: no app (page routes answer 503) — tests. */
   readonly appDist?: string | null;
   /** Inject an existing surface (daemon hosting): reused verbatim, never closed by the server. */
   readonly surface?: TasksSurface;
@@ -65,38 +64,8 @@ export interface WebServer {
 const json = (data: unknown, status = 200): Response =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
 
-const shellPath = (): string => join(import.meta.dir, "app.html");
-
 /** Most events one GET /api/events page returns; page on with `after=<last seq>`. */
 export const EVENTS_PAGE_LIMIT = 512;
-
-/**
- * The review island ships as a single browser bundle built from its React
- * entrypoint. The bundle is cached outside dev; dev rebuilds per request so
- * edits show up with the shell's own reload workflow.
- */
-let islandBundle: string | null = null;
-const islandBundleFor = async (dev: boolean): Promise<string | null> => {
-  // A release binary carries the prebuilt bundle (Bun.build cannot see the sources there).
-  if (embeddedLegacy.reviewIsland !== null) return Bun.file(String(embeddedLegacy.reviewIsland)).text();
-  if (!dev && islandBundle !== null) return islandBundle;
-  try {
-    const build = await Bun.build({
-      entrypoints: [join(import.meta.dir, "client", "review-island.tsx")],
-      target: "browser",
-      minify: !dev,
-    });
-    if (!build.success) {
-      for (const message of build.logs) console.error(message);
-      return null;
-    }
-    islandBundle = await build.outputs[0]!.text();
-    return islandBundle;
-  } catch (cause) {
-    console.error(`review island build failed: ${cause instanceof Error ? cause.message : String(cause)}`);
-    return null;
-  }
-};
 
 /**
  * Thrown when the requested port is taken. Carries the running tk web server's
@@ -141,7 +110,7 @@ const seeOther = (location: string): Response =>
 
 /**
  * The small standalone page `?ws=` links answer with when they cannot go
- * straight to the shell: never framed (clickjacking the confirm button), never cached.
+ * straight to the app: never framed (clickjacking the confirm button), never cached.
  */
 const workspacePage = (status: number, body: string): Response =>
   new Response(
@@ -183,33 +152,43 @@ const confirmWorkspaceBody = (root: string, active: string, location: string): s
   + `location.replace(${JSON.stringify(location).replace(/</g, "\\u003c")});}`
   + `catch(e){document.getElementById("err").textContent="Could not switch: "+e.message;}});</script>`;
 
+/** What a page route answers while the app is not built: the command that builds it, nothing else. */
+const buildNeededPage = (): Response =>
+  workspacePage(
+    503,
+    `<h1>The tk web app is not built</h1>`
+      + `<p>This checkout has no built <code>@tasks/web-app</code> to serve. Build it once, then reload:</p>`
+      + `<p><code>bun run --filter @tasks/web-app build</code></p>`
+      + `<p>A release binary embeds the app and never shows this page.</p>`,
+  );
+
 /** Every address assigned to an interface of this machine (IPv6 without its zone id). */
 const localAddresses = (): ReadonlySet<string> =>
   new Set(Object.values(networkInterfaces()).flatMap((list) => list ?? []).map((entry) => entry.address.split("%", 1)[0]!.toLowerCase()));
 
 /**
- * THE redirect table for page URLs that existed before the new app (W15), in one place.
+ * THE redirect table for page URLs that existed before the new app, in one place.
  * `key` is the workspace key the link names (`?ws=`, `<key>:<id>`) or, for a link without one, the
- * served workspace's own key; null only for a bare `/`. `built` says whether the new app is served.
+ * served workspace's own key; null only for a bare `/`.
  *
- * Built (tasks-rmvi, Review move D): `/tasks/<id>[/diff|/file]` go to `/p/<key>/tasks/<id>[/diff|/file]`
- * and `/review` to `/p/<key>/review`; tasks-9xvs: `/list`, `/board`, `/graph` and `/insights` go to `/p/<key>/list|board|graph|insights`; `/` goes to `/p/<key>` when the link named a workspace. The query
- * (`review=`, `file=`, `path=`, `evidence=`, `tab=`) rides along; `ws` is settled by the caller and
- * already stripped. Unbuilt: every one of these falls back to the same path under `/legacy/`.
- * `/legacy/…` itself is never redirected here: the old page keeps working unchanged.
+ * `/tasks/<id>[/diff|/file]` go to `/p/<key>/tasks/<id>[/diff|/file]`, `/review` to `/p/<key>/review`,
+ * `/list`, `/board`, `/graph` and `/insights` to `/p/<key>/list|board|graph|insights`, and `/` to
+ * `/p/<key>` when the link named a workspace. The query (`review=`, `file=`, `path=`, `evidence=`,
+ * `tab=`, `task=`) rides along; `ws` is settled by the caller and already stripped. `/legacy/<x>` (the
+ * removed old page's prefix) is answered by the caller with a redirect to `/<x>`, which lands here.
  */
 const TASK_PAGE = /^\/tasks\/([^/]+)(\/(?:diff|file))?\/?$/;
-export const pageRedirect = (path: string, rest: string, key: string | null, built: boolean): string => {
-  if (path === "/") return built ? (key !== null ? `/p/${key}${rest}` : `/${rest}`) : `/legacy/${rest}`;
+export const pageRedirect = (path: string, rest: string, key: string | null): string => {
+  if (path === "/") return key !== null ? `/p/${key}${rest}` : `/${rest}`;
   if (path.startsWith("/p/") || path === "/inbox") return `${path}${rest}`;
-  if (built && key !== null) {
+  if (key !== null) {
     const task = TASK_PAGE.exec(path);
     if (task !== null) return `/p/${key}/tasks/${task[1]!}${task[2] ?? ""}${rest}`;
     if (/^\/review\/?$/.test(path)) return `/p/${key}/review${rest}`;
     const view = /^\/(list|board|graph|insights)\/?$/.exec(path);
     if (view !== null) return `/p/${key}/${view[1]!}${rest}`;
   }
-  return `/legacy${path}${rest}`;
+  return `${path}${rest}`;
 };
 
 /** Request header naming the project (workspace key, `<folder>-<6hex>`) an `/api/rpc` call is for. */
@@ -257,7 +236,7 @@ export const appFile = async (urlPath: string, dist: string | null = appDistDir(
   });
 };
 
-/** Is the new app built (or embedded) in this run? When not, `/` falls back to the legacy page. */
+/** Is the app built (or embedded) in this run? When not, page routes answer 503 with the build command. */
 export const appBuilt = async (dist: string | null = appDistDir()): Promise<boolean> => (await appFile("/index.html", dist)) !== null;
 
 export const startWebServer = async (options: WebServerOptions): Promise<WebServer> => {
@@ -282,7 +261,7 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
     dispatchRpc({ v: PROTOCOL_VERSION, method, root: active.root, params }, provide, { actor });
   // Project addressing (W10): every /api/rpc call may name its project by key; the
   // key resolves through the machine registry. The active workspace is the
-  // fallback for calls without one (the legacy page). Projects other than the
+  // fallback for calls without one (no project header). Projects other than the
   // active one are opened lazily, kept for the server's life, and tailed so
   // their events reach /ws tagged with their key.
   const activeKey = (): string => workspaceKey(active.root);
@@ -346,12 +325,6 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
       },
     });
   };
-  const threads = (): ReturnType<typeof reviewThreads> => reviewThreads(active.surface.store);
-  const issueWire = async (id: string): Promise<ReviewIssueLike | null> => {
-    const outcome = await call("issue.show", { id });
-    if (!outcome.ok || typeof outcome.value !== "object" || outcome.value === null) return null;
-    return outcome.value as ReviewIssueLike;
-  };
   const dev = options.dev ?? false;
   const appDist = options.appDist === undefined ? appDistDir() : options.appDist;
   const startedAt = new Date().toISOString();
@@ -379,40 +352,16 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
   const live = port === 0 ? null : await probeWebServer(webProbeUrl(host, port));
   if (live !== null) throw new PortBusyError(port, live);
 
-  let shellGeneration = 0;
-  let reloadWaiters: Array<((chunk: string) => void) | null> = [];
   const stopWatches: Array<() => void> = [];
   const stopWatching = (): void => { for (const stop of stopWatches) stop(); };
-  if (dev) {
-    // mtime polling rather than fs.watch: one file, no watcher-type variance across runtimes.
-    let lastMtime = 0;
-    const ticker = setInterval(() => {
-      void (async (): Promise<void> => {
-        try {
-          const stats = await stat(shellPath());
-          if (lastMtime !== 0 && stats.mtimeMs !== lastMtime) shellGeneration += 1;
-          lastMtime = stats.mtimeMs;
-        } catch { /* shell gone; keep last generation */ }
-      })();
-    }, 400);
-    stopWatches.push(() => clearInterval(ticker));
-  }
   // Live review (D-02): a native watcher on each task's worktree and one on
-  // the repo's branch refs push a named SSE frame — `event: review` with
-  // `{id, reason: "worktree"|"branch"}` — down GET /events; the mounted review
-  // island re-fetches its payload instead of the page reloading. The watched
-  // set is re-derived from the board every few seconds, so `tk work`-created
-  // worktrees join without a server restart. Unnamed `data: reload` frames
-  // stay reserved for the dev shell ticker and workspace repoints.
+  // the repo's branch refs push a `{type: "review", id, reason: "worktree"|"branch"}`
+  // frame down `/ws`; the open review screens re-fetch instead of reloading. The
+  // watched set is re-derived from the board every few seconds, so
+  // `tk work`-created worktrees join without a server restart.
   const watchedWorktrees = new Map<string, { watcher: FSWatcher; ids: Set<string> }>();
-  const broadcastReload = (): void => {
-    for (const waiter of reloadWaiters) waiter?.(`data: reload\n\n`);
-  };
-  /** JSON-encoded payload: an id can never inject extra SSE lines. */
   function broadcastReview(id: string, reason: "worktree" | "branch"): void {
     publishWs(wsReviewFrame(activeKey(), id, reason));
-    const frame = `event: review\ndata: ${JSON.stringify({ id, reason })}\n\n`;
-    for (const waiter of reloadWaiters) waiter?.(frame);
   }
   // Branch-ref watch: one watcher pair per active repo (refs/heads recursive +
   // packed-refs in the common dir). git runs only on a refs event (head
@@ -544,15 +493,11 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
   });
   void syncWorktreeWatch();
   // Event wire (D-03): one tail of the active workspace's `.tasks/events.jsonl`
-  // pushes every appended line down GET /events as a named SSE frame —
-  // `event: task` with the `WatchEvent` JSON — whoever wrote it (CLI, TUI,
-  // agents, this server's own RPC). The tail follows `open()` repoints; GET
-  // /api/events reads the same log directly.
-  /** JSON-encoded payload: user text in an event can never inject extra SSE lines. */
+  // pushes every appended line down `/ws` — whoever wrote it (CLI, TUI, agents,
+  // this server's own RPC). The tail follows `open()` repoints; GET /api/events
+  // reads the same log directly.
   function broadcastTask(event: WatchEvent, project: string): void {
     publishWs(wsEventFrame(project, event));
-    const frame = `event: task\ndata: ${JSON.stringify(event)}\n\n`;
-    for (const waiter of reloadWaiters) waiter?.(frame);
   }
   let eventTail: { tasksDir: string; handle: TailHandle } | null = null;
   const stopEventTail = (): void => {
@@ -645,109 +590,47 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
         if (httpServer.upgrade(request, { data: {} })) return undefined;
         return json({ error: { kind: "invalid_params", message: "/ws needs a WebSocket upgrade" } }, 426);
       }
-      // Qualified addresses (tasks-c2g8): `/tasks/<key>:<id>[/diff|file]`, `/p/<key>/tasks/<id>/diff|file` and
-      // `review=<key>:<id>,…` name their workspace; settle it like a `?ws=` link and land on the old page under
-      // /legacy/ (through `pageRedirect`). (`/p/<key>/tasks/<id>` itself is the new app's route and is not rewritten.)
-      const built = await appBuilt(appDist);
-      const qualified = request.method === "GET" ? await qualifiedAddress(url, built) : null;
-      if (qualified !== null) {
-        if ("error" in qualified) return workspacePage(400, rejectedWorkspaceBody(url.pathname, qualified.error, active.root));
-        return workspaceLink(request, qualified.url, qualified.root, false, (root, rest) =>
-          qualified.url.pathname.startsWith("/legacy/") ? `${qualified.url.pathname}${rest}` : pageRedirect(qualified.url.pathname, rest, workspaceKey(root), built));
+      // `/legacy[/…]` is the removed old page: its address lands on the same address without the prefix (leading
+      // slashes collapsed, so `/legacy//host` can never become a protocol-relative redirect), which the rules below
+      // then send to the matching `/p/<key>/…` page.
+      if (request.method === "GET" && (url.pathname === "/legacy" || url.pathname.startsWith("/legacy/"))) {
+        const rest = url.pathname.slice("/legacy".length).replace(/^\/+/, "/");
+        return seeOther(`${rest === "" ? "/" : rest}${url.search}`);
       }
-      // Page routing (W15). `/legacy/…` is the old hand-written page; `/`, `/p/<key>/…`, `/review` and
-      // `/inbox` are the new app; the old un-prefixed page URLs (the links `tk finish` and `tk review` print)
-      // redirect into one of the two.
+      // Page routing (W15). `/`, `/p/<key>/…` and `/inbox` are the app's own routes; the old un-prefixed page URLs
+      // (the links `tk finish` and `tk review` print) redirect into `/p/<key>/…`.
       const isPageRoute = (path: string): boolean =>
         path === "/" || /^\/(?:list|board|graph|insights|review)\/?$/.test(path) || /^\/tasks\/[^/]+(?:\/(?:diff|file))?\/?$/.test(path);
-      const legacyPath = url.pathname === "/legacy" ? "/" : url.pathname.startsWith("/legacy/") ? url.pathname.slice("/legacy".length) : null;
-      if (request.method === "GET" && url.pathname === "/legacy") return seeOther(`/legacy/${url.search}`);
-      const wsParam = url.searchParams.get(WORKSPACE_PARAM);
-      const viewPath = legacyPath ?? url.pathname;
-      const isLegacyView = legacyPath !== null && isPageRoute(legacyPath);
-      const isOldForm = legacyPath === null && url.pathname !== "/" && isPageRoute(url.pathname);
-      const isNewApp = legacyPath === null && (url.pathname === "/" || /^\/inbox\/?$/.test(url.pathname) || url.pathname.startsWith("/p/"));
-      if (request.method === "GET" && (isLegacyView || isOldForm || isNewApp)) {
-        // `?ws=<workspace>` (and the legacy `?path=` on the views — on /tasks/:id/file it is the file) names the
-        // workspace the link was printed in: settle it before anything loads so the first data fetch already
-        // reads that workspace. Where the link lands: a plain /tasks/:id and `/` go to the new app's
-        // `/p/<key>/…`; everything else to the same page under /legacy/.
-        const legacy = isPageRoute(viewPath) && /^\/(?:list|board|graph|insights|review)\/?$/.test(viewPath) && url.searchParams.has("path");
-        const wanted = wsParam ?? (legacy ? url.searchParams.get("path") : null);
-        if (wanted !== null) {
-          return workspaceLink(request, url, wanted, legacy, (root, rest) =>
-            legacyPath !== null ? `${url.pathname}${rest}` : pageRedirect(viewPath, rest, workspaceKey(root), built));
-        }
-        if (isOldForm) return seeOther(pageRedirect(url.pathname, url.search, workspaceKey(active.root), built));
-        if (isNewApp) {
-          if (built) {
-            const asset = url.pathname === "/" ? null : await appFile(url.pathname, appDist);
-            if (asset !== null) return asset;
-            return (await appFile("/index.html", appDist))!;
-          }
-          // Built assets missing (a source checkout that never built the app): the old page keeps `/`, and
-          // `/p/<key>/tasks/<id>` falls back to that workspace's legacy task page.
-          const project = /^\/p\/([^/]+)(?:\/tasks\/([^/]+)|\/(review))?\/?$/.exec(url.pathname);
-          if (project !== null) {
-            let workspace: { path: string };
-            try { workspace = await resolveWorkspaceKey(decodeURIComponent(project[1]!)); } catch (error) {
-              if (error instanceof QualifiedIdError) return workspacePage(400, rejectedWorkspaceBody(url.pathname, error.message, active.root));
-              throw error;
-            }
-            const next = new URL(url);
-            next.searchParams.set(WORKSPACE_PARAM, workspace.path);
-            const legacyTarget = project[2] !== undefined ? `/legacy/tasks/${project[2]}` : project[3] !== undefined ? "/legacy/review" : "/legacy/";
-            return workspaceLink(request, next, workspace.path, false, (_root, rest) => `${legacyTarget}${rest}`);
-          }
-          if (url.pathname !== "/") return seeOther(`/legacy/${url.search}`);
-        }
-        const shell = embeddedLegacy.appHtml !== null ? await Bun.file(String(embeddedLegacy.appHtml)).text() : await readFile(shellPath(), "utf8");
-        return new Response(shell, { headers: { "content-type": "text/html; charset=utf-8" } });
+      const isOldForm = url.pathname !== "/" && isPageRoute(url.pathname);
+      const isNewApp = url.pathname === "/" || /^\/inbox\/?$/.test(url.pathname) || url.pathname.startsWith("/p/");
+      const isPage = request.method === "GET" && (isOldForm || isNewApp);
+      // Not built (a source checkout that never built the app): say how, change nothing (no `?ws=` repoint).
+      if (isPage && !(await appBuilt(appDist))) return buildNeededPage();
+      // Qualified addresses (tasks-c2g8): `/tasks/<key>:<id>[/diff|file]` and `review=<key>:<id>,…` name their
+      // workspace; settle it like a `?ws=` link and land on `/p/<key>/…` (through `pageRedirect`). (`/p/<key>/tasks/<id>`
+      // itself is the app's route and is not rewritten.)
+      const qualified = request.method === "GET" ? await qualifiedAddress(url) : null;
+      if (qualified !== null) {
+        if ("error" in qualified) return workspacePage(400, rejectedWorkspaceBody(url.pathname, qualified.error, active.root));
+        return workspaceLink(request, qualified.url, qualified.root, false, (root, rest) => pageRedirect(qualified.url.pathname, rest, workspaceKey(root)));
       }
-      // Built-app files (`/_app/*`, favicon): only the new app owns them.
-      if (request.method === "GET" && legacyPath === null && url.pathname !== "/api/status" && !url.pathname.startsWith("/api/") && !url.pathname.startsWith("/assets/") && url.pathname !== "/events") {
+      if (isPage) {
+        // `?ws=<workspace>` (and `?path=` on the views — on /tasks/:id/file it is the file) names the workspace the
+        // link was printed in: settle it before anything loads so the first data fetch already reads that workspace.
+        const viaPath = /^\/(?:list|board|graph|insights|review)\/?$/.test(url.pathname) && url.searchParams.has("path");
+        const wanted = url.searchParams.get(WORKSPACE_PARAM) ?? (viaPath ? url.searchParams.get("path") : null);
+        if (wanted !== null) {
+          return workspaceLink(request, url, wanted, viaPath, (root, rest) => pageRedirect(url.pathname, rest, workspaceKey(root)));
+        }
+        if (isOldForm) return seeOther(pageRedirect(url.pathname, url.search, workspaceKey(active.root)));
+        const asset = url.pathname === "/" ? null : await appFile(url.pathname, appDist);
+        if (asset !== null) return asset;
+        return (await appFile("/index.html", appDist))!;
+      }
+      // Built-app files (`/_app/*`, favicon): only the app owns them.
+      if (request.method === "GET" && !url.pathname.startsWith("/api/")) {
         const asset = await appFile(url.pathname, appDist);
         if (asset !== null) return asset;
-      }
-      if (request.method === "GET" && url.pathname === "/assets/review-island.js") {
-        const bundle = await islandBundleFor(dev);
-        if (bundle === null) return json({ error: { kind: "runtime", message: "review island bundle failed to build" } }, 500);
-        return new Response(bundle, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" } });
-      }
-      if (request.method === "GET" && url.pathname === "/events") {
-        let generation = shellGeneration;
-        // Long-lived stream: Bun's default 10s idle timeout would otherwise cut it.
-        httpServer.timeout(request, 0);
-        let drop = (): void => {};
-        const stream = new ReadableStream<Uint8Array>({
-          start: (controller) => {
-            const encoder = new TextEncoder();
-            let tick: ReturnType<typeof setInterval> | undefined;
-            // A stream can close without the abort signal (client cancel,
-            // server-side timeout); the waiter must leave the broadcast list
-            // then, or the next frame throws on a closed controller.
-            const waiter = (chunk: string): void => {
-              try { controller.enqueue(encoder.encode(chunk)); } catch { drop(); }
-            };
-            drop = (): void => {
-              clearInterval(tick);
-              reloadWaiters = reloadWaiters.filter((entry) => entry !== waiter);
-              try { controller.close(); } catch { /* already closed */ }
-            };
-            waiter(`retry: 2000\n\n`);
-            reloadWaiters.push(waiter);
-            tick = setInterval(() => {
-              if (shellGeneration !== generation) {
-                generation = shellGeneration;
-                waiter(`data: reload\n\n`);
-              }
-            }, 250);
-            // Idleness guard: the SSE channel only matters while the page is open.
-            request.signal.addEventListener("abort", () => drop());
-          },
-          cancel: () => drop(),
-        });
-        return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
       }
       if (request.method === "POST" && url.pathname === "/api/rpc") {
         // 1 MiB body cap: RPC params are small JSON documents; anything larger
@@ -771,7 +654,7 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
         const params = "params" in envelope && envelope.params !== null && typeof envelope.params === "object" && !Array.isArray(envelope.params)
           ? envelope.params as Record<string, unknown>
           : {};
-        // W10: `x-tk-project: <key>` names the project; without it the active workspace answers (legacy page).
+        // W10: `x-tk-project: <key>` names the project; without it the active workspace answers.
         const projectKey = request.headers.get(PROJECT_HEADER)?.trim() ?? "";
         if (projectKey === ALL_PROJECTS) {
           // No root: a fan-out verb answers for every registered project ({ workspaces, skipped }); others fail root_invalid.
@@ -808,11 +691,6 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
           .map(toWatchEvent);
         return json({ events, dropped: 0, workspace: active.root });
       }
-      if (request.method === "GET" && url.pathname === "/api/board") {
-        const board = await call("board.get");
-        if (!board.ok) return json({ error: board.error }, errorStatus(board.error.kind));
-        return json(board.value);
-      }
       const blobMatch = /^\/api\/issue\/([^/]+)\/blob\/([^/]+)$/.exec(url.pathname);
       if (request.method === "GET" && blobMatch !== null) {
         const id = decodeURIComponent(blobMatch[1]!);
@@ -826,102 +704,6 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
         const content = outcome.value;
         if (content === null) return json({ error: { kind: "runtime", message: `no stored blob for ${ref}` } }, 404);
         return new Response(content.bytes as unknown as BodyInit, { headers: { "content-type": content.meta.mime, "cache-control": "no-store", ...BLOB_SECURITY_HEADERS } });
-      }
-      const issueMatch = /^\/api\/issue\/([^/]+)(\/[a-z-]+)?$/.exec(url.pathname);
-      if (request.method === "POST" && issueMatch !== null) {
-        const id = decodeURIComponent(issueMatch[1]!);
-        const action = issueMatch[2] ?? "";
-        const input = await body();
-        const text = (key: string): string | undefined => { const value = input[key]; return typeof value === "string" ? value : undefined; };
-        const outcome = await (async (): Promise<RpcOutcome> => {
-          if (action === "/comment") return call("issue.comment", { id, body: text("text") ?? "" });
-          if (action === "/detach-blob") return call("issue.detachBlob", { id, ref: text("ref") ?? "" });
-          if (action === "/claim") return call("issue.claim", { id });
-          if (action === "/archive") return call("issue.archive", { id });
-          if (action === "/unarchive") return call("issue.unarchive", { id });
-          if (action === "/sprint-add") return call("sprint.add", { id });
-          if (action === "/sprint-remove") return call("sprint.remove", { id });
-          const patch: Record<string, unknown> = {};
-          if (input["title"] !== undefined) patch["title"] = text("title");
-          if (input["description"] !== undefined) patch["description"] = text("description");
-          if (input["status"] !== undefined) patch["status"] = text("status");
-          if (input["priority"] !== undefined) patch["priority"] = Number(input["priority"]);
-          if (input["assignee"] !== undefined) patch["assignee"] = input["assignee"] === null ? null : text("assignee");
-          return call("issue.update", { id, ...patch });
-        })();
-        if (!outcome.ok) return json({ error: outcome.error }, errorStatus(outcome.error.kind));
-        return json({ ok: true });
-      }
-      if (request.method === "POST" && url.pathname === "/api/sprint/start") {
-        const input = await body();
-        const started = await call("sprint.start", { name: typeof input["name"] === "string" ? input["name"] : "", carry: input["carry"] === true });
-        if (!started.ok) return json({ error: started.error }, errorStatus(started.error.kind));
-        const value = started.value as { sprint: unknown; moved: unknown };
-        return json({ ok: true, sprint: value.sprint, moved: value.moved });
-      }
-      if (request.method === "POST" && url.pathname === "/api/sprint/close") {
-        const closed = await call("sprint.close");
-        if (!closed.ok) return json({ error: closed.error }, errorStatus(closed.error.kind));
-        const value = closed.value as { sprint: unknown; moved: unknown };
-        return json({ ok: true, sprint: value.sprint, moved: value.moved });
-      }
-      const reviewParts = url.pathname.startsWith("/api/review/")
-        ? url.pathname.split("/").filter((part) => part !== "")
-        : null;
-      if (reviewParts !== null) {
-        // Legacy REST skin over `reviewOps` (@tasks/review/data), the same operations the review.* verbs call.
-        const rid = decodeURIComponent(reviewParts[2] ?? "");
-        const sub = reviewParts[3] ?? "";
-        const ops = reviewOps(active.surface);
-        const reply = <T>(outcome: ReviewOpOutcome<T>, wrap: (value: T) => unknown = (value) => value): Response => {
-          if (outcome.ok) return json(wrap(outcome.value));
-          const { kind, message } = outcome.error;
-          return json({ error: { kind: kind === "not_found" || kind === "validation" ? "runtime" : kind, message } }, kind === "not_found" || kind === "missing" ? 404 : 400);
-        };
-        const unsupported = (): Response => json({ error: { kind: "runtime", message: "unsupported method" } }, 405);
-        // Unknown routes still 404 on an unknown task first, as before.
-        if ((await issueWire(rid)) === null) return json({ error: { kind: "runtime", message: `no issue ${rid}` } }, 404);
-        if (sub === "" && request.method === "GET") return reply(await ops.get(rid));
-        if (sub === "taskview" && request.method === "GET") return reply(await ops.taskview(rid));
-        if (sub === "file" && (request.method === "GET" || request.method === "PUT")) {
-          const path = url.searchParams.get("path") ?? "";
-          if (request.method === "GET") return reply(await ops.fileRead(rid, { path, side: url.searchParams.get("side"), render: url.searchParams.get("render") }));
-          const input = await body();
-          return reply(await ops.fileWrite(rid, { path, contents: input["contents"] }), () => ({ ok: true }));
-        }
-        if (sub === "commit" && request.method === "POST") {
-          const input = await body();
-          return reply(await ops.commit(rid, typeof input["message"] === "string" ? input["message"] : ""), (value) => ({ ok: true, sha: value.sha, report: value.report }));
-        }
-        if (sub === "pr" && request.method === "POST") return reply(await ops.pr(rid), (value) => ({ ok: true, op: value.op, pr: value.pr }));
-        if (sub === "comments" && reviewParts[4] === "send" && request.method === "POST") {
-          // Explicit batched send: open -> sent, delivered as cards. Optional {ids} narrows the batch.
-          const input = await body();
-          return reply(await ops.send(rid, Array.isArray(input["ids"]) ? input["ids"].filter((entry): entry is string => typeof entry === "string") : undefined));
-        }
-        if (sub === "threads") {
-          const threadId = reviewParts[4] === undefined ? null : decodeURIComponent(reviewParts[4]);
-          const tail = reviewParts[5] === undefined ? null : decodeURIComponent(reviewParts[5]);
-          if (request.method === "GET") return reply(await ops.threadList(rid));
-          if (threadId === null) return request.method === "POST" ? reply(await ops.threadCreate(rid, await body())) : unsupported();
-          const input = await body();
-          if (request.method === "POST" && tail === null) return reply(await ops.threadReply(rid, threadId, input["body"]));
-          if (request.method === "POST" && tail === "status") return reply(await ops.threadSetStatus(rid, threadId, input["status"]));
-          if (request.method === "POST" && tail === "resolve") {
-            try { return json(await reviewThreads(active.surface.store).setResolved(rid, threadId, { resolved: input["resolved"] === true })); }
-            catch (cause) { if (cause instanceof ReviewCommentStoreError) return json({ error: { kind: "runtime", message: cause.message } }, 404); throw cause; }
-          }
-          if (request.method === "PUT" && tail !== null) return reply(await ops.threadEditComment(rid, threadId, tail, input["body"]));
-          return unsupported();
-        }
-        return json({ error: { kind: "runtime", message: `unknown review route ${sub}` } }, 404);
-      }
-      if (request.method === "POST" && url.pathname === "/api/issue") {
-        const input = await body();
-        const created = await call("issue.create", { title: typeof input["title"] === "string" ? input["title"] : "", priority: typeof input["priority"] === "number" ? input["priority"] : 2 });
-        if (!created.ok) return json({ error: created.error }, errorStatus(created.error.kind));
-        const value = created.value as { id: string };
-        return json({ ok: true, id: value.id });
       }
       return json({ error: { kind: "not_found", message: `no route: ${request.method} ${url.pathname}` } }, 404);
       },
@@ -982,23 +764,17 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
    * `review=<key>:<id>,…`. Review entries for the addressed workspace become plain ids; entries naming another
    * workspace are dropped (one page shows one workspace). Null when the address is not qualified.
    */
-  const qualifiedAddress = async (url: URL, built: boolean): Promise<{ url: URL; root: string } | { error: string } | null> => {
-    // `/legacy/…` carries the same page routes; the rewrite keeps the prefix. While the new app is built, every
-    // `/p/<key>/tasks/<id>[/diff|/file]` is its own route (the review screens live there), so it is not rewritten;
-    // unbuilt, those routes fall back to the legacy page, so they are rewritten like the others.
-    const legacyPrefix = url.pathname.startsWith("/legacy/") ? "/legacy" : "";
-    const path = url.pathname.slice(legacyPrefix.length);
-    const project = legacyPrefix !== "" || built ? null : /^\/p\/([^/]+)(\/tasks\/[^/]+(?:\/(?:diff|file))?\/?)$/.exec(path);
+  const qualifiedAddress = async (url: URL): Promise<{ url: URL; root: string } | { error: string } | null> => {
+    const path = url.pathname;
     const inPath = /^\/tasks\/([^/]+?)(\/(?:diff|file))?\/?$/.exec(path);
     const pathQualified = inPath === null ? null : parseQualifiedId(decodeURIComponent(inPath[1]!));
     const reviewRaw = url.searchParams.get(REVIEW_PARAM);
-    const reviewQualified = reviewRaw !== null && (!built || !path.startsWith("/p/")) && reviewRaw.split(",").some((entry) => parseQualifiedId(entry.trim()) !== null);
-    if (project === null && pathQualified === null && !reviewQualified) return null;
+    const reviewQualified = reviewRaw !== null && !path.startsWith("/p/") && reviewRaw.split(",").some((entry) => parseQualifiedId(entry.trim()) !== null);
+    if (pathQualified === null && !reviewQualified) return null;
     try {
-      let key: string | null = project === null ? null : decodeURIComponent(project[1]!);
+      let key: string | null = null;
       const next = new URL(url);
-      if (project !== null) next.pathname = project[2]!;
-      else if (pathQualified !== null) { key = pathQualified.key; next.pathname = `${legacyPrefix}/tasks/${encodeURIComponent(pathQualified.id)}${inPath![2] ?? ""}`; }
+      if (pathQualified !== null) { key = pathQualified.key; next.pathname = `/tasks/${encodeURIComponent(pathQualified.id)}${inPath![2] ?? ""}`; }
       if (key === null && reviewRaw !== null) key = reviewRaw.split(",").map((entry) => parseQualifiedId(entry.trim())).find((q) => q !== null)?.key ?? null;
       if (key === null) return null;
       const workspace = await resolveWorkspaceKey(key);
@@ -1008,8 +784,8 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
           const q = parseQualifiedId(entry);
           if (q === null) kept.push(entry);
           else if ((await resolveWorkspaceKey(q.key)).path === workspace.path) kept.push(q.id);
-          // The new app reviews a bundle across projects: another project's entry stays qualified for it.
-          else if (built) kept.push(entry);
+          // The app reviews a bundle across projects: another project's entry stays qualified for it.
+          else kept.push(entry);
         }
         if (kept.length > 0) next.searchParams.set(REVIEW_PARAM, kept.join(","));
         else next.searchParams.delete(REVIEW_PARAM);
@@ -1070,12 +846,11 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
     void recordWorkspace(discovered);
     // Keys a client asked /ws to watch must outlive the repoint: the old root is now an "extra" project.
     for (const key of watchedKeys) if (key !== workspaceKey(discovered)) void resolveProject(key);
-    broadcastReload();
     return { ok: true };
   };
 
   /**
-   * `GET <shell route>?ws=<workspace>`: a link tk printed in some workspace.
+   * `GET <page route>?ws=<workspace>`: a link tk printed in some workspace.
    * Any web page can make the browser GET localhost, so this state-changing
    * URL is guarded, never weaker than POST /api/open:
    *  - the path must be a real tasks workspace (`discoverWorkspace`, the same
@@ -1091,12 +866,12 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
    * Other query parameters ride through untouched.
    */
   const workspaceLink = async (
-    request: Request, url: URL, wanted: string, legacy: boolean,
+    request: Request, url: URL, wanted: string, dropPath: boolean,
     locate: (root: string, rest: string) => string,
   ): Promise<Response> => {
     const target = new URL(url);
     target.searchParams.delete(WORKSPACE_PARAM);
-    if (legacy) target.searchParams.delete("path");
+    if (dropPath) target.searchParams.delete("path");
     const found = await discoverWorkspace(wanted);
     if (!found.ok) return workspacePage(400, rejectedWorkspaceBody(wanted, found.message, active.root));
     const location = locate(found.root, target.search);
@@ -1129,7 +904,6 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
     // covers every stop path — a hosting daemon must drop its reference here.
     options.onStopped?.();
     stopWatching?.();
-    reloadWaiters = [];
     publishWs = () => {};
     crossTail?.stop();
     crossTail = null;

@@ -2,7 +2,7 @@
 
 const PROJECT_PATH = /^\/p\/([^/]+)/;
 
-/** The project key in a page path, or null (`/`, `/review`, `/inbox`, `/legacy/…`). */
+/** The project key in a page path, or null (`/`, `/review`, `/inbox`). */
 export const projectFromPath = (pathname: string): string | null => {
   const match = PROJECT_PATH.exec(pathname);
   if (match === null) return null;
@@ -12,9 +12,6 @@ export const projectFromPath = (pathname: string): string | null => {
 /** `/p/<key>/tasks/<id>`: where a task lives. */
 export const taskPath = (project: string, id: string): string =>
   `/p/${encodeURIComponent(project)}/tasks/${encodeURIComponent(id)}`;
-
-/** The same task on the legacy page (full task view until the rewrite moves it over). */
-export const legacyTaskPath = (id: string): string => `/legacy/tasks/${encodeURIComponent(id)}`;
 
 /** Other projects a `?review=<key>:<id>,…` bundle names: the page watches them too. */
 export const projectsFromSearch = (search: string): readonly string[] => {
