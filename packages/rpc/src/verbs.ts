@@ -1,7 +1,7 @@
 import { HARNESS_REGISTRY } from '@tasks/domain';
 import { reviewOps } from '@tasks/review/data';
 import { Type, type Static, type TSchema } from 'typebox';
-import { ackAgentDeliveries, listWorkspaces, pendingAgentDeliveries, type FanoutEntry as SurfaceFanoutEntry, type FanoutEnvelope, type FanoutSkipped, type SprintStartOutcome, type TasksSurface } from '@tasks/surface';
+import { ackAgentDeliveries, addressToAgent, listWorkspaces, pendingAgentDeliveries, type FanoutEntry as SurfaceFanoutEntry, type FanoutEnvelope, type FanoutSkipped, type SprintStartOutcome, type TasksSurface } from '@tasks/surface';
 import { PROTOCOL_VERSION, VERBS_VERSION, type HelloResult, type RpcWireError } from './protocol.js';
 
 /**
@@ -221,7 +221,7 @@ const VERBS = {
   'issue.detach': verb('Detach a file from an issue by its path. Returns the updated issue.', Type.Object({ id, path: str() }), (surface, p) => surface.detach(p.id, p.path)),
   'issue.detachBlob': verb('Detach an attachment from an issue by its blob ref. Returns the updated issue.', Type.Object({ id, ref: str() }), (surface, p) => surface.detachBlob(p.id, p.ref)),
   'issue.comments': verb('List the comments on an issue by id. Returns an array of comments.', Type.Object({ id }), (surface, p) => surface.comments(p.id)),
-  'issue.comment': verb('Add a comment (body) to an issue by id. Returns the new comment.', Type.Object({ id, body: str() }), (surface, p) => surface.comment(p.id, p.body)),
+  'issue.comment': verb('Add a comment (body) to an issue by id. With toAgent, the comment is addressed to the agent that finished the task (the body is prefixed with @agent) and the Claude Code plugin delivers it to that session as its next prompt. Returns the new comment.', Type.Object({ id, body: str(), toAgent: Type.Optional(Type.Boolean()) }), (surface, p) => surface.comment(p.id, p.toAgent === true ? addressToAgent(p.body) : p.body)),
 
   'comments.list': verb('List the review comments on an issue by id. Returns an array of review comments.', Type.Object({ id }), (surface, p) => surface.reviewComments(p.id)),
   'comments.send': verb('Send review comments on an issue (all, or only the given comment ids) back to the agent. Returns the sent comments.', Type.Object({ id, ids: Type.Optional(Type.Array(str())) }), (surface, p) => surface.reviewCommentsSend(p.id, p.ids)),
@@ -261,7 +261,7 @@ const VERBS = {
   'views.duplicates': fanout(verb('Find likely duplicate issues; optional minSimilarity threshold. Returns groups of similar issues.', Type.Object({ workspaces: workspacesFilter(), minSimilarity: Type.Optional(Type.Number()) }), (surface, p) => surface.duplicates(p.minSimilarity))),
   'views.lint': fanout(verb('Lint issues for missing or inconsistent fields; optionally restrict by ids, type, or status. Returns the findings.', Type.Object({ workspaces: workspacesFilter(), ids: Type.Optional(Type.Array(str())), type: optStr(), status: optStr() }), (surface, p) => surface.lint({ ids: p.ids, type: p.type, status: p.status }))),
 
-  'agent.deliveries': fanout(verb('List the review deliveries not yet delivered to an agent session (session = the id `tk finish --session` recorded): review comments sent to the agent, approvals and rejections on tasks that session finished, oldest first. Returns { session, cursor, items: [{ seq, task, kind: comment|approved|rejected, at, actor, comment? }] }; ack the last seq with agent.ack once delivered.', Type.Object({ workspaces: workspacesFilter(), session: str() }), async (_surface, p) => ({ ok: true as const, value: await pendingAgentDeliveries(_surface.store.tasksDir, p.session) }))),
+  'agent.deliveries': fanout(verb('List the review deliveries not yet delivered to an agent session (session = the id `tk finish --session` recorded): review comments sent to the agent, approvals and rejections on tasks that session finished, oldest first. Returns { session, cursor, items: [{ seq, task, kind: comment|approved|rejected|note, at, actor, comment? }] }; ack the last seq with agent.ack once delivered.', Type.Object({ workspaces: workspacesFilter(), session: str() }), async (_surface, p) => ({ ok: true as const, value: await pendingAgentDeliveries(_surface.store.tasksDir, p.session) }))),
   'agent.ack': verb('Mark review deliveries up to seq as delivered to an agent session in this workspace, so agent.deliveries never lists them again. The cursor never moves back. Returns { session, cursor }.', Type.Object({ session: str(), seq: Type.Integer({ minimum: 0 }) }), async (surface, p) => ({ ok: true as const, value: await ackAgentDeliveries(surface.store.tasksDir, p.session, p.seq) })),
 
   'runtime.list': noParams('List the running agent runtimes (sessions) known to tk. Returns an array of runs.', (surface) => surface.runtimeList().then((value) => ({ ok: true as const, value }))),

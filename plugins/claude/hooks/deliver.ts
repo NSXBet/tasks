@@ -54,7 +54,7 @@ export interface Delivery {
   readonly project: { readonly key: string; readonly path: string };
   readonly seq: number;
   readonly task: string;
-  readonly kind: 'comment' | 'approved' | 'rejected';
+  readonly kind: 'comment' | 'approved' | 'rejected' | 'note';
   readonly at: string;
   readonly actor: string;
   readonly comment?: DeliveryComment;
@@ -105,10 +105,20 @@ export const formatPrompt = (items: readonly Delivery[], session: string, cwd: s
     const { task, project } = first;
     const tk = tkIn(project, cwd);
     const comments = group.filter((item) => item.kind === 'comment' && item.comment !== undefined);
-    const verdicts = group.filter((item) => item.kind !== 'comment');
-    const verdict = verdicts.at(-1);
-    const head = `Review on ${task} (project ${project.key})${verdict ? `: ${verdict.kind} by ${verdict.actor}` : ''}.`;
+    const notes = group.filter((item) => item.kind === 'note' && item.comment !== undefined);
+    const verdict = group.filter((item) => item.kind === 'approved' || item.kind === 'rejected').at(-1);
+    const onlyNotes = comments.length === 0 && verdict === undefined;
+    const head = onlyNotes ? `Note on ${task} (project ${project.key}).` : `Review on ${task} (project ${project.key})${verdict ? `: ${verdict.kind} by ${verdict.actor}` : ''}.`;
     const lines = [head];
+    if (notes.length > 0) {
+      lines.push(`${notes.length === 1 ? 'A note' : `${notes.length} notes`} addressed to you:`);
+      notes.forEach((item, index) => lines.push(`${notes.length === 1 ? '-' : `${index + 1})`} ${item.actor}: ${clip(item.comment!.body)}`));
+    }
+    if (onlyNotes) {
+      lines.push(`Act on it; \`${tk} show ${task}\` has the task record. If it changes the work, commit in the task worktree and \`${tk} finish ${task} --session ${session}\` again.`);
+      sections.push(lines.join('\n'));
+      continue;
+    }
     if (comments.length > 0) {
       lines.push(`${comments.length} review comment${comments.length === 1 ? '' : 's'} sent to you:`);
       comments.forEach((item, index) => {
@@ -158,7 +168,7 @@ export class ReviewWake {
   #ticking = false;
   #held: Delivery[] = [];
   /** Acks owed after a submit whose ack failed: retried every tick. */
-  #owedAcks: { path: string; seq: number }[] = [];
+  #owedAcks: { path: string; seq: number; claim: string }[] = [];
   #disposed = false;
   /** The engine dropped our prompt (the person stopped the session): wait for their next turn. */
   #paused = false;
@@ -229,7 +239,10 @@ export class ReviewWake {
   async #settleAcks(): Promise<void> {
     const owed = this.#owedAcks;
     this.#owedAcks = [];
-    for (const entry of owed) if (!(await this.#ack(entry.path, entry.seq))) this.#owedAcks.push(entry);
+    for (const entry of owed) {
+      if (await this.#ack(entry.path, entry.seq)) await this.#release(entry.claim);
+      else this.#owedAcks.push(entry);
+    }
   }
 
   async #deliver(): Promise<void> {
@@ -240,8 +253,13 @@ export class ReviewWake {
     if (fresh.length === 0) return;
     const won: ReturnType<typeof projectBatches> = [];
     for (const batch of projectBatches(fresh)) {
-      if (await this.#claim(`${batch.project.key}-${batch.lastSeq}`)) won.push(batch);
-      else this.host.log(`tk review wake: ${batch.project.key} up to seq ${batch.lastSeq} is being delivered by another process`);
+      const name = `${batch.project.key}-${batch.lastSeq}`;
+      if (await this.#claim(name)) {
+        // Claims are dropped once acked, so a process that read before another's ack can win the claim late: confirm the batch is still pending.
+        const again = await this.#fetch(0);
+        if (again !== null && again.some((item) => item.project.path === batch.project.path && item.seq === batch.lastSeq)) won.push(batch);
+        else await this.#release(name);
+      } else this.host.log(`tk review wake: ${batch.project.key} up to seq ${batch.lastSeq} is being delivered by another process`);
     }
     if (won.length === 0) return;
     const items = won.flatMap((batch) => batch.items);
@@ -253,6 +271,11 @@ export class ReviewWake {
       this.host.log(`tk review wake: prompt not taken (${drop}); will retry`);
       return;
     }
-    for (const batch of won) if (!(await this.#ack(batch.project.path, batch.lastSeq))) this.#owedAcks.push({ path: batch.project.path, seq: batch.lastSeq });
+    // The claim only guards the window between submit and ack (after the ack the cursor is past the batch, so nobody re-reads it): drop it with the ack.
+    for (const batch of won) {
+      const claim = `${batch.project.key}-${batch.lastSeq}`;
+      if (await this.#ack(batch.project.path, batch.lastSeq)) await this.#release(claim);
+      else this.#owedAcks.push({ path: batch.project.path, seq: batch.lastSeq, claim });
+    }
   }
 }

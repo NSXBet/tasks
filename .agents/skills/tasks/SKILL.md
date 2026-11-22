@@ -30,10 +30,16 @@ Work runs as one loop over the issue's status. Each action emits an event (`task
 3. **Prove the before state.** Capture current behavior — screenshot, log, output — and attach it: `tk attach <id> --evidence shot.png`. The record carries the proof, not your memory.
 4. **Implement.** Commits are the evidence of the work. Attach after-shots of the new state as you go (`task.evidence`).
 5. **Hand over.** `tk finish <id> --session <sid>` (or `TK_SESSION` env) stamps the session and finish time, derives the changeset from the recorded worktree/branch/base, and moves the task to `ready-to-review` — the single completion path. It prints a stat card (`N commits · +A −D · F files` plus the changes-view link) and, as its last line, the handoff line. Relay the stat card — never paste a diff into chat — then **end your message with the handoff line `tk finish` printed, unchanged**; `tk changes <id>` reprints the card (stale counts from the finish report when the branch is out of reach), not the line. One PR per task: `tk pr create <id>` pushes the branch and opens it via gh (recorded on the task); `tk pr sync <id>` pulls its state — only when asked, never polled; `tk pr merge <id>` / `tk pr close <id>` act on it via gh and keep the branch (`tk close <id>` prunes). Never mark done by hand; the recorded evidence is the proof of work. You're back at step 1 — `tk ready`.
-   **Wait for the verdict without polling:** run `tk watch <id> --until "status=approved|rejected,task=<id>"` (or
-   `tk watch <id> --until "type=task.comment,task=<id>"` for review comments) as a blocking call and act on the line it prints;
-   exit 124 means the `--timeout` (default 30m) passed with nothing new. At session start, `tk watch <id…> --drain` prints
-   whatever happened on your tasks while you were away. Cursors are per subscriber (`TK_SESSION`, or `--as <name>`).
+   **After `tk finish`, end your turn; the verdict comes to you.** With the tk Claude Code plugin installed
+   (`tk plugin install claude`), review comments sent to the agent, plain notes addressed to you
+   (`tk comment <id> --to-agent "…"`), approve and reject arrive as your session's next prompt, so do not block, poll or
+   sleep. That only works when `--session` is your real session id: in Claude Code run
+   `tk finish <id> --session "$CLAUDE_CODE_SESSION_ID"` (the id the plugin reads; `TK_SESSION` also works), never an
+   invented one. Without the plugin, or in another harness, fall back to blocking:
+   `tk watch <id> --until "status=approved|rejected,task=<id>"` (or `tk watch <id> --until "type=task.comment,task=<id>"`
+   for review comments) and act on the line it prints; exit 124 means the `--timeout` (default 30m) passed with nothing new.
+   At session start, `tk watch <id…> --drain` prints whatever happened on your tasks while you were away. Cursors are per
+   subscriber (`TK_SESSION`, or `--as <name>`).
 
    **The handoff line** is a markdown link whose text is the command to run and whose target is the web review:
 

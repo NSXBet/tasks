@@ -12,7 +12,11 @@ import { readEvents, type TaskEvent } from './log.js';
  * finishes it. Delivered, for tasks the session owns at the time of the event:
  *
  * - `comment`: a review comment moved to `sent` ("send to agent");
- * - `approved` / `rejected`: a status change to that verdict.
+ * - `approved` / `rejected`: a status change to that verdict;
+ * - `note`: a plain task comment addressed to the agent: its text starts with
+ *   `@agent` (`tk comment <id> --to-agent "…"`, the `toAgent` flag of the
+ *   `issue.comment` verb, or typed by hand in any comment box). Delivered with
+ *   the marker stripped.
  *
  * Exactly-once rides a per-session read cursor in `<tasksDir>/cursors.json`
  * (subscriber `agent:<session>`): `pending` lists events past it, `ack`
@@ -20,7 +24,19 @@ import { readEvents, type TaskEvent } from './log.js';
  * writes the log.
  */
 
-export type AgentDeliveryKind = 'comment' | 'approved' | 'rejected';
+export type AgentDeliveryKind = 'comment' | 'approved' | 'rejected' | 'note';
+
+/** The marker that addresses a plain task comment to the agent that finished the task. */
+export const AGENT_NOTE_MARKER = '@agent';
+
+/** The text of a comment addressed to the agent without the marker, or null when it is not addressed to it. */
+export const agentNoteBody = (text: string): string | null => {
+  const match = /^\s*@agent\b[:,]?\s*/i.exec(text);
+  return match === null ? null : text.slice(match[0].length).trim();
+};
+
+/** `body` addressed to the agent (the marker, once). */
+export const addressToAgent = (body: string): string => (agentNoteBody(body) !== null ? body : `${AGENT_NOTE_MARKER} ${body}`);
 
 export interface AgentDelivery {
   readonly seq: number;
@@ -28,7 +44,7 @@ export interface AgentDelivery {
   readonly kind: AgentDeliveryKind;
   readonly at: string;
   readonly actor: string;
-  /** Present for `comment`. */
+  /** Present for `comment` and `note` (a note has no file or line). */
   readonly comment?: {
     readonly id: string;
     readonly file: string | null;
@@ -72,6 +88,11 @@ export const deliveryOf = (event: TaskEvent): AgentDelivery | null => {
         body: typeof event.data['body'] === 'string' ? event.data['body'] : '',
       },
     };
+  }
+  if (event.type === 'task.comment' && event.data['kind'] === 'note' && typeof event.data['body'] === 'string') {
+    const body = agentNoteBody(event.data['body']);
+    if (body === null) return null;
+    return { ...base, kind: 'note', comment: { id: str(event.data['comment']) ?? '', file: null, line: null, location: null, body } };
   }
   return null;
 };

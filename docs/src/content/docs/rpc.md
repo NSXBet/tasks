@@ -82,7 +82,7 @@ One JSON object per line (NDJSON). Requests and responses both carry `v: 2` (`PR
 Call `hello` first. It returns the contract versions and the full method list:
 
 ```jsonc
-{ "tk": "tk", "protocol": 2, "verbs": 14, "methods": ["board.get", "comments.list", …] }
+{ "tk": "tk", "protocol": 2, "verbs": 15, "methods": ["board.get", "comments.list", …] }
 ```
 
 Clients must fail loudly on drift — `expectContract()` throws `ContractMismatch` when either version differs. `protocol` bumps on envelope changes (fields, error kinds); `verbs` bumps when methods, params, or result shapes change.
@@ -241,7 +241,7 @@ Verbs marked **fan-out** also accept `workspaces?: string[]` (registry keys); se
 | `issue.priority` | `{ id, priority }` |
 | `issue.labelAdd` / `issue.labelRemove` | `{ id, label }` |
 | `issue.note` | `{ id, body }` |
-| `issue.comment` | `{ id, body }` |
+| `issue.comment` | `{ id, body, toAgent? }` — `toAgent` prefixes the body with `@agent`, addressing the comment to the agent that finished the task (the Claude Code plugin delivers it as a `note`). `toAgent` added in `verbs: 15` |
 | `comments.list` | `{ id }` → `{ comments, counts }` — review comments of one task as cards `{ id, location, file, line, endLine, evidence, author, body, status, replies }`; `counts` is `{ total, open, sent, resolved, dismissed, unresolved, label, allResolved }` (`label` renders `N open · K ✓`) |
 | `comments.send` | `{ id, ids? }` → `{ sent, counts }` — explicit batched send: every `open` comment (or just `ids`) becomes `sent` in one transaction and is returned as cards; one summary issue comment records the batch. Nothing is delivered per-comment |
 | `comments.status` | `{ id, comment, status }` — move one comment to `open` (reopen), `resolved`, or `dismissed`; `sent` is reachable only through `comments.send` |
@@ -278,7 +278,7 @@ Verbs marked **fan-out** also accept `workspaces?: string[]` (registry keys); se
 | `views.duplicates` | fan-out; `{ minSimilarity? }` |
 | `views.lint` | fan-out; `{ ids?, type?, status? }` |
 | `workspaces.list` | — (no root needed) → `{ workspaces: [{ key, path, lastSeen }] }` — the machine-level [workspace registry](/architecture/#workspace-registry), most recently seen first. Named `workspaces.*` because `inbox.*` is taken by agent-run inbox entries |
-| `agent.deliveries` | fan-out; `{ session }` → `{ session, cursor, items: [{ seq, task, kind, at, actor, comment? }] }` — review deliveries for the agent session that finished a task (see [Agent deliveries](#agent-deliveries)) |
+| `agent.deliveries` | fan-out; `{ session }` → `{ session, cursor, items: [{ seq, task, kind: comment|approved|rejected|note, at, actor, comment? }] }` — review deliveries for the agent session that finished a task (see [Agent deliveries](#agent-deliveries)) |
 | `agent.ack` | `{ session, seq }` → `{ session, cursor }` — marks that workspace's deliveries up to `seq` delivered; the cursor never moves back |
 | `runtime.list` | — |
 | `runtime.activity` | `{ limit? }` |
@@ -315,9 +315,9 @@ The actor identity for mutations comes from the workspace (the daemon's store ac
 `agent.deliveries` / `agent.ack` (verbs 13) are what the [Claude Code plugin](/integrations/#claude-code-plugin-review-wake) polls so a reviewer's actions reach the agent session that handed the task over. Logic: `packages/surface/src/events/agent-deliveries.ts`.
 
 - Ownership comes from the event log: a task belongs to the session named in its latest finish line (`task.status` to `ready-to-review` carrying `data.session`, written by `tk finish --session`) until another session finishes it.
-- Delivered kinds, for tasks the session owns at the time of the event: `comment` (a review comment moved to `sent`; `comment: { id, file, line, location, body }`), `approved`, `rejected` (a `task.status` to that verdict).
+- Delivered kinds, for tasks the session owns at the time of the event: `comment` (a review comment moved to `sent`; `comment: { id, file, line, location, body }`), `approved`, `rejected` (a `task.status` to that verdict), and `note` (a plain task comment whose text starts with `@agent`, the marker `tk comment <id> --to-agent` / `issue.comment` with `toAgent` adds; delivered with the marker stripped and `comment.file`/`line` null; added in `verbs: 15`).
 - The cursor is the subscriber `agent:<session>` in that workspace's `.tasks/cursors.json`. `agent.deliveries` is a read: it lists items with `seq` past the cursor (oldest first) until `agent.ack` moves the cursor to the last delivered `seq`.
-- Rootless on the daemon it fans out over every registered workspace like the other fan-out reads; `tk deliveries --session <sid> [--wait <sec>] --json` flattens the envelope to `{ session, items: [{ project: { key, path }, …item }], skipped }` (one workspace registered under two spellings is read once) and `tk deliveries ack --session <sid> --root <path> --seq N` acks one project.
+- Rootless on the daemon it fans out over every registered workspace like the other fan-out reads; `tk deliveries --session <sid> [--wait <sec>] --json` flattens the envelope to `{ session, items: [{ project: { key, path }, …item }], skipped }` (one workspace registered under two spellings is read once; the CLI passes the `workspaces` filter so registry entries whose `.tasks/` is gone, or that sit under the OS temp dir unless `TK_STATE_DIR` is set, are not opened on every poll) and `tk deliveries ack --session <sid> --root <path> --seq N` acks one project.
 
 ### Resource leases
 

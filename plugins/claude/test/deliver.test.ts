@@ -10,6 +10,11 @@ const comment = (seq: number, task = 'tasks-x1', project = P1, body = `fix ${seq
 });
 const verdict = (seq: number, kind: 'approved' | 'rejected', task = 'tasks-x1', project = P1): Delivery => ({ project, seq, task, kind, at: '2026-11-21T00:00:00Z', actor: 'yuri' });
 
+const note = (seq: number, body: string, task = 'tasks-x1', project = P1): Delivery => ({
+  project, seq, task, kind: 'note', at: '2026-11-21T00:00:00Z', actor: 'yuri',
+  comment: { id: `n${seq}`, file: null, line: null, location: null, body },
+});
+
 /**
  * A fake engine + tk daemon: `tk deliveries` answers from `pending` minus what
  * was acked; `ack` moves the per-project cursor; mkdir/rmdir share `dirs`
@@ -74,6 +79,21 @@ describe('formatPrompt', () => {
     expect(text).toContain('2) src/a.ts:4 — second');
     expect(text).toContain('`tk finish tasks-x1 --session s1`');
     expect(text).toContain('`tk comments tasks-x1`');
+  });
+
+  it('a plain note to the agent is its own section, with no review or finish steps', () => {
+    const text = formatPrompt([note(7, 'also bump the docs')], 's1', '/w/tasks');
+    expect(text).toContain('Note on tasks-x1 (project tasks-1a2b3c).');
+    expect(text).toContain('A note addressed to you:');
+    expect(text).toContain('- yuri: also bump the docs');
+    expect(text).not.toContain('Review on');
+    expect(text).not.toContain('tk comments');
+  });
+
+  it('notes next to a verdict ride the review section', () => {
+    const text = formatPrompt([note(7, 'one thing'), verdict(8, 'approved')], 's1', '/w/tasks');
+    expect(text).toContain('Review on tasks-x1 (project tasks-1a2b3c): approved by yuri.');
+    expect(text).toContain('A note addressed to you:');
   });
 
   it('an approval says the reviewer lands it; another project gets -C', () => {
@@ -142,6 +162,29 @@ describe('ReviewWake', () => {
     await b.tick();
     expect(world.submitted).toHaveLength(1);
     expect(world.cursors.get(P1.path)).toBe(2);
+  });
+
+  it('claim folders are removed once the ack lands, and kept while the ack is owed', async () => {
+    const world = new World();
+    world.pending = [verdict(2, 'rejected')];
+    world.ackFails = true;
+    const wake = world.wake();
+    await wake.tick();
+    expect(world.submitted).toHaveLength(1);
+    expect(world.dirs.size).toBe(1);
+    world.ackFails = false;
+    await wake.tick();
+    expect(world.dirs.size).toBe(0);
+    expect(world.submitted).toHaveLength(1);
+  });
+
+  it('a note is delivered like any other item', async () => {
+    const world = new World();
+    world.pending = [note(3, 'ping')];
+    await world.wake().tick();
+    expect(world.submitted).toHaveLength(1);
+    expect(world.submitted[0]).toContain('ping');
+    expect(world.dirs.size).toBe(0);
   });
 
   it('a dropped prompt gives the claim back and waits for the next turn, then delivers once', async () => {

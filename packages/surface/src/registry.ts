@@ -116,6 +116,21 @@ export const recordWorkspace = async (root: string, env: NodeJS.ProcessEnv = pro
   } catch { return false; }
 };
 
+/**
+ * The registry entries worth polling (agent-delivery checks run every few seconds, so each must be cheap):
+ * those whose `.tasks/` still exists, minus scratch workspaces under the OS temp dir unless `TK_STATE_DIR`
+ * is set explicitly (the same rule `recordWorkspace` applies). Read-only: nothing is pruned from the file.
+ */
+export const pollableWorkspaces = async (env: NodeJS.ProcessEnv = process.env): Promise<readonly RegisteredWorkspace[]> => {
+  const keep: RegisteredWorkspace[] = [];
+  for (const w of await listWorkspaces(env)) {
+    if (!env['TK_STATE_DIR'] && isUnderTempDir(w.path)) continue;
+    try { await access(join(w.path, '.tasks')); } catch { continue; }
+    keep.push(w);
+  }
+  return keep;
+};
+
 /** Drop entries whose folder no longer has `.tasks/`. Returns the removed entries. */
 export const pruneWorkspaces = async (env: NodeJS.ProcessEnv = process.env): Promise<readonly RegisteredWorkspace[]> => {
   const removed: RegisteredWorkspace[] = [];

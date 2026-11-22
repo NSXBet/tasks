@@ -40,8 +40,10 @@ export const PROTOCOL_VERSION = 2;
  * 14: the Review verbs — `review.get|taskview`, `review.file.read|write`,
  * `review.thread.list|create|reply|editComment|setStatus`, `review.send`,
  * `workspace.commit|pr`; `board.get` also returns `harnesses`.
+ * 15: `issue.comment` takes `toAgent` (addresses the comment to the finishing
+ * agent); `agent.deliveries` items may be `kind: 'note'`.
  */
-export const VERBS_VERSION = 14;
+export const VERBS_VERSION = 15;
 
 export type RpcErrorCode =
   | 'method_unknown' // method not in the table (client too new, or typo)

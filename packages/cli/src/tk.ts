@@ -19,7 +19,7 @@ import {
   HUMAN_HELP, INIT_HELP, LINT_SECTIONS, PRIME, QUICKSTART, SWITCH_BACKEND_HELP, VERSION, cyan, dim, duration, formatError, formatMarkdown, green, issueWire, output, rasterizeSvgImages, treeNodeWire,
 } from "./presentation.js";
 import { withEventLog, resolveChanges, changesWire, prCreate, prSync, prShow, prClose, prMerge, PR_MERGE_METHODS, attachEvidenceUow, attachPathUow, detachBlobUow, deriveChangeset, pruneIssueWorktree, evidenceReadUow, finishIssueUow, freezeChangesetUow, readChangesetBase, readChangesetSnapshot, reviewComments, reviewCommentListUow, reviewCommentSendUow, reviewCommentSetStatusUow, inboxEntries, markInboxArchived, markInboxRead, openSurfaceStore, probeWebServer, readActivity, readInboxMarkers, readRuntimeRegistry, resolveWebBase, resolveWebPort, unregisterRuntime, WEB_DEFAULT_PORT, type ActivityRow, type BlobContent, type BlobSource, type InboxEntry, type RuntimeRow, acquirePolling, clampTtl, LeaseBusyError, LeaseStateError, readLeases, releaseLeaseFile, renewLeaseFile, waitDeadline, getOrThrow, landOnClose, readLanding, refuseUnlandedClose, refuseSyncInProgress, syncIssueUow, syncReport, branchBehind, type SyncResult, type SyncReport, type LeaseRequest, type LeaseRow } from "@tasks/surface";
-import { QualifiedIdError, tryResolveQualified, listWorkspaces, pruneWorkspaces, recordWorkspace, resolveWebHost, rootFrom, webBindWarning, webProbeUrl, workspaceKey } from "@tasks/surface";
+import { addressToAgent, pollableWorkspaces, QualifiedIdError, tryResolveQualified, listWorkspaces, pruneWorkspaces, recordWorkspace, resolveWebHost, rootFrom, webBindWarning, webProbeUrl, workspaceKey } from "@tasks/surface";
 import { ALL_PROJECTS_COMMANDS, connectRootless, runAllProjects, sessionHandoffAcrossProjects, verifyProjectTasks } from "./all-projects.js";
 import { bridgeStdio, cleanStaleSocket, connectDaemon, connectOrSpawn, daemonSocketPath, probeDaemon, RpcCallError, socketAlive, type DaemonStatus } from "@tasks/daemon";
 import { isMergeStrategy, MERGE_STRATEGIES, type MergeStrategy } from "@tasks/git";
@@ -30,6 +30,7 @@ import { runCodexHook, runCursorHook } from "./agent-hooks.js";
 import { runSelfUpdate, UPDATER_HELP } from "./update.js";
 import { installSummary, installWarning, runSkill, tryInstallStatus } from "./skill.js";
 import { runOnboard } from "./onboard.js";
+import { runPluginInstall } from "./plugin.js";
 import { evidenceKindProblem, parseEvidenceKind } from "@tasks/domain";
 
 /** bd-style collision-resistant issue IDs: <prefix>-<base36 hash>, short like bd (bd-0t0, bd-45g). */
@@ -568,7 +569,7 @@ class CommandService {
   async unarchive(args: ParsedArgs): Promise<Issue> { const id = await this.selected(args); return transaction(this.database, async (uow) => { const issue = await get(uow, id); if (issue.status !== "archived") return issue; const from = issue.metadata["archivedFrom"]; const metadata = { ...issue.metadata }; delete metadata["archivedFrom"]; const result = changed(issue, { status: typeof from === "string" && from !== "archived" ? from : "open", metadata }); unwrap(await uow.save(result)); return result; }); }
   /** Export = sprints first (import saves them before issues for sprint_id FK ordering), then issues. */
   async exportWire(): Promise<readonly Record<string, unknown>[]> { return transaction(this.database, async (uow) => [...unwrap(await uow.listSprints()).map((sprint) => sprintToBdWire({ version: 1, sprint, unknown: sprint.wireUnknown }, canonicalTimestampCodec)), ...unwrap(await uow.list({ limit: 100_000 })).items.map((issue) => issueToBdWire({ version: 1, issue, unknown: issue.wireUnknown }, canonicalTimestampCodec))]); }
-  async comment(args: ParsedArgs): Promise<Issue> { const id = await this.selected(args); let body = args.positionals.slice(2).join(" ") || stringFlag(args, "body") || ""; if (booleanFlag(args, "stdin")) body = await readInput(); if (!body) fail("comment requires body"); return transaction(this.database, async (uow) => { unwrap(await uow.addComment(issueId(id), this.actor, body)); return get(uow, id); }); }
+  async comment(args: ParsedArgs): Promise<Issue> { const id = await this.selected(args); let body = args.positionals.slice(2).join(" ") || stringFlag(args, "body") || ""; if (booleanFlag(args, "stdin")) body = await readInput(); if (!body) fail("comment requires body"); if (booleanFlag(args, "to-agent")) body = addressToAgent(body); return transaction(this.database, async (uow) => { unwrap(await uow.addComment(issueId(id), this.actor, body)); return get(uow, id); }); }
   /** `tk comments <id>`: the task's review comments as cards + counts (D-01). */
   async reviewList(id: string) { return transaction(this.database, (uow) => reviewCommentListUow(uow, id)); }
   /** `tk comments send <id> [cid…]`: every open comment (or the named ones) → sent in one transaction; unknown cids fail before any write. */
@@ -944,7 +945,7 @@ WORKING WITH ISSUES
   reopen <id>             Reopen closed issue
   defer <id> [until]      Defer issue (default: +24h)
   undefer <id>            Restore deferred issue
-  comment <id> <body>     Add comment (--stdin for pipe)
+  comment <id> <body> [--to-agent]  Add comment (--stdin for pipe); --to-agent addresses it to the agent that finished the task (the Claude Code plugin delivers it to that session)
   comments <id> [--json]  Review comments (location, status, author, body)
   comments send <id> [cid…]  Send open review comments to the agent as one batch
   comments resolve|dismiss|reopen <id> <cid>  ✓ done / ✕ remove / reopen one comment
@@ -1002,6 +1003,10 @@ WORKING WITH ISSUES
                           that session finished), via the daemon; --wait long-polls
   deliveries ack --session <sid> --root <path> --seq N
                           Mark them delivered up to seq in that project (never re-listed)
+  plugin install claude [--source <path|owner/repo>] [--yes]
+                          Wire the tk Claude Code plugin (review wake) in: runs claude plugin
+                          marketplace add <source> + claude plugin install tk@tk with --yes
+                          (when claude is on PATH), else prints them
   runtime list            Live watcher registry (id, pid, heartbeat age)
   runtime activity [-l N] Last N runtime activity rows
   inbox [--all]           Run inbox, unread first (--all includes archived)
@@ -1353,7 +1358,7 @@ async function runMcp(args: ParsedArgs, start: string): Promise<void> {
  * JSON: `{ session, items: [{ project: { key, path }, seq, task, kind, … }], skipped }`.
  */
 async function runDeliveries(args: ParsedArgs): Promise<void> {
-  const session = stringFlag(args, "session") ?? process.env["TK_SESSION"] ?? fail("tk deliveries: --session <sid> is required");
+  const session = stringFlag(args, "session") || process.env["TK_SESSION"] || fail("tk deliveries: --session <sid> is required");
   const sub = args.positionals[1];
   const asJson = booleanFlag(args, "json");
   if (sub === "ack") {
@@ -1374,8 +1379,10 @@ async function runDeliveries(args: ParsedArgs): Promise<void> {
   const client = await connectOrSpawn(undefined).catch((error: unknown) => fail(`tk deliveries: daemon unavailable (${error instanceof Error ? error.message : String(error)})`));
   type Envelope = { readonly workspaces: readonly { readonly key: string; readonly path: string; readonly value: { readonly items: readonly { readonly seq: number; readonly task: string; readonly kind: string }[] } }[]; readonly skipped: readonly unknown[] };
   try {
+    const polled = (await pollableWorkspaces()).map((w) => w.key);
     for (;;) {
-      const envelope = await client.call("agent.deliveries", { session }) as Envelope;
+      // Only live, non-scratch registry entries: a stale or temp-dir entry would cost an open + failed read every poll.
+      const envelope = await client.call("agent.deliveries", { session, workspaces: polled }) as Envelope;
       // One workspace can sit in the registry under two spellings (/tmp vs /private/tmp): read it once.
       const seen = new Set<string>();
       const unique = envelope.workspaces.filter((ws) => { let real = ws.path; try { real = realpathSync(ws.path); } catch { /* gone: keep the spelling */ } if (seen.has(real)) return false; seen.add(real); return true; });
@@ -1752,6 +1759,7 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
   // Onboard writes agent instruction files (AGENTS.md by default), not the
   // .tasks workspace — dispatch before workspace resolution.
   if (command === "onboard") { await runOnboard(args, start, json, import.meta.dir); return; }
+  if (command === "plugin") { await runPluginInstall(args, json, import.meta.dir, fail); return; }
   // Bare `tk update` (no issue id) self-updates the binary; it must dispatch
   // before workspace resolution so it works outside any .tasks/ workspace.
   if (command === "update" && args.positionals.length === 1) { await runSelfUpdate(args, json); return; }
