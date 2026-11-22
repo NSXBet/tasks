@@ -189,16 +189,24 @@ const localAddresses = (): ReadonlySet<string> =>
 
 /**
  * THE redirect table for page URLs that existed before the new app (W15), in one place.
- * `key` is the workspace key when the link named a workspace (`?ws=`), else null.
- * Until the Review screen moves into the new app (tasks-rmvi) every task page and `/review`
- * keep opening the legacy page, so nothing in Review is lost: `/tasks/<id>[/diff|/file]`
- * and `/review` go to the same path under `/legacy/`, with or without `ws`. When tasks-rmvi
- * lands, flip the `/tasks/<id>` and `/review` rows here to `/p/<key>/…`.
- * Only `/` moves to the new app (`/p/<key>` when the link named a workspace).
+ * `key` is the workspace key the link names (`?ws=`, `<key>:<id>`) or, for a link without one, the
+ * served workspace's own key; null only for a bare `/`. `built` says whether the new app is served.
+ *
+ * Built (tasks-rmvi, Review move D): `/tasks/<id>[/diff|/file]` go to `/p/<key>/tasks/<id>[/diff|/file]`
+ * and `/review` to `/p/<key>/review`; `/` goes to `/p/<key>` when the link named a workspace. The query
+ * (`review=`, `file=`, `path=`, `evidence=`, `tab=`) rides along; `ws` is settled by the caller and
+ * already stripped. Unbuilt: every one of these falls back to the same path under `/legacy/`.
+ * `/legacy/…` itself is never redirected here: the old page keeps working unchanged.
  */
+const TASK_PAGE = /^\/tasks\/([^/]+)(\/(?:diff|file))?\/?$/;
 export const pageRedirect = (path: string, rest: string, key: string | null, built: boolean): string => {
   if (path === "/") return built ? (key !== null ? `/p/${key}${rest}` : `/${rest}`) : `/legacy/${rest}`;
   if (path.startsWith("/p/") || path === "/inbox") return `${path}${rest}`;
+  if (built && key !== null) {
+    const task = TASK_PAGE.exec(path);
+    if (task !== null) return `/p/${key}/tasks/${task[1]!}${task[2] ?? ""}${rest}`;
+    if (/^\/review\/?$/.test(path)) return `/p/${key}/review${rest}`;
+  }
   return `/legacy${path}${rest}`;
 };
 
@@ -638,7 +646,7 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
           return workspaceLink(request, url, wanted, legacy, (root, rest) =>
             legacyPath !== null ? `${url.pathname}${rest}` : pageRedirect(viewPath, rest, workspaceKey(root), built));
         }
-        if (isOldForm) return seeOther(pageRedirect(url.pathname, url.search, null, built));
+        if (isOldForm) return seeOther(pageRedirect(url.pathname, url.search, workspaceKey(active.root), built));
         if (isNewApp) {
           if (built) {
             const asset = url.pathname === "/" ? null : await appFile(url.pathname, appDist);
@@ -647,7 +655,7 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
           }
           // Built assets missing (a source checkout that never built the app): the old page keeps `/`, and
           // `/p/<key>/tasks/<id>` falls back to that workspace's legacy task page.
-          const project = /^\/p\/([^/]+)(?:\/tasks\/([^/]+))?\/?$/.exec(url.pathname);
+          const project = /^\/p\/([^/]+)(?:\/tasks\/([^/]+)|\/(review))?\/?$/.exec(url.pathname);
           if (project !== null) {
             let workspace: { path: string };
             try { workspace = await resolveWorkspaceKey(decodeURIComponent(project[1]!)); } catch (error) {
@@ -656,7 +664,7 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
             }
             const next = new URL(url);
             next.searchParams.set(WORKSPACE_PARAM, workspace.path);
-            const legacyTarget = project[2] !== undefined ? `/legacy/tasks/${project[2]}` : "/legacy/";
+            const legacyTarget = project[2] !== undefined ? `/legacy/tasks/${project[2]}` : project[3] !== undefined ? "/legacy/review" : "/legacy/";
             return workspaceLink(request, next, workspace.path, false, (_root, rest) => `${legacyTarget}${rest}`);
           }
           if (url.pathname !== "/") return seeOther(`/legacy/${url.search}`);
@@ -962,6 +970,8 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
           const q = parseQualifiedId(entry);
           if (q === null) kept.push(entry);
           else if ((await resolveWorkspaceKey(q.key)).path === workspace.path) kept.push(q.id);
+          // The new app reviews a bundle across projects: another project's entry stays qualified for it.
+          else if (built) kept.push(entry);
         }
         if (kept.length > 0) next.searchParams.set(REVIEW_PARAM, kept.join(","));
         else next.searchParams.delete(REVIEW_PARAM);

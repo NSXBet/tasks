@@ -69,7 +69,7 @@ describe("new app at / and legacy page at /legacy/ (W15)", () => {
     } finally { await server.close(); }
   });
 
-  it("old links keep resolving: task pages and /review open the legacy page, / goes to /p/<key>", async () => {
+  it("old links keep resolving: task pages and /review go to the new app (/p/<key>/…), / goes to /p/<key>, views stay on the legacy page", async () => {
     const root = await workspace();
     const server = await startWebServer({ root, port: 0, appDist: fakeDist() });
     const key = workspaceKey(root);
@@ -78,29 +78,40 @@ describe("new app at / and legacy page at /legacy/ (W15)", () => {
       // What `tk finish` / `tk review` print: /tasks/<id>?review=…&ws=<root>.
       const handoff = await fetch(`${server.url}/tasks/tk-1?review=tk-1,tk-2&ws=${root}`, manual);
       expect(handoff.status).toBe(303);
-      // Until Review moves over (tasks-rmvi) task links open the legacy page, workspace settled first.
-      expect(handoff.headers.get("location")).toBe("/legacy/tasks/tk-1?review=tk-1%2Ctk-2");
+      // Review moved over (tasks-icrt): task links open the new app in the project the link names, workspace settled first.
+      expect(handoff.headers.get("location")).toBe(`/p/${key}/tasks/tk-1?review=tk-1%2Ctk-2`);
       const single = await fetch(`${server.url}/tasks/tk-1?ws=${root}`, manual);
-      expect(single.headers.get("location")).toBe("/legacy/tasks/tk-1");
+      expect(single.headers.get("location")).toBe(`/p/${key}/tasks/tk-1`);
       const review = await fetch(`${server.url}/review?ws=${root}`, manual);
-      expect(review.headers.get("location")).toBe("/legacy/review");
-      expect((await fetch(`${server.url}/review`, { redirect: "manual" })).headers.get("location")).toBe("/legacy/review");
+      expect(review.headers.get("location")).toBe(`/p/${key}/review`);
+      // Without `ws` the served workspace's own key is used.
+      expect((await fetch(`${server.url}/review`, { redirect: "manual" })).headers.get("location")).toBe(`/p/${key}/review`);
+      expect((await fetch(`${server.url}/review?review=tk-2,tk-1`, { redirect: "manual" })).headers.get("location")).toBe(`/p/${key}/review?review=tk-2,tk-1`);
+      expect((await fetch(`${server.url}/p/${key}/review`, { redirect: "manual" })).status).toBe(200);
       expect((await fetch(`${server.url}/inbox?ws=${root}`, manual)).headers.get("location")).toBe("/inbox");
       const home = await fetch(`${server.url}/?ws=${root}`, manual);
       expect(home.headers.get("location")).toBe(`/p/${key}`);
-      // Views and diff/file pages are not in the new app yet: they land on the old page.
+      // Diff and file pages are the new app's; List/Board/Graph/Insights stay on the old page (W17).
       const diff = await fetch(`${server.url}/tasks/tk-1/diff?file=a.ts&ws=${root}`, manual);
-      expect(diff.headers.get("location")).toBe("/legacy/tasks/tk-1/diff?file=a.ts");
+      expect(diff.headers.get("location")).toBe(`/p/${key}/tasks/tk-1/diff?file=a.ts`);
+      const file = await fetch(`${server.url}/tasks/tk-1/file?evidence=ev-abc123&ws=${root}`, manual);
+      expect(file.headers.get("location")).toBe(`/p/${key}/tasks/tk-1/file?evidence=ev-abc123`);
+      const path = await fetch(`${server.url}/tasks/tk-1/file/?path=a.ts`, { redirect: "manual" });
+      expect(path.headers.get("location")).toBe(`/p/${key}/tasks/tk-1/file?path=a.ts`);
       const list = await fetch(`${server.url}/list`, { redirect: "manual" });
       expect(list.headers.get("location")).toBe("/legacy/list");
       const task = await fetch(`${server.url}/tasks/tk-1?review=tk-1,tk-2`, { redirect: "manual" });
-      expect(task.headers.get("location")).toBe("/legacy/tasks/tk-1?review=tk-1,tk-2");
+      expect(task.headers.get("location")).toBe(`/p/${key}/tasks/tk-1?review=tk-1,tk-2`);
+      // The legacy page keeps working unchanged.
+      for (const legacy of ["/legacy/tasks/tk-1", "/legacy/tasks/tk-1/diff", "/legacy/review"]) {
+        expect((await fetch(`${server.url}${legacy}`, { redirect: "manual" })).status).toBe(200);
+      }
     } finally { await server.close(); }
   });
 });
 
 describe("one address scheme with qualified ids (tasks-c2g8 x tasks-xric)", () => {
-  it("/p/<key>/tasks/<id> is the new app; /p/<key>/tasks/<id>/diff|file are the new app; /tasks/<key>:<id> and plain links open /legacy/ in the right workspace", async () => {
+  it("/p/<key>/tasks/<id> is the new app; /p/<key>/tasks/<id>/diff|file are the new app; /tasks/<key>:<id> and plain links open /p/<key>/… in the right workspace", async () => {
     const first = await workspace();
     const second = await workspace();
     expect(await recordWorkspace(first)).toBe(true);
@@ -122,17 +133,18 @@ describe("one address scheme with qualified ids (tasks-c2g8 x tasks-xric)", () =
         expect(await screen.text()).toContain("new app");
       }
       expect(await served()).toBe(first);
-      // The old un-prefixed form still opens the old page, workspace settled first.
+      // The old un-prefixed form lands on the new app's address of that project, workspace settled first.
       const diff = await fetch(`${server.url}/tasks/${k2}:tk-1/diff?file=a.ts`, nav);
       expect(diff.status).toBe(303);
-      expect(diff.headers.get("location")).toBe("/legacy/tasks/tk-1/diff?file=a.ts");
+      expect(diff.headers.get("location")).toBe(`/p/${k2}/tasks/tk-1/diff?file=a.ts`);
       expect(await served()).toBe(second);
       const colon = await fetch(`${server.url}/tasks/${k1}:tk-1?review=${k1}:tk-1,${k2}:tk-2`, nav);
-      expect(colon.headers.get("location")).toBe("/legacy/tasks/tk-1?review=tk-1");
+      // Entries of the other project stay qualified: the new app reviews a bundle across projects.
+      expect(colon.headers.get("location")).toBe(`/p/${k1}/tasks/tk-1?review=tk-1%2C${k2}%3Atk-2`);
       expect(await served()).toBe(first);
       // review= alone on /review, and the same under /legacy/.
       const review = await fetch(`${server.url}/review?review=${k2}:tk-1,${k2}:tk-2`, nav);
-      expect(review.headers.get("location")).toBe("/legacy/review?review=tk-1%2Ctk-2");
+      expect(review.headers.get("location")).toBe(`/p/${k2}/review?review=tk-1%2Ctk-2`);
       expect(await served()).toBe(second);
       const viaLegacy = await fetch(`${server.url}/legacy/review?review=${k1}:tk-3`, nav);
       expect(viaLegacy.headers.get("location")).toBe("/legacy/review?review=tk-3");
@@ -157,6 +169,12 @@ describe("one address scheme with qualified ids (tasks-c2g8 x tasks-xric)", () =
       expect(res.status).toBe(303);
       expect(res.headers.get("location")).toBe("/legacy/tasks/tk-1");
       expect(((await (await fetch(`${server.url}/api/status`)).json()) as { workspace: string }).workspace).toBe(second);
+      // Every old address falls back to /legacy/ too when the app is not built.
+      const nav = { redirect: "manual", headers: { "sec-fetch-site": "none" } } as const;
+      expect((await fetch(`${server.url}/p/${workspaceKey(second)}/review`, nav)).headers.get("location")).toBe("/legacy/review");
+      for (const path of ["/review", "/tasks/tk-1/diff?file=a.ts", "/tasks/tk-1/file?path=a.ts"]) {
+        expect((await fetch(`${server.url}${path}`, nav)).headers.get("location")).toBe(`/legacy${path}`);
+      }
     } finally { await server.close(); }
   });
 
