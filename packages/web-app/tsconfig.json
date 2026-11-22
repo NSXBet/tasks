@@ -17,7 +17,8 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["src/*"],
-      "@tasks/rpc-protocol": ["../rpc/src/protocol.ts"]
+      "@tasks/rpc-protocol": ["../rpc/src/protocol.ts"],
+      "@tasks/domain/review-record": ["../domain/src/review-record.ts"]
     }
   },
   "include": ["src", "test", "e2e", "scripts", "vite.config.ts", "playwright.config.ts"]

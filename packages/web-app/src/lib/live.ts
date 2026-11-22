@@ -27,6 +27,27 @@ export const isLiveEvent = (value: unknown): value is LiveEvent => {
   return typeof v["project"] === "string" && typeof v["seq"] === "number" && typeof v["type"] === "string";
 };
 
+/** `{project, type:"review", id, reason}`: a task's worktree or branch moved (no `seq`: it is not a log line). */
+export interface ReviewFrame {
+  readonly project: string;
+  readonly type: "review";
+  readonly id: string;
+  readonly reason: "worktree" | "branch";
+}
+
+export const isReviewFrame = (value: unknown): value is ReviewFrame => {
+  if (value === null || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  return v["type"] === "review" && typeof v["project"] === "string" && typeof v["id"] === "string";
+};
+
+/** A review frame re-reads that task's review data only (`review.get` / `review.taskview`), never the whole project. */
+export const invalidateForReview = (client: QueryClient, frame: ReviewFrame): void => {
+  for (const method of ["review.taskview", "review.get"]) {
+    void client.invalidateQueries({ queryKey: ["rpc", frame.project, method, { id: frame.id }] });
+  }
+};
+
 /** Invalidate everything cached for the message's project (plus the project-less cache, which the server answers from its active workspace). */
 export const invalidateFor = (client: QueryClient, event: LiveEvent, activeProject: string | null): void => {
   void client.invalidateQueries({ queryKey: ["rpc", event.project] });
@@ -80,6 +101,7 @@ export const connectLive = (client: QueryClient, options: LiveOptions = {}): Liv
         if (typeof project === "string") activeProject = project;
         return;
       }
+      if (isReviewFrame(data)) { invalidateForReview(client, data); return; }
       if (isLiveEvent(data)) invalidateFor(client, data, activeProject);
     };
     ws.onclose = () => {

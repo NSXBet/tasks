@@ -15,3 +15,15 @@ export const taskPath = (project: string, id: string): string =>
 
 /** The same task on the legacy page (full task view until the rewrite moves it over). */
 export const legacyTaskPath = (id: string): string => `/legacy/tasks/${encodeURIComponent(id)}`;
+
+/** Other projects a `?review=<key>:<id>,…` bundle names: the page watches them too. */
+export const projectsFromSearch = (search: string): readonly string[] => {
+  const value = new URLSearchParams(search).get("review");
+  if (value === null) return [];
+  const keys = new Set<string>();
+  for (const entry of value.split(",")) {
+    const colon = entry.trim().indexOf(":");
+    if (colon > 0) keys.add(entry.trim().slice(0, colon));
+  }
+  return [...keys];
+};

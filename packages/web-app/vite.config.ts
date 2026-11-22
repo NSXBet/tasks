@@ -15,6 +15,9 @@ export default defineConfig({
       "@": src("./src"),
       // Protocol constants only (no node code): the rest of @tasks/rpc is imported as types.
       "@tasks/rpc-protocol": src("../rpc/src/protocol.ts"),
+      // The pure review rules (verdict, queue, tally, next-to-review, TASKS rows) have one implementation, in
+      // @tasks/domain; this entry point is its dependency-free file (no zod, no server code in the bundle).
+      "@tasks/domain/review-record": src("../domain/src/review-record.ts"),
     },
   },
   build: {

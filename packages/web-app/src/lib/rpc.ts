@@ -59,3 +59,6 @@ export const rpc = async <M extends RpcMethod>(
   if (body.ok === true) return body.value as RpcResult<M>;
   throw new RpcError(body.error?.kind ?? "transport", body.error?.message ?? `HTTP ${response.status}`, response.status);
 };
+
+/** One issue as the board serves it (`board.get`), the shape every screen reads. */
+export type BoardIssue = RpcResult<"board.get">["issues"][number];

@@ -25,13 +25,18 @@ describe("project key in the address", () => {
     expect(projectFromPath("/legacy/list")).toBeNull();
   });
 
-  it("the task page asks the server for its title, naming the project from the address", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ v: 2, ok: true, value: { id: "tk-1", title: "Change bg to blue" } })));
+  it("the task page asks the server for its board and review view, naming the project from the address", async () => {
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const method = (JSON.parse(String(init.body)) as { method: string }).method;
+      const value = method === "board.get" ? { issues: [{ id: "tk-1", title: "Change bg to blue", description: "", status: "open", branch: null, metadata: {}, attachments: [] }] } : { evidence: [], changes: [], minimap: [], sessions: [], comments: { counts: {}, rows: [] }, workspace: { branch: null, base: null, worktree: null, worktreeLabel: null, host: "h", dirty: null, pr: null } };
+      return new Response(JSON.stringify({ v: 2, ok: true, value }));
+    });
     vi.stubGlobal("fetch", fetchMock);
     await mount("/p/tasks-a1b2c3/tasks/tk-1");
     expect(await screen.findByRole("heading", { name: "Change bg to blue" })).toBeInTheDocument();
-    const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
-    expect((init.headers as Record<string, string>)["x-tk-project"]).toBe("tasks-a1b2c3");
+    for (const call of fetchMock.mock.calls as unknown as [string, RequestInit][]) {
+      expect((call[1].headers as Record<string, string>)["x-tk-project"]).toBe("tasks-a1b2c3");
+    }
     vi.unstubAllGlobals();
   });
 

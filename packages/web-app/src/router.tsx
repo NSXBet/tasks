@@ -1,6 +1,8 @@
 import { Link, Outlet, createRootRoute, createRoute, createRouter, type RouterHistory } from "@tanstack/react-router";
 import { Shell } from "@/components/shell";
-import { InboxPage, ProjectPage, ReviewPage, TaskPage, WelcomePage } from "@/routes/pages";
+import { TaskPage } from "@/features/task/task-page";
+import { validateTaskSearch } from "@/features/task/search";
+import { InboxPage, ProjectPage, ReviewPage, WelcomePage } from "@/routes/pages";
 
 const rootRoute = createRootRoute({
   component: () => (
@@ -19,7 +21,7 @@ const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", com
 const reviewRoute = createRoute({ getParentRoute: () => rootRoute, path: "/review", component: ReviewPage });
 const inboxRoute = createRoute({ getParentRoute: () => rootRoute, path: "/inbox", component: InboxPage });
 const projectRoute = createRoute({ getParentRoute: () => rootRoute, path: "/p/$key", component: ProjectPage });
-const taskRoute = createRoute({ getParentRoute: () => rootRoute, path: "/p/$key/tasks/$id", component: TaskPage });
+const taskRoute = createRoute({ getParentRoute: () => rootRoute, path: "/p/$key/tasks/$id", component: TaskPage, validateSearch: validateTaskSearch });
 
 export const routeTree = rootRoute.addChildren([indexRoute, reviewRoute, inboxRoute, projectRoute, taskRoute]);
 

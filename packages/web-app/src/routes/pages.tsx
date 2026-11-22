@@ -1,6 +1,4 @@
-import { Link, useParams } from "@tanstack/react-router";
-import { useRpcQuery } from "@/lib/queries";
-import { legacyTaskPath } from "@/lib/project";
+import { useParams } from "@tanstack/react-router";
 
 const Page = ({ title, children }: { readonly title: string; readonly children?: React.ReactNode }) => (
   <section className="p-6">
@@ -20,22 +18,4 @@ export const ReviewPage = () => <Page title="Review">Placeholder: review moves o
 export const ProjectPage = () => {
   const { key } = useParams({ from: "/p/$key" });
   return <Page title={`Project ${key}`} />;
-};
-
-/** `/p/$key/tasks/$id`: proves the typed client end to end by showing the task's title. */
-export const TaskPage = () => {
-  const { key, id } = useParams({ from: "/p/$key/tasks/$id" });
-  const task = useRpcQuery("issue.show", { id }, { project: key });
-  return (
-    <Page title={task.data !== undefined ? task.data.title : id}>
-      {task.isPending ? <p>Loading…</p> : null}
-      {task.isError ? <p role="alert">Could not load {id}: {task.error.message}</p> : null}
-      {task.data !== undefined ? <p data-testid="task-id">{task.data.id}</p> : null}
-      <p className="mt-4">
-        <a className="underline" href={legacyTaskPath(id)}>Open the full task view (legacy page)</a>
-        {" · "}
-        <Link className="underline" to="/inbox">Inbox</Link>
-      </p>
-    </Page>
-  );
 };

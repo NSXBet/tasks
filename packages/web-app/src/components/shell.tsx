@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { Inbox, LayoutList, Columns3, Network, BarChart3, GitPullRequest } from "lucide-react";
 import type { ReactNode } from "react";
+import { Toaster } from "@/components/ui/toaster";
 import { useUi } from "@/store/ui";
 
 const item = "flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground";
@@ -26,6 +27,7 @@ export const Shell = ({ children }: { readonly children: ReactNode }) => {
         <p className="mt-auto px-3 text-xs text-muted-foreground" data-testid="connection">live: {connection}</p>
       </nav>
       <main className="min-w-0 flex-1">{children}</main>
+      <Toaster />
     </div>
   );
 };
