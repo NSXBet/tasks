@@ -732,7 +732,7 @@ tk tui /path/to/ws      # or point it at a workspace
 
 Five views (`1`–`5`; `b`, `g`, `i`, `I` also jump to Board, Graph, Insights, Inbox) on a persistent nav rail with live counts (`\` hides and shows the rail — every view gets the
 columns back; `⇤ hide rail` on the rail and `hide nav rail` in the palette do the same), and a statusbar. A task's
-own pages — the task view, the artifact view and the diff — are not rail entries: they open from the highlighted
+own pages — the task view, the artifact view, the annotator and the diff — are not rail entries: they open from the highlighted
 task (`t` task view, `v` diff, `o` artifact; the `❐ task` / `± diff` doors under the list, board and detail are
 clickable) and `esc` returns to the list:
 
@@ -744,7 +744,8 @@ clickable) and `esc` returns to the list:
 | Insights | `4` | ready picks, blocked panel with unblock-gain, critical chain, cycles / DAG health |
 | Inbox | `5` / `I` | open work across every registered project (`tk://inbox`): rows of project · id · status · title · age, newest updated first; `j/k` move, `↵` opens the task (a task of another project cannot open in this TUI: a toast gives the `tk-tui <path>` command), `p` project picker (all + each registered project), `a` all projects; starts on the project the TUI was started in (outside any workspace: all); live from the daemon's cross-project stream; unreadable projects show as one dim `skipped` line — design in Architecture, "TUI Inbox Path" |
 | Task | `t` | the task view (`tk://task`): a `TASKS` column of working tasks on the left (the review filter of `tk review <id> <id> …` lives there), the work in the center under the tabs Evidence · Diff · Comments, a tabbed rail on the right — see below |
-| Artifact | `o` | one artifact of the task opened as a file (`tk://artifact`): code, doc or evidence, with line, block and whole-file comments — see below |
+| Artifact | `o` | one artifact of the task opened as a file (`tk://artifact`): code or evidence, with line and whole-file comments; a markdown file opens in the annotator — see below |
+| Annotator | `a` (task view) | the task's description or a markdown file of its worktree with real selection and notes (`tk://annotate/<id>[?file=<path>]`, `tk-tui annotate <file\|task>`) — see **Annotator** below |
 | Diff | `v` | the full diff review of the selected task (`tk://diff/<id>`, what `tk review <id>` opens) — see [Review](#review) |
 
 **Task view (`t`).** The center column leads with the work: the title, a meta line (`<id> · <status> · @<assignee> · <priority>`), a chips row `[ worktree <path> ]  [ <branch> → <base> ]` (the path relative to the workspace root when under it; `[ no worktree — tk work <id> ]` before `tk work`), the primary action `◧ v open diff` (`V` diff modal, `c` comment), the first four lines of the description (`… +N more lines` counts the rest), then the main column's own tab row `EVIDENCE · N │ DIFF · N files │ COMMENTS · N` — see **Main-column tabs** below — the verdict row `A ✓ approve → next · X ✕ reject`, a key hint line for the active tab, and the review doors. The right rail is tabbed `SESSIONS │ CHANGES │ WORKSPC │ MINIMAP` — a second tab row, separate from the main column's (`shift+tab` next rail tab, `j`/`k` row, `↵` opens the diff modal on the CHANGES file or MINIMAP hunk): SESSIONS lists the task's agent runs and `tk finish` session (`STATUS  SESSION  UPD`); CHANGES is the worktree's live change tree, a row ending in `●` while it still needs review (no thread, or an open/sent one), and it re-renders when the worktree changes (the panel shows `live from the worktree ●` while the watch runs); WORKSPC shows `branch`, `worktree`, `host`, `state N dirty | clean` and `pr  PR #<n> · <state>` (`—` before a PR), with the hint `[C] commit  [P] open pr`: on the WORKSPC tab `C` opens a `commit <id>` composer and commits the worktree's tracked + staged changes with that message (the same commit as the web `commit` button, below), and `P` runs `tk pr create <id>` in-process (`✓ PR #<n> <state> — <url>` in the status line; gh / git errors shown verbatim); on the other tabs `C` and `P` do nothing; MINIMAP draws one `█` bar per hunk, sized against the largest hunk, green when it mostly adds and red when it mostly deletes. A left `TASKS` column sits between the VIEWS nav and the center column: it lists the working tasks (every board task that is not `closed`, `archived` or `deferred`, in board order, plus the shown task), one `●` status dot and title per row, the shown task highlighted with the `▎` band. `[` / `]` step to the previous / next task of the column (wrapping) and a click on a row opens that task; the whole view follows it (header, chips, tabs, rail, review session), the main column goes back to its Evidence tab and the rail tab and cursors reset. When the worktree and branch chips do not fit side by side, the branch chip wraps to its own line. Below 130 columns the TASKS column is hidden; below 100 columns the rail is hidden and the chips row keeps only the worktree chip. The task view has no start-work key. In the list, `t` opens the highlighted task's task view and `v` its diff (the doors line under the list is clickable: `❐ task` / `± diff`); on a `ready-to-review` task the detail footer offers `v:open diff` instead of `s:start`, and `s` only toasts `ready-to-review — v opens the diff`. The board task modal and the `:` command palette follow the same rule: on a `ready-to-review` task the modal footer reads `v open diff · r/o status` (`v` opens the diff, `s` only toasts) and the palette lists `open diff [v]` instead of `start (in progress)`.
@@ -764,6 +765,7 @@ Task view keys at a glance:
 | `J` / `K`, `o` | select an ARTIFACTS row, open it in the artifact view (Evidence tab) |
 | `j` / `k`, `↵` | move in the rail, open the diff modal on that file / hunk (`o` opens a CHANGES file as an artifact) |
 | `C` / `P` (WORKSPC tab) | commit the worktree's tracked changes / `tk pr create <id>` |
+| `a` | annotate the task's description (Evidence and Comments tabs) — see **Annotator** |
 
 On the **Diff tab** the diff's own keys win over the task view's: `]` / `[` step hunks (not tasks), `.` / `,` files, `1` / `2` unified / split (not the List / Board views), `l` line numbers, `j` / `k` hunks (the rail rows move with `↑` / `↓` there), `c` a note on the hunk, `v` / `y` select and copy hunks, `o` the file as an artifact, `s` / `a` / `t` / `z` / `/` as in the full diff view. `tab`, `shift+tab`, `A`, `X`, `F` and `V` keep their task-view meaning on every tab.
 
@@ -780,10 +782,44 @@ On the **Diff tab** the diff's own keys win over the task view's: `]` / `[` step
 **Artifact view (`o`).** Any artifact of the task opens as a file, separate from the diff: `o` on an ARTIFACTS row in the task view, `o` on a CHANGES file row after moving the rail cursor with `j`/`k`, or `o` on the selected file in the full diff view (or on the Diff tab). The header reads `<id> / <path>` with the artifact's `N OPEN · K ✓` count and a mode tag; the right panel, `COMMENTS · …`, lists every comment on the artifact (whole-file first, then by line). Three modes:
 
 - `CODE`: the whole file as numbered lines (`12 │ …`) with a cursor (`j`/`k`, `g`/`G`). `c` comments on the cursor line (`path:line`), `C` on the whole file (`path`). Line comments render inline under their line (`▸ author: body · open`).
-- `DOC` (`.md` / `.markdown`): headings, bullets, quotes and code fences shaped like the detail pane. The cursor (`▌`) moves by block (a paragraph, a list, a fence); `c` comments on the block's line range (`path:3-4`), `C` on the whole file.
+- `.md` / `.markdown` files open in the **Annotator** (below) instead of a read-only view.
 - `EVIDENCE`: the image (when the terminal can paint one) and its `▣ evidence:<id> · <name> · 💬 N` row; `c` / `C` comment at `evidence:<id>`.
 
 Every comment lands on the task record (`tk show <id>` REVIEW, `tk comments <id>`). Files are read from the task worktree (the workspace root when the task has none) through the same path guard as hunk edits: a path that escapes the root, absolute or through a symlink, shows `refused: outside the worktree` and nothing is read; a missing file shows `not in the worktree: <path>`, and files over 2 MB are not rendered. `esc` returns to the task view. With no artifact chosen (`tk://artifact`), it shows the review's selected file.
+
+**Annotator (`a` on the task view, `o` on a markdown artifact).** Plannotator TUI's document annotating, in tk's TUI. It opens the task's description (`a`), a markdown file of the task's worktree (`o` on a `.md` artifact or CHANGES row), a deep link `tk://annotate/<id>` / `tk://annotate/<id>?file=<path>`, or from a shell: `tk-tui annotate <task-id>`, `tk-tui annotate <file>` (a file inside a task's worktree annotates for that task), `tk-tui annotate <file> --task <id>` (any other file; its notes land on that task). The document is drawn block by block — headings without `#`, emphasis and code without their markers, bullets, a `▎` bar beside quotes, fenced code beside a `▐` bar with its language at the top right, tables with `│` columns — and every screen cell knows the source character it shows, so a selection is exact across wrapped rows and stays on its text when the terminal is resized.
+
+| key | action |
+|---|---|
+| `j` / `k`, `g` / `G`, `ctrl+d` / `ctrl+u` | focus the next / previous block (`▌`), the first / last, half a page |
+| `a` / `c` / `d` | on the focused block: looks good / comment / delete |
+| `x` | clear the focused block's notes |
+| `v`, then `h` `j` `k` `l` `w` `b` `e` `0` `$` | select from the cursor (the block's start, or where `i` / `h` / `l` put it) and extend |
+| `V` | select whole rows |
+| mouse drag | select; a click focuses the block under it; the wheel scrolls |
+| `Enter` | the toolbar for the selection: `a` looks good · `c` comment · `d` delete · `y` copy · `esc` (the four keys also work straight from `v`) |
+| comment box | `Enter` saves · `Shift+Enter`, `Alt+Enter` or `Ctrl+J` new line · `esc` cancels |
+| `/`, `n` / `N` | search the text as shown (plain, smart case, across wraps), next / previous match |
+| `z` | hide / show the notes rail; `tab` walks it: `j` / `k`, `Enter` go to the note, `e` edit, `x` remove |
+| `E` / `R` | send new and edited notes / resend all of them |
+| `esc` / `q` | step back (search, selection, cursor), then back to the task view |
+
+Each note is a review comment on the task (`tk comments <id>`, the web's Comments) placed at the file (`tk:description` for the description) and its line range, carrying a quote anchor: the selected source text, 32 characters of context on each side, its byte range and the document's git blob sha. When the document changes, notes are found again by their quote; a note whose text is gone is shown `⚠ outdated` in the rail and kept (it is still sent). The rail lists notes in reading order with their kind (`✎` comment, `✓` looks good, `✗` delete), line, quote and text, `● new` until sent and `✓ sent` after; editing a sent note makes it new again. `E` is `review.send` for the new ones (`R` reopens and sends all): the Claude Code plugin delivers them to the agent session that finished the task as numbered feedback, in Plannotator's shape:
+
+````
+# Annotations on docs/plan.md
+
+## Annotation 1 (line 3)
+Comment on: "login page"
+> Which page?
+
+## Annotation 2 (line 5)
+Remove this:
+```
+Drop the `legacy` path.
+```
+> I don't want this.
+````
 
 Global surfaces: `:` command palette (fuzzy-filtered commands with keycaps), `/` search,
 `n` new issue, `?` key reference, `ctrl+c`/`ctrl+q` quit. Confirmation prompts take

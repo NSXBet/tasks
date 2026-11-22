@@ -137,6 +137,7 @@ packages/<name>/
 - `packages/surface/src/operations/*.ts`: every business operation (one file per area).
 - `packages/tui/src/inbox.ts`: the Inbox view's daemon-backed data source (list, registry, cross-project stream); `packages/tui/src/app/inbox.tsx`: the view (`5`).
 - `packages/tui/src/store.ts`: board derivation + dependency graph algorithms (pure functions).
+- `packages/tui/src/annotate/`: the annotator's engine — `blocks.ts` (top-level markdown blocks), `render.ts` (per-block render with source offsets, cached), `layout.ts` (row map, motions, search), `selection.ts`, `notes.ts` (threads placed by their anchors; `AnnotateDocument`, the surface shape), `snapshot.ts` (headless frame), `launch.ts` (`tk-tui annotate`); `packages/tui/src/app/annotate.tsx`: the view. Anchors and the numbered feedback renderer live in `packages/review/src/core/annotate/` (`@tasks/review/annotate`).
 
 **Testing:**
 - `packages/*/test/*.test.ts`: bun test suites (inventory in [Testing](#testing)); `packages/tui/test/{smoke,review-smoke,taskview-smoke}.ts` are tmux pty probes run by hand.
