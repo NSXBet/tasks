@@ -128,7 +128,7 @@ tk prime                # Refresh Tasks context
 - Run `tk prime` when Tasks context is missing or stale. Codex 0.129.0+ can load Tasks context automatically through native hooks; use `/hooks` to inspect or toggle them.
 - Keep persistent project memory in Tasks via `tk remember`; do not create ad hoc memory files.
 
-<!-- BEGIN TK INTEGRATION v:0.7.1 hash:a049c7a9 -->
+<!-- BEGIN TK INTEGRATION v:0.7.1 hash:3223d63e -->
 ## Tasks Issue Tracker
 
 This project uses **tk (Tasks)** for ALL task tracking — do NOT use markdown TODO lists, TodoWrite, or other trackers. Run `tk prime` for full workflow context.
