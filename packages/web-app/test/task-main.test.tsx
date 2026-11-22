@@ -165,8 +165,8 @@ describe("Comments tab", () => {
     expect(rows[0]).toHaveAttribute("href", `/p/${KEY}/tasks/t-1/file?path=src%2Fa.ts`);
     expect(rows[0]).toHaveTextContent("↗");
     expect(rows[0]).toHaveTextContent("→ src/a.ts:3");
-    expect(rows[1].getAttribute("href")).toContain("evidence=ev-bbbbbb");
-    expect(rows[1].getAttribute("href")).toContain("review=t-1");
+    expect(rows[1]!.getAttribute("href")).toContain("evidence=ev-bbbbbb");
+    expect(rows[1]!.getAttribute("href")).toContain("review=t-1");
     expect(rows[1]).toHaveTextContent("✓");
     expect(rows[2]).toHaveTextContent("⊘");
     expect(rows[2]).toHaveTextContent("?");
