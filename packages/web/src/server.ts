@@ -59,6 +59,12 @@ export interface WebServer {
   /** Repoints the server at another tasks workspace (`POST /api/open`). */
   readonly open: (path: unknown) => Promise<{ ok: boolean; message?: string }>;
   readonly close: () => Promise<void>;
+  /**
+   * Queues one more live-review sync pass behind the ones already running (worktree watchers, branch-ref
+   * watcher, seeded branch heads) and resolves when it is done: from then on every worktree on the board is
+   * watched. A change made before this resolves may go unseen (tests wait on it instead of a fixed delay).
+   */
+  readonly watchersReady: () => Promise<void>;
 }
 
 const json = (data: unknown, status = 200): Response =>
@@ -920,6 +926,7 @@ export const startWebServer = async (options: WebServerOptions): Promise<WebServ
     status,
     open,
     close: stopServer,
+    watchersReady: () => syncWorktreeWatch(),
   };
 };
 

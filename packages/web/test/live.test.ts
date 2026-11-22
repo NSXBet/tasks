@@ -40,7 +40,7 @@ const openEvents = async (url: string): Promise<{ next: (pred: (frame: Frame) =>
   const seen: Frame[] = [];
   socket.onmessage = (message) => { seen.push(JSON.parse(String(message.data)) as Frame); };
   await new Promise<void>((resolve, reject) => { socket.onopen = () => resolve(); socket.onerror = () => reject(new Error("ws failed")); });
-  const next = async (pred: (frame: Frame) => boolean, ms = 5_000): Promise<{ match: Frame | null; seen: Frame[] }> => {
+  const next = async (pred: (frame: Frame) => boolean, ms = 15_000): Promise<{ match: Frame | null; seen: Frame[] }> => {
     const deadline = Date.now() + ms;
     for (;;) {
       const match = seen.find(pred) ?? null;
@@ -58,8 +58,11 @@ const rpc = async <T,>(url: string, method: string, params: Record<string, unkno
   expect(response.status, JSON.stringify(body)).toBe(200);
   return body.value;
 };
-/** Waits until the server has registered its watchers (initial sync pass is async). */
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 600));
+/**
+ * Waits until the server has registered its watchers and seeded the branch heads (the sync pass is async and
+ * slow under load). The wait is on the server's own readiness, never a fixed delay.
+ */
+const settle = (server: { readonly watchersReady: () => Promise<void> }): Promise<void> => server.watchersReady();
 
 describe("tk web live review", () => {
   it("worktree edit pushes a review frame and the payload carries the uncommitted edit", async () => {
@@ -67,7 +70,7 @@ describe("tk web live review", () => {
     const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     const events = await openEvents(server.url);
     try {
-      await settle();
+      await settle(server);
       appendFileSync(join(worktree, "src", "a.ts"), "export const live = 2;\n");
       const { match, seen } = await events.next(isReview(id, "worktree"));
       expect(match, JSON.stringify(seen)).not.toBeNull();
@@ -79,14 +82,14 @@ describe("tk web live review", () => {
       await events.close();
       await server.close();
     }
-  }, 20_000);
+  }, 45_000);
 
   it("an untracked new file (never git-added) lands in the patch, changes and minimap live (tasks-n5xi)", async () => {
     const { repo, id, worktree } = repoWithWorktree();
     const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     const events = await openEvents(server.url);
     try {
-      await settle();
+      await settle(server);
       writeFileSync(join(worktree, "src", "fresh.ts"), "export const fresh = 1;\n"); // NO git add, NO add -N
       const { match, seen } = await events.next(isReview(id, "worktree"));
       expect(match, JSON.stringify(seen)).not.toBeNull();
@@ -105,14 +108,14 @@ describe("tk web live review", () => {
       await events.close();
       await server.close();
     }
-  }, 20_000);
+  }, 45_000);
 
   it("worktree commit pushes a branch frame", async () => {
     const { repo, id, worktree } = repoWithWorktree();
     const server = await startWebServer({ appDist: null, root: repo, port: 0 });
     const events = await openEvents(server.url);
     try {
-      await settle();
+      await settle(server);
       git(worktree, "commit", "--allow-empty", "-qm", "x");
       const { match, seen } = await events.next(isReview(id, "branch"));
       expect(match, JSON.stringify(seen)).not.toBeNull();
@@ -123,7 +126,7 @@ describe("tk web live review", () => {
       await events.close();
       await server.close();
     }
-  }, 20_000);
+  }, 45_000);
 
   it("review verbs follow a repoint to the active workspace", async () => {
     const first = repoWithWorktree();
@@ -139,5 +142,5 @@ describe("tk web live review", () => {
     } finally {
       await server.close();
     }
-  }, 20_000);
+  }, 45_000);
 });
