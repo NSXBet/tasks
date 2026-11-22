@@ -145,7 +145,7 @@ if (annotate !== null) {
   resolved.target.apply(sink);
   boot = slots;
   // The asking session owns the task's deliveries from here: the notes sent and the verdict reach it.
-  if (gateSessionId !== null && slots.annotate !== null) {
+  if (gateSessionId !== null && slots.annotate != null) {
     await recordGate(store.surface.store.tasksDir, { task: slots.annotate.issueId, session: gateSessionId, phase: "open", gate: gateFlag }, process.env["USER"] ?? "unknown");
   }
 }
