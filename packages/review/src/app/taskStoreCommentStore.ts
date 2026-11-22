@@ -14,6 +14,7 @@ import { appendReviewCommentLog, getOrThrow, reviewCommentSend, transitionReview
 import {
   ReviewCommentStoreError,
   formatReviewThreadComment,
+  isMessageThreadRecord,
   joinThreadRecords,
   parseReviewThreadRegistry,
   reviewAllThreadsResolved,
@@ -139,7 +140,8 @@ const readIssue = async (store: SurfaceStore, rawIssueId: string): Promise<Issue
 /** Join one issue's persisted registry with its stored comments. */
 const threadList = (issue: Issue): ReviewThreadList => {
   const registry = parseReviewThreadRegistry(issue.metadata);
-  const threads = joinThreadRecords(registry.threads, issue.comments.map(storedComment));
+  // Task messages share the registry; the review seam lists review threads only.
+  const threads = joinThreadRecords(registry.threads.filter((record) => !isMessageThreadRecord(record)), issue.comments.map(storedComment));
   return { threads, allResolved: reviewAllThreadsResolved(threads), counts: reviewThreadCounts(threads) };
 };
 

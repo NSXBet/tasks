@@ -214,7 +214,8 @@ export const reviewComments = (input: Issue): { readonly comments: readonly Revi
   const issue: Issue = imported === null ? input : { ...input, metadata: imported as Issue['metadata'] };
   const comments: ReviewCommentCard[] = [];
   for (const record of rawThreads(issue.metadata)) {
-    if (typeof record['id'] !== 'string') continue;
+    // Task messages (`kind: "message"`, see task-messages.ts) share the registry but are not review comments.
+    if (typeof record['id'] !== 'string' || record['kind'] === 'message') continue;
     const where = locationOf(record);
     const { body, author } = bodyOf(issue, record);
     comments.push({

@@ -169,7 +169,24 @@ export interface ReviewThreadRecord {
   readonly resolvedAt?: string;
   readonly resolvedBy?: string;
   readonly editedAtByCommentId: Readonly<Record<string, string>>;
+  /**
+   * `"message"` marks a task message (an agent's message or questions, see
+   * `@tasks/surface` task-messages): it shares the registry but is not a
+   * review comment, so review listings leave it out. Absent on review threads.
+   */
+  readonly kind?: string;
+  /** Fields this codec does not model (a message's session, questions, replies, …), kept verbatim on rewrite. */
+  readonly extra?: Readonly<Record<string, ReviewJsonValue>>;
 }
+
+/** Registry fields the codec models; anything else on a record rides in `extra`. */
+const MODELED_RECORD_FIELDS: ReadonlySet<string> = new Set([
+  "id", "filePath", "line", "endLine", "side", "evidenceId", "rootCommentId", "replyCommentIds", "resolved", "status",
+  "sentAt", "resolvedAt", "resolvedBy", "editedAtByCommentId", "kind",
+]);
+
+/** True for a task-message record (`kind: "message"`), which review listings skip. */
+export const isMessageThreadRecord = (record: Pick<ReviewThreadRecord, "kind">): boolean => record.kind === "message";
 
 export interface ReviewThreadRegistry {
   readonly version: 1;
@@ -217,7 +234,12 @@ export function parseReviewThreadRegistry(metadata: Readonly<Record<string, unkn
     // Legacy records carry only `resolved`; a stored status wins, and `resolved` stays its mirror.
     const status: ReviewCommentStatus = reviewCommentStatuses.includes(entry.status as ReviewCommentStatus) ? (entry.status as ReviewCommentStatus) : entry.resolved === true ? "resolved" : "open";
     const resolved = status === "resolved";
+    const kind = asString(entry.kind);
+    const extra: Record<string, ReviewJsonValue> = {};
+    for (const [key, value] of Object.entries(entry)) if (!MODELED_RECORD_FIELDS.has(key) && value !== undefined) extra[key] = value as ReviewJsonValue;
     threads.push({
+      ...(kind === undefined ? {} : { kind }),
+      ...(Object.keys(extra).length === 0 ? {} : { extra }),
       status,
       sentAt: asString(entry.sentAt),
       id,
@@ -237,6 +259,8 @@ export function serializeReviewThreadRegistry(registry: ReviewThreadRegistry): S
   return {
     version: 1,
     threads: registry.threads.map((record) => ({
+      ...(record.extra ?? {}),
+      ...(record.kind === undefined ? {} : { kind: record.kind }),
       id: record.id,
       rootCommentId: record.rootCommentId,
       replyCommentIds: [...record.replyCommentIds],

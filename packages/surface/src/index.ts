@@ -22,6 +22,7 @@ export type { SprintStartOutcome } from './operations/sprint.js';
 export * from './operations/deps.js';
 export * from './operations/comments.js';
 export * from './operations/review-comments.js';
+export * from './operations/task-messages.js';
 export * from './operations/attachments.js';
 export * from './operations/leases.js';
 export * from './operations/views.js';

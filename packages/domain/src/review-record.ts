@@ -375,6 +375,8 @@ export const commentSummary = (issue: Pick<Issue, 'comments' | 'commentCount' | 
   if (raw !== null && typeof raw === 'object' && !Array.isArray(raw) && Array.isArray((raw as Record<string, unknown>)['threads'])) {
     for (const thread of (raw as { threads: unknown[] }).threads) {
       if (thread === null || typeof thread !== 'object' || Array.isArray(thread)) continue;
+      // Task messages share the registry (`kind: "message"`); they are not review comments.
+      if ((thread as Record<string, unknown>)['kind'] === 'message') continue;
       const status = threadStatus(thread as Record<string, unknown>);
       if (status === 'resolved') resolved += 1;
       else if (status === 'dismissed') dismissed += 1;

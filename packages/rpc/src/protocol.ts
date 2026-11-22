@@ -42,8 +42,11 @@ export const PROTOCOL_VERSION = 2;
  * `workspace.commit|pr`; `board.get` also returns `harnesses`.
  * 15: `issue.comment` takes `toAgent` (addresses the comment to the finishing
  * agent); `agent.deliveries` items may be `kind: 'note'`.
+ * 16: task messages — `message.send|list|answer`, `message.inbox` (fan-out);
+ * `agent.deliveries` items may be `kind: 'answer'` (delivered to the session that
+ * sent the message).
  */
-export const VERBS_VERSION = 15;
+export const VERBS_VERSION = 16;
 
 export type RpcErrorCode =
   | 'method_unknown' // method not in the table (client too new, or typo)

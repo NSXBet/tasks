@@ -36,6 +36,7 @@ import {
 import { depList, depAdd, depRemove, link, type DependencyRow } from './operations/deps.js';
 import { addComment, commentsOf } from './operations/comments.js';
 import { reviewCommentList, reviewCommentSend, reviewCommentSetStatus } from './operations/review-comments.js';
+import { messageAnswer, messageInbox, messageList, messageSend, type MessageAnswerInput, type MessageSendInput } from './operations/task-messages.js';
 import {
   leaseAcquire, leaseList, leaseRelease, leaseRenew,
   type LeaseAcquireInput, type LeaseOutcome, type LeaseReleaseInput, type LeaseRenewInput,
@@ -140,6 +141,14 @@ export interface TasksSurface {
   reviewCommentsSend(id: string, only?: readonly string[]): ReturnType<typeof reviewCommentSend>;
   /** Resolve, dismiss, or reopen one review comment. */
   reviewCommentStatus(id: string, commentId: string, status: string): ReturnType<typeof reviewCommentSetStatus>;
+  /** Send a message (markdown, `:::question` blocks become questions) on a task from an agent session. */
+  messageSend(id: string, input: MessageSendInput): ReturnType<typeof messageSend>;
+  /** A task's messages with open/answered state and counts. */
+  messageList(id: string): ReturnType<typeof messageList>;
+  /** Answer a message: picks/text per question key plus an optional note, in one reply. */
+  messageAnswer(id: string, thread: string, input: MessageAnswerInput): ReturnType<typeof messageAnswer>;
+  /** Open agent messages across this workspace's tasks (with questions; `all` adds plain ones), newest first. */
+  messageInbox(options?: { readonly all?: boolean }): ReturnType<typeof messageInbox>;
   /** Read stored blob bytes for an evidence ref (`evidence:<id>`, bare id, or name); null when unknown. */
   evidenceRead(id: string, ref: string): EvidenceRead;
   // views
@@ -228,6 +237,10 @@ export const createSurface = async (options: SurfaceOptions = {}): Promise<Tasks
     reviewComments: (id) => reviewCommentList(store, id),
     reviewCommentsSend: (id, only) => reviewCommentSend(store, id, only),
     reviewCommentStatus: (id, commentId, status) => reviewCommentSetStatus(store, id, commentId, status),
+    messageSend: (id, input) => messageSend(store, id, input),
+    messageList: (id) => messageList(store, id),
+    messageAnswer: (id, thread, input) => messageAnswer(store, id, thread, input),
+    messageInbox: (options) => messageInbox(store, options),
     evidenceRead: (id, ref) => evidenceRead(store, id, ref),
     tree: (options) => boardTree(store, options),
     graph: () => dependencyGraph(store),

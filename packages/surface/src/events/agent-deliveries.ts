@@ -2,8 +2,8 @@ import { readCursor, writeCursor } from './cursors.js';
 import { readEvents, type TaskEvent } from './log.js';
 
 /**
- * Review deliveries for an agent session: what a reviewer did to the tasks an
- * agent session handed over, read straight from the workspace event log
+ * Deliveries for an agent session: what a reviewer did to the tasks an
+ * agent session handed over, and the person's answers to the messages it sent, read straight from the workspace event log
  * (`.tasks/events.jsonl`), so a session-side integration (the Claude Code
  * plugin) can put it in front of that session as its next prompt.
  *
@@ -18,13 +18,20 @@ import { readEvents, type TaskEvent } from './log.js';
  *   `issue.comment` verb, or typed by hand in any comment box). Delivered with
  *   the marker stripped.
  *
+ * And, whoever owns the task, to the session that sent the message:
+ *
+ * - `answer`: the person's reply to a task message (`tk ask` / `tk say`,
+ *   verb `message.send`): the questions with the picked choices or text, and
+ *   the note (`task.comment` lines of kind `answer`, see `events/derive.ts`).
+ *   A message sent without a session falls back to the task's owner.
+ *
  * Exactly-once rides a per-session read cursor in `<tasksDir>/cursors.json`
  * (subscriber `agent:<session>`): `pending` lists events past it, `ack`
  * advances it once the batch went in. Pure reads otherwise; nothing here
  * writes the log.
  */
 
-export type AgentDeliveryKind = 'comment' | 'approved' | 'rejected' | 'note';
+export type AgentDeliveryKind = 'comment' | 'approved' | 'rejected' | 'note' | 'answer';
 
 /** The marker that addresses a plain task comment to the agent that finished the task. */
 export const AGENT_NOTE_MARKER = '@agent';
@@ -52,6 +59,28 @@ export interface AgentDelivery {
     readonly location: string | null;
     readonly body: string;
   };
+  /** Present for `answer`: the message answered and the reply. */
+  readonly answer?: AgentAnswer;
+}
+
+/** One question of an answered message, with what the person answered (null: unanswered). */
+export interface AgentAnswerQuestion {
+  readonly key: string;
+  readonly kind: string;
+  readonly prompt: string;
+  readonly choices?: readonly string[];
+  readonly recommended?: string;
+  readonly answer: readonly string[] | string | null;
+}
+
+export interface AgentAnswer {
+  readonly thread: string;
+  /** The reply's comment id. */
+  readonly comment: string;
+  /** The message's markdown body (clipped). */
+  readonly message: string;
+  readonly questions: readonly AgentAnswerQuestion[];
+  readonly note: string | null;
 }
 
 export interface AgentDeliveries {
@@ -94,6 +123,31 @@ export const deliveryOf = (event: TaskEvent): AgentDelivery | null => {
     if (body === null) return null;
     return { ...base, kind: 'note', comment: { id: str(event.data['comment']) ?? '', file: null, line: null, location: null, body } };
   }
+  if (event.type === 'task.comment' && event.data['kind'] === 'answer') {
+    const questions = Array.isArray(event.data['questions']) ? event.data['questions'] : [];
+    return {
+      ...base,
+      actor: str(event.data['author']) ?? event.actor,
+      kind: 'answer',
+      answer: {
+        thread: str(event.data['thread']) ?? '',
+        comment: str(event.data['comment']) ?? '',
+        message: typeof event.data['message'] === 'string' ? event.data['message'] : '',
+        questions: questions.filter((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null && !Array.isArray(entry)).map((entry) => {
+          const answer = entry['answer'];
+          return {
+            key: str(entry['key']) ?? '',
+            kind: str(entry['kind']) ?? 'text',
+            prompt: typeof entry['prompt'] === 'string' ? entry['prompt'] : '',
+            ...(Array.isArray(entry['choices']) ? { choices: entry['choices'].filter((choice): choice is string => typeof choice === 'string') } : {}),
+            ...(typeof entry['recommended'] === 'string' ? { recommended: entry['recommended'] } : {}),
+            answer: typeof answer === 'string' ? answer : Array.isArray(answer) ? answer.filter((pick): pick is string => typeof pick === 'string') : null,
+          };
+        }),
+        note: str(event.data['note']),
+      },
+    };
+  }
   return null;
 };
 
@@ -111,14 +165,17 @@ export const selectDeliveries = (events: readonly TaskEvent[], session: string, 
       owner.set(event.task, finishedBy);
       continue;
     }
-    if (event.seq <= cursor || event.task === undefined || owner.get(event.task) !== session) continue;
+    if (event.seq <= cursor || event.task === undefined) continue;
+    // An answer goes to the session that asked (the task's owner when the message named none); the rest to the owner.
+    const asker = event.type === 'task.comment' && event.data['kind'] === 'answer' ? str(event.data['session']) : null;
+    if ((asker ?? owner.get(event.task)) !== session) continue;
     const delivery = deliveryOf(event);
     if (delivery !== null) items.push(delivery);
   }
   return items;
 };
 
-/** Undelivered review items for `session` in one workspace. */
+/** Undelivered items (review, answers) for `session` in one workspace. */
 export const pendingAgentDeliveries = async (tasksDir: string, session: string): Promise<AgentDeliveries> => {
   const cursor = (await readCursor(tasksDir, agentSubscriber(session))) ?? 0;
   const items = selectDeliveries(await readEvents(tasksDir), session, cursor);

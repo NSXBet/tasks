@@ -1,6 +1,7 @@
 import { readPrRecord, readReportStat } from '@tasks/domain';
 import type { Issue, IssueAttachment, Run } from '@tasks/domain';
 import { LEGACY_HUNK_COMMENTS_KEY, REVIEW_LOG_KEY, REVIEW_REGISTRY_KEY, reviewCommentLog, reviewComments } from '../operations/review-comments.js';
+import { answerLine, taskMessages, type TaskMessage } from '../operations/task-messages.js';
 import type { EventDraft } from './log.js';
 
 /**
@@ -96,6 +97,53 @@ const commentEvents = (before: Issue, after: Issue): EventDraft[] => {
   return events;
 };
 
+const MESSAGE_BODY_MAX = 2000;
+const clipBody = (text: string): string => (text.length > MESSAGE_BODY_MAX ? `${text.slice(0, MESSAGE_BODY_MAX)}…` : text);
+
+/**
+ * Task messages (`task-messages.ts`) on the wire, as `task.comment` lines:
+ * `kind: 'message'` when an agent's message appears, `kind: 'answer'` for each
+ * new reply to one. An answer carries the asking `session` and the questions
+ * with their answers, so a delivery needs nothing else (`agent-deliveries.ts`).
+ */
+const messageEvents = (before: Issue, after: Issue): EventDraft[] => {
+  const events: EventDraft[] = [];
+  const previous = new Map<string, TaskMessage>(taskMessages(before).map((message) => [message.thread, message]));
+  for (const message of taskMessages(after)) {
+    const prior = previous.get(message.thread);
+    if (prior === undefined) {
+      events.push({
+        task: after.id,
+        type: 'task.comment',
+        data: { kind: 'message', comment: `tkr-${message.thread}`, thread: message.thread, from: message.from, session: message.session, author: message.author, body: clipBody(message.body), questions: message.questions.length },
+      });
+    }
+    for (const reply of message.replies.slice(prior?.replies.length ?? 0)) {
+      const answers = reply.answers ?? {};
+      const text = [
+        ...Object.entries(answers).map(([key, answer]) => `${key.toUpperCase()}: ${answerLine(message.questions.find((question) => question.key === key), answer)}`),
+        ...(reply.note === undefined ? [] : [`Note: ${reply.note}`]),
+      ].join('\n');
+      events.push({
+        task: after.id,
+        type: 'task.comment',
+        data: {
+          kind: 'answer', comment: reply.commentId, thread: message.thread, session: message.session, author: reply.author, body: text,
+          message: clipBody(message.body),
+          questions: message.questions.map((question) => ({
+            key: question.key, kind: question.kind, prompt: question.prompt,
+            ...(question.choices === undefined ? {} : { choices: question.choices.map((choice) => choice.label) }),
+            ...(question.recommended === undefined ? {} : { recommended: question.recommended }),
+            answer: answers[question.key] ?? null,
+          })),
+          note: reply.note ?? null,
+        },
+      });
+    }
+  }
+  return events;
+};
+
 const evidenceEvents = (before: Issue, after: Issue): EventDraft[] => {
   const known = new Set(before.attachments.map(attachmentKey));
   return after.attachments
@@ -169,6 +217,7 @@ export const deriveIssueEvents = (before: Issue | null, after: Issue | null): Ev
     ...statusEvents(before, after),
     ...ownerEvents(before, after),
     ...commentEvents(before, after),
+    ...messageEvents(before, after),
     ...evidenceEvents(before, after),
     ...worktreeEvents(before, after),
     ...prEvents(before, after),
