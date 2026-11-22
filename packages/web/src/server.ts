@@ -193,7 +193,7 @@ const localAddresses = (): ReadonlySet<string> =>
  * served workspace's own key; null only for a bare `/`. `built` says whether the new app is served.
  *
  * Built (tasks-rmvi, Review move D): `/tasks/<id>[/diff|/file]` go to `/p/<key>/tasks/<id>[/diff|/file]`
- * and `/review` to `/p/<key>/review`; `/` goes to `/p/<key>` when the link named a workspace. The query
+ * and `/review` to `/p/<key>/review`; tasks-9xvs: `/list`, `/board`, `/graph` and `/insights` go to `/p/<key>/list|board|graph|insights`; `/` goes to `/p/<key>` when the link named a workspace. The query
  * (`review=`, `file=`, `path=`, `evidence=`, `tab=`) rides along; `ws` is settled by the caller and
  * already stripped. Unbuilt: every one of these falls back to the same path under `/legacy/`.
  * `/legacy/…` itself is never redirected here: the old page keeps working unchanged.
@@ -206,6 +206,8 @@ export const pageRedirect = (path: string, rest: string, key: string | null, bui
     const task = TASK_PAGE.exec(path);
     if (task !== null) return `/p/${key}/tasks/${task[1]!}${task[2] ?? ""}${rest}`;
     if (/^\/review\/?$/.test(path)) return `/p/${key}/review${rest}`;
+    const view = /^\/(list|board|graph|insights)\/?$/.exec(path);
+    if (view !== null) return `/p/${key}/${view[1]!}${rest}`;
   }
   return `/legacy${path}${rest}`;
 };

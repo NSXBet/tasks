@@ -1,5 +1,5 @@
 /**
- * Command palette (inventory 2.1 items 3-4): `:` or Ctrl/Cmd+K, arrows, Enter. Rows: the views, the sidebar, and
+ * Command palette (inventory 2.1 items 3-4): `:` or Ctrl/Cmd+K, arrows, Enter. Rows: the views, the sidebar, new issue, search, and
  * for the task the page is on `open task`, `review` (reviewable and not ready-to-review), `open diff`
  * (ready-to-review), `start`, `send to review`, `reopen`, `close`, `claim`.
  */
@@ -12,6 +12,7 @@ import { useRpcQuery } from "@/lib/queries";
 import { currentBundle } from "@/lib/project";
 import { rpc } from "@/lib/rpc";
 import { toast } from "@/store/toast";
+import { useViews } from "@/store/views";
 import { useUi } from "@/store/ui";
 
 export interface Command { readonly glyph: string; readonly label: string; readonly group: string; readonly run: () => void }
@@ -22,6 +23,7 @@ export const PaletteHost = ({ goView }: { readonly goView: (digit: number) => vo
   const selected = useUi((state) => state.selected);
   const collapsed = useUi((state) => state.sidebarCollapsed);
   const toggleSidebar = useUi((state) => state.toggleSidebar);
+  const openNew = useViews((state) => state.openNew);
   const navigate = useNavigate();
   const client = useQueryClient();
   const board = useRpcQuery("board.get", {}, { project: selected?.project ?? undefined, enabled: open && selected !== null });
@@ -40,6 +42,8 @@ export const PaletteHost = ({ goView }: { readonly goView: (digit: number) => vo
     const rows: Command[] = [
       view("List", "≡", 1), view("Board", "▦", 2), view("Graph", "⟐", 3), view("Insights", "◎", 4), view("Review", "±", 5), view("Inbox", "✉", 6),
       { glyph: "☰", label: `${collapsed ? "show" : "hide"} sidebar`, group: "view", run: toggleSidebar },
+      { glyph: "+", label: "new issue", group: "global", run: () => openNew() },
+      { glyph: "/", label: "search issues", group: "global", run: () => setTimeout(() => document.getElementById("searchInput")?.focus(), 0) },
     ];
     if (issue !== undefined && selected !== null) {
       const { project: key } = selected;
@@ -61,7 +65,7 @@ export const PaletteHost = ({ goView }: { readonly goView: (digit: number) => vo
       );
     }
     return rows;
-  }, [selected, board.data, collapsed, goView, navigate, client, toggleSidebar]);
+  }, [selected, board.data, collapsed, goView, navigate, client, toggleSidebar, openNew]);
 
   const shown = commands.filter((command) => `${command.label} ${command.group}`.toLowerCase().includes(needle.trim().toLowerCase()));
   const at = Math.min(cursor, Math.max(0, shown.length - 1));

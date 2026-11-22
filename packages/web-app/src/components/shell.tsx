@@ -3,6 +3,10 @@ import { BarChart3, Columns3, Inbox, LayoutList, Menu, Network, GitPullRequest, 
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { PaletteHost } from "@/components/palette";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { NewIssueDialog } from "@/features/views/new-issue";
+import { sideCounts } from "@/features/views/model";
+import { useViews } from "@/store/views";
 import { Toaster } from "@/components/ui/toaster";
 import { reviewable } from "@/features/task/format";
 import { TaskModalHost } from "@/features/modal/task-modal";
@@ -13,7 +17,7 @@ import { useShellKeys } from "@/lib/shell-keys";
 import { useUi } from "@/store/ui";
 
 const item = "flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground";
-const LEGACY_VIEWS = ["list", "board", "graph", "insights"] as const;
+const VIEWS = ["list", "board", "graph", "insights"] as const;
 
 /** `⏻ stop` (inventory 2.1 item 6): two clicks within 4 s, then `POST /api/stop` and the stopped overlay. */
 const StopButton = () => {
@@ -57,9 +61,9 @@ const ProjectPicker = ({ current }: { readonly current: string | null }) => {
 };
 
 /**
- * The shell: a top bar, a left bar and the routed page. Inbox and Review are this app's; List, Board,
- * Graph and Insights still live on the legacy page and link there (W17). The shell carries the keys
- * (`1`..`6`, `:`, `\`), the palette, the task modal (`?task=`), stop, the project picker, toasts and the actor.
+ * The shell: a top bar (search box, new issue, commands, stop), a left bar and the routed page. Inbox, Review,
+ * List, Board, Graph and Insights are this app's. The shell carries the keys (`1`..`6`, `:`, `\`, `n`, `/`),
+ * the palette, the task modal (`?task=`), the new-issue dialog, the project picker, toasts and the actor.
  */
 export const Shell = ({ children }: { readonly children: ReactNode }) => {
   const connection = useUi((state) => state.connection);
@@ -75,11 +79,27 @@ export const Shell = ({ children }: { readonly children: ReactNode }) => {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const reviewHref = reviewPath(project);
 
+  const query = useViews((state) => state.query);
+  const setQuery = useViews((state) => state.setQuery);
+  const openNew = useViews((state) => state.openNew);
+  const counts = sideCounts(board.data?.issues ?? [], reviewCount);
+  const viewHref = (view: (typeof VIEWS)[number]): string => (project === null ? `/${view}` : `/p/${encodeURIComponent(project)}/${view}`);
+
   const goView = useCallback((digit: number): void => {
-    if (digit >= 1 && digit <= 4) { location.assign(`/legacy/${LEGACY_VIEWS[digit - 1]!}`); return; }
+    if (digit >= 1 && digit <= 4) {
+      // Without a known project the server's redirect table picks the served one.
+      if (project === null) location.assign(`/${VIEWS[digit - 1]!}`);
+      else router.history.push(`/p/${encodeURIComponent(project)}/${VIEWS[digit - 1]!}`);
+      return;
+    }
     router.history.push(digit === 5 ? reviewPath(project) : "/inbox");
   }, [router, project]);
-  useShellKeys({ palette: () => setPalette(true), sidebar: toggleSidebar, view: goView });
+  useShellKeys({ palette: () => setPalette(true), sidebar: toggleSidebar, view: goView, newIssue: () => openNew(), search: () => document.getElementById("searchInput")?.focus() });
+  const viewClick = (view: (typeof VIEWS)[number]) => (event: MouseEvent<HTMLAnchorElement>): void => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0 || project === null) return;
+    event.preventDefault();
+    router.history.push(viewHref(view));
+  };
 
   const reviewClick = (event: MouseEvent<HTMLAnchorElement>): void => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
@@ -90,7 +110,8 @@ export const Shell = ({ children }: { readonly children: ReactNode }) => {
     if (typeof matchMedia === "function" && matchMedia("(max-width: 900px)").matches && !collapsed) useUi.setState({ sidebarCollapsed: true });
   };
   // Page title `tk web · <view>` (the legacy page's names).
-  const view = /\/inbox\/?$/.test(pathname) ? "inbox" : /\/file\/?$/.test(pathname) ? "file" : /\/(?:review|diff)\/?$/.test(pathname) ? "review" : /\/tasks\/[^/]+\/?$/.test(pathname) ? "task" : "home";
+  const listed = /\/(list|board|graph|insights)\/?$/.exec(pathname)?.[1];
+  const view = listed !== undefined ? listed : /\/inbox\/?$/.test(pathname) ? "inbox" : /\/file\/?$/.test(pathname) ? "file" : /\/(?:review|diff)\/?$/.test(pathname) ? "review" : /\/tasks\/[^/]+\/?$/.test(pathname) ? "task" : "home";
   useEffect(() => { document.title = `tk web · ${view}`; }, [view]);
   const reviewing = /\/review\/?$/.test(pathname) || /\/diff\/?$/.test(pathname) || /\/file\/?$/.test(pathname);
 
@@ -100,8 +121,13 @@ export const Shell = ({ children }: { readonly children: ReactNode }) => {
         <Button size="sm" variant="ghost" aria-label="toggle sidebar" title="toggle sidebar (\ or ⌘B)" onClick={toggleSidebar}><Menu size={16} /></Button>
         <Link to="/" className="text-sm font-semibold">tk·web</Link>
         <ProjectPicker current={project} />
+        <div className="relative ml-2 max-w-sm flex-1">
+          <Input id="searchInput" aria-label="search issues" placeholder="Search issues…" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") (e.target as HTMLElement).blur(); }} className="h-8 pr-8" />
+          <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-border px-1 text-[10px] text-muted-foreground">/</kbd>
+        </div>
         <span className="ml-auto text-xs text-muted-foreground" data-testid="connection" title="live · event stream">live: {connection}</span>
         <Button size="sm" variant="outline" onClick={() => setPalette(true)} title="Command palette (Ctrl+K or :)"><CommandIcon size={14} />commands</Button>
+        <Button size="sm" onClick={() => openNew()} title="New issue (n)" id="newBtn">＋ New issue <kbd className="text-[10px] opacity-70">n</kbd></Button>
         <StopButton />
       </header>
       <div className="flex min-h-0 flex-1">
@@ -110,10 +136,9 @@ export const Shell = ({ children }: { readonly children: ReactNode }) => {
             <Link to="/inbox" className={item} activeProps={{ className: `${item} bg-accent text-accent-foreground` }}><Inbox size={16} />Inbox</Link>
             <a className={`${item}${reviewing ? " bg-accent text-accent-foreground" : ""}`} href={reviewHref} onClick={reviewClick} data-view="review"><GitPullRequest size={16} />Review<span className="ml-auto text-xs" data-testid="review-count">{reviewCount > 0 ? reviewCount : ""}</span></a>
             <div className="my-2 border-t border-border" />
-            <a className={item} href="/legacy/list"><LayoutList size={16} />List</a>
-            <a className={item} href="/legacy/board"><Columns3 size={16} />Board</a>
-            <a className={item} href="/legacy/graph"><Network size={16} />Graph</a>
-            <a className={item} href="/legacy/insights"><BarChart3 size={16} />Insights</a>
+            {([["list", LayoutList, "List", counts.list], ["board", Columns3, "Board", counts.board], ["graph", Network, "Graph", counts.graph], ["insights", BarChart3, "Insights", null]] as const).map(([view, Icon, label, count]) => (
+              <a key={view} className={`${item}${listed === view ? " bg-accent text-accent-foreground" : ""}`} href={viewHref(view)} onClick={viewClick(view)} data-view={view}><Icon size={16} />{label}<span className="ml-auto text-xs" data-testid={`count-${view}`}>{count ?? ""}</span></a>
+            ))}
             <p className="mt-auto px-3 text-xs text-muted-foreground" data-testid="actor">actor <b>{board.data?.actor ?? "—"}</b></p>
           </nav>
         )}
@@ -121,6 +146,7 @@ export const Shell = ({ children }: { readonly children: ReactNode }) => {
       </div>
       <PaletteHost goView={goView} />
       <TaskModalHost />
+      <NewIssueDialog />
       <Toaster />
       {stopped ? (
         <div className="fixed inset-0 z-[300] flex flex-col items-center justify-center gap-3 bg-background/95 text-sm" role="alert" data-testid="stopped">

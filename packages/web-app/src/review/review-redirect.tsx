@@ -6,7 +6,7 @@
  * one `tk web` serves. Nothing reviewable: the empty state.
  */
 import { useQueries } from "@tanstack/react-query";
-import { Navigate, useSearch } from "@tanstack/react-router";
+import { Link, Navigate, useSearch } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { parseBundle, qualify, type TaskRef } from "@/features/task/bundle";
 import { reviewable } from "@/features/task/format";
@@ -15,9 +15,9 @@ import { rpcKey } from "@/lib/queries";
 import { useServerProject } from "@/lib/session";
 import { useUi } from "@/store/ui";
 
-const Empty = ({ children }: { readonly children: React.ReactNode }) => (
+const Empty = ({ children, project }: { readonly children: React.ReactNode; readonly project?: string | null }) => (
   <div className="flex flex-col gap-2 p-6 text-sm text-muted-foreground" role="status">
-    <nav aria-label="breadcrumb" className="text-xs"><a href="/legacy/list" className="hover:underline">tasks</a> › <span className="text-foreground">review</span></nav>
+    <nav aria-label="breadcrumb" className="text-xs">{project != null ? <Link to="/p/$key/list" params={{ key: project }} className="hover:underline">tasks</Link> : <span>tasks</span>} › <span className="text-foreground">review</span></nav>
     <div>{children}</div>
   </div>
 );
@@ -32,14 +32,14 @@ export const ReviewRedirect = ({ projectKey }: { readonly projectKey?: string | 
   const boards = useQueries({
     queries: projects.map((key) => ({ queryKey: rpcKey(key, "board.get", {}), queryFn: ({ signal }: { signal: AbortSignal }) => rpc("board.get", {}, { project: key, signal }) })),
   });
-  if (project === null || boards.some((board) => board.isPending)) return <Empty>loading review…</Empty>;
+  if (project === null || boards.some((board) => board.isPending)) return <Empty project={project}>loading review…</Empty>;
   const failed = boards.find((board) => board.isError);
-  if (failed?.error !== undefined && failed.error !== null) return <Empty>could not load the board: {failed.error.message}</Empty>;
+  if (failed?.error !== undefined && failed.error !== null) return <Empty project={project}>could not load the board: {failed.error.message}</Empty>;
 
   const issuesOf = (key: string) => boards[projects.indexOf(key)]?.data?.issues ?? [];
   const candidates: TaskRef[] = (bundle ?? issuesOf(project).map((issue): TaskRef => ({ project, id: issue.id })))
     .filter((ref) => { const issue = issuesOf(ref.project).find((candidate) => candidate.id === ref.id); return issue !== undefined && reviewable(issue); });
-  if (candidates.length === 0) return <Empty>no reviewable issues — an issue needs a branch and a changeset base (set via <code>tk work</code> or the CLI)</Empty>;
+  if (candidates.length === 0) return <Empty project={project}>no reviewable issues — an issue needs a branch and a changeset base (set via <code>tk work</code> or the CLI)</Empty>;
   const target = (selected === null ? undefined : candidates.find((ref) => qualify(ref) === qualify(selected))) ?? candidates[0]!;
   return <Navigate to="/p/$key/tasks/$id/diff" params={{ key: target.project, id: target.id }} search={{ review: search.review }} replace />;
 };

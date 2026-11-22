@@ -66,10 +66,14 @@ describe("new app at / and legacy page at /legacy/ (W15)", () => {
       const inbox = await fetch(`${server.url}/inbox`, { redirect: "manual" });
       expect(inbox.status).toBe(303);
       expect(inbox.headers.get("location")).toBe("/legacy/");
+      // Unbuilt: the four views fall back to the same path under /legacy/.
+      for (const view of ["list", "board", "graph", "insights"]) {
+        expect((await fetch(`${server.url}/${view}`, { redirect: "manual" })).headers.get("location")).toBe(`/legacy/${view}`);
+      }
     } finally { await server.close(); }
   });
 
-  it("old links keep resolving: task pages and /review go to the new app (/p/<key>/…), / goes to /p/<key>, views stay on the legacy page", async () => {
+  it("old links keep resolving: task pages and /review go to the new app (/p/<key>/…), / goes to /p/<key>, list/board/graph/insights go to /p/<key>/…", async () => {
     const root = await workspace();
     const server = await startWebServer({ root, port: 0, appDist: fakeDist() });
     const key = workspaceKey(root);
@@ -91,15 +95,20 @@ describe("new app at / and legacy page at /legacy/ (W15)", () => {
       expect((await fetch(`${server.url}/inbox?ws=${root}`, manual)).headers.get("location")).toBe("/inbox");
       const home = await fetch(`${server.url}/?ws=${root}`, manual);
       expect(home.headers.get("location")).toBe(`/p/${key}`);
-      // Diff and file pages are the new app's; List/Board/Graph/Insights stay on the old page (W17).
+      // Diff and file pages are the new app's.
       const diff = await fetch(`${server.url}/tasks/tk-1/diff?file=a.ts&ws=${root}`, manual);
       expect(diff.headers.get("location")).toBe(`/p/${key}/tasks/tk-1/diff?file=a.ts`);
       const file = await fetch(`${server.url}/tasks/tk-1/file?evidence=ev-abc123&ws=${root}`, manual);
       expect(file.headers.get("location")).toBe(`/p/${key}/tasks/tk-1/file?evidence=ev-abc123`);
       const path = await fetch(`${server.url}/tasks/tk-1/file/?path=a.ts`, { redirect: "manual" });
       expect(path.headers.get("location")).toBe(`/p/${key}/tasks/tk-1/file?path=a.ts`);
-      const list = await fetch(`${server.url}/list`, { redirect: "manual" });
-      expect(list.headers.get("location")).toBe("/legacy/list");
+      // List, Board, Graph and Insights moved over too (tasks-9xvs); the query rides along.
+      for (const view of ["list", "board", "graph", "insights"]) {
+        expect((await fetch(`${server.url}/${view}`, { redirect: "manual" })).headers.get("location")).toBe(`/p/${key}/${view}`);
+        expect((await fetch(`${server.url}/${view}/?ws=${root}&task=tk-1`, manual)).headers.get("location")).toBe(`/p/${key}/${view}?task=tk-1`);
+        expect((await fetch(`${server.url}/p/${key}/${view}`, { redirect: "manual" })).status).toBe(200);
+        expect((await fetch(`${server.url}/legacy/${view}`, { redirect: "manual" })).status).toBe(200);
+      }
       const task = await fetch(`${server.url}/tasks/tk-1?review=tk-1,tk-2`, { redirect: "manual" });
       expect(task.headers.get("location")).toBe(`/p/${key}/tasks/tk-1?review=tk-1,tk-2`);
       // The legacy page keeps working unchanged.

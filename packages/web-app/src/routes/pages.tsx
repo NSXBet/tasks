@@ -9,7 +9,7 @@ const Page = ({ title, children }: { readonly title: string; readonly children?:
 
 export const WelcomePage = () => (
   <Page title="tk web">
-    <p>The new app is a skeleton: Inbox and Review arrive in the next steps. List, Board, Graph and Insights are on the legacy page for now.</p>
+    <p>Pick a view in the left bar: List, Board, Graph, Insights or Review.</p>
   </Page>
 );
 export const InboxPage = () => <Page title="Inbox">Placeholder: the cross-project inbox lands here.</Page>;

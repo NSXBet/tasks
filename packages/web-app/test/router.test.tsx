@@ -40,12 +40,12 @@ describe("project key in the address", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shell: Inbox is a route; Review, List, Board, Graph, Insights link to /legacy", async () => {
+  it("shell: Inbox is a route; Review, List, Board, Graph, Insights are links (the project is not known yet: the server redirects them)", async () => {
     await mount("/");
     expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute("href", "/inbox");
     expect(screen.getByRole("link", { name: "Review" })).toHaveAttribute("href", "/review");
     for (const view of ["List", "Board", "Graph", "Insights"]) {
-      expect(screen.getByRole("link", { name: view })).toHaveAttribute("href", `/legacy/${view.toLowerCase()}`);
+      expect(screen.getByRole("link", { name: new RegExp(`^${view}`) })).toHaveAttribute("href", `/${view.toLowerCase()}`);
     }
   });
 });

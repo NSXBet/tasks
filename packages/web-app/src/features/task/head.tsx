@@ -25,7 +25,7 @@ export const TaskHead = ({ project, issue, view }: Props) => {
   return (
     <div className="flex flex-col gap-2">
       <nav aria-label="breadcrumb" className="flex items-center gap-1 text-xs text-muted-foreground">
-        <a className="hover:underline" href="/legacy/list">tasks</a>
+        <Link to="/p/$key/list" params={{ key: project }} className="hover:underline">tasks</Link>
         <span>›</span>
         <Link to="/p/$key/tasks/$id" params={{ key: project, id: issue.id }} className="font-mono hover:underline">{issue.id}</Link>
         <span>›</span>
