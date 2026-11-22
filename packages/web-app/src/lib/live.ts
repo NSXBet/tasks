@@ -12,6 +12,7 @@
  * `project` is always a workspace key; a merged cross-project stream (step 1.4) reuses this shape.
  */
 import type { QueryClient } from "@tanstack/react-query";
+import { toast } from "@/store/toast";
 import { useUi } from "@/store/ui";
 
 export interface LiveEvent {
@@ -54,6 +55,58 @@ export const invalidateFor = (client: QueryClient, event: LiveEvent, activeProje
   if (activeProject === event.project) void client.invalidateQueries({ queryKey: ["rpc", ""] });
 };
 
+const clip = (text: unknown, max: number): string => {
+  const flat = String(text ?? "").replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+};
+
+/**
+ * The toast a task event earns (inventory section 3, live frames): a task moving to ready-to-review, approved
+ * or rejected; a note; a newly opened review comment. Review comments sent to the agent return `"sent"`:
+ * they are counted per burst ("N review comment(s) sent"), see {@link liveToasts}. Null: no toast.
+ */
+export const taskToast = (event: LiveEvent & { readonly data?: Record<string, unknown> }): string | "sent" | null => {
+  const id = event.issueId ?? null;
+  if (id === null) return null;
+  const data = event.data !== null && typeof event.data === "object" ? event.data : {};
+  if (event.type === "task.status") {
+    if (data["to"] === "ready-to-review") return `${id} ready for review`;
+    if (data["to"] === "approved") return `${id} approved`;
+    if (data["to"] === "rejected") return `${id} rejected`;
+    return null;
+  }
+  if (event.type !== "task.comment") return null;
+  if (data["kind"] === "note") return `${id} · ${clip(data["author"] ?? data["actor"] ?? "someone", 40)}: ${clip(data["body"], 80)}`;
+  if (data["kind"] === "review" && data["to"] === "sent") return "sent";
+  if (data["kind"] === "review" && data["to"] === "open" && data["from"] !== "open") {
+    const at = typeof data["location"] === "string" && data["location"] !== ""
+      ? data["location"]
+      : typeof data["file"] === "string" ? data["file"] + (typeof data["line"] === "number" ? `:${data["line"]}` : "") : "the task";
+    return `${id} · review comment at ${clip(at, 80)}`;
+  }
+  return null;
+};
+
+/** Turns events into toasts; "sent" events of one 100 ms burst collapse into one `N review comment(s) sent` per task. */
+export const liveToasts = (push: (text: string) => void = (text) => toast(text)) => {
+  let burst: Map<string, number> | null = null;
+  return (event: LiveEvent & { readonly data?: Record<string, unknown> }): void => {
+    const note = taskToast(event);
+    if (note === null) return;
+    if (note !== "sent") { push(note); return; }
+    const id = event.issueId!;
+    if (burst === null) {
+      const counts = new Map<string, number>();
+      burst = counts;
+      setTimeout(() => {
+        burst = null;
+        for (const [task, n] of counts) push(`${task} · ${n} review comment${n === 1 ? "" : "s"} sent`);
+      }, 100);
+    }
+    burst.set(id, (burst.get(id) ?? 0) + 1);
+  };
+};
+
 export interface LiveOptions {
   readonly url?: string;
   readonly WebSocketImpl?: typeof WebSocket;
@@ -81,6 +134,7 @@ export const connectLive = (client: QueryClient, options: LiveOptions = {}): Liv
   let activeProject: string | null = null;
   const watched = new Set<string>();
   const set = useUi.getState().setConnection;
+  const notify = liveToasts();
 
   const open = (): void => {
     set("connecting");
@@ -102,7 +156,7 @@ export const connectLive = (client: QueryClient, options: LiveOptions = {}): Liv
         return;
       }
       if (isReviewFrame(data)) { invalidateForReview(client, data); return; }
-      if (isLiveEvent(data)) invalidateFor(client, data, activeProject);
+      if (isLiveEvent(data)) { invalidateFor(client, data, activeProject); notify(data); }
     };
     ws.onclose = () => {
       socket = null;

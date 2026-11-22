@@ -9,6 +9,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { evidenceItems } from "@/features/task/evidence-tab";
 import { isImage } from "@/features/task/format";
+import { currentBundle } from "@/lib/project";
 import { useRpcQuery } from "@/lib/queries";
 import { DiffModal } from "./diff-modal";
 import { ImageViewer } from "./image-viewer";
@@ -56,7 +57,7 @@ const Modal = ({ diff, onClose }: { readonly diff: NonNullable<Overlay["diff"]>;
       path={wanted}
       hunk={diff.hunk}
       onClose={onClose}
-      onExpand={(file) => { void navigate({ to: "/p/$key/tasks/$id/diff", params: { key: diff.project, id: diff.id }, search: { file } }); }}
+      onExpand={(file) => { void navigate({ to: "/p/$key/tasks/$id/diff", params: { key: diff.project, id: diff.id }, search: { file, review: currentBundle() } }); }}
     />
   );
 };

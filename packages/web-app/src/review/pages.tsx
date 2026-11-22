@@ -1,8 +1,10 @@
 /** Routed review screens: the full diff page and the artifact views (file, evidence). */
 import { Navigate, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { useEffect } from "react";
+import { useUi } from "@/store/ui";
 import { Button } from "@/components/ui/button";
 import { useRpcQuery } from "@/lib/queries";
-import { taskPath } from "@/lib/project";
+import { currentBundle, taskPath } from "@/lib/project";
 import { DiffReview } from "./diff-review";
 import { EvidenceView } from "./evidence-view";
 import { FileView } from "./file-view";
@@ -20,6 +22,7 @@ export const DiffPage = () => {
   const { key, id } = useParams({ from: "/p/$key/tasks/$id/diff" });
   const { file } = useSearch({ from: "/p/$key/tasks/$id/diff" });
   const navigate = useNavigate();
+  useEffect(() => { useUi.getState().select(key, id); }, [key, id]);
   const issue = useRpcQuery("issue.show", { id }, { project: key });
   let body: React.ReactNode;
   if (issue.isPending) body = <Empty>loading review…</Empty>;
@@ -33,7 +36,7 @@ export const DiffPage = () => {
       project={key}
       issueId={id}
       initialFile={file}
-      onOpenFile={(path) => void navigate({ to: "/p/$key/tasks/$id/file", params: { key, id }, search: { path } })}
+      onOpenFile={(path) => void navigate({ to: "/p/$key/tasks/$id/file", params: { key, id }, search: { path, review: currentBundle() } })}
     />
   );
   return body;
@@ -43,7 +46,8 @@ export const DiffPage = () => {
 export const FilePage = () => {
   const { key, id } = useParams({ from: "/p/$key/tasks/$id/file" });
   const { path, evidence } = useSearch({ from: "/p/$key/tasks/$id/file" });
+  useEffect(() => { useUi.getState().select(key, id); }, [key, id]);
   if (evidence !== undefined && evidence !== "") return <EvidenceView key={`${key}\0${id}\0${evidence}`} project={key} issueId={id} evidenceId={evidence} />;
   if (path !== undefined && path !== "") return <FileView key={`${key}\0${id}\0${path}`} project={key} issueId={id} path={path} />;
-  return <Navigate to={taskPath(key, id)} replace />;
+  return <Navigate to={taskPath(key, id)} search={{ review: currentBundle() }} replace />;
 };

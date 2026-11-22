@@ -30,8 +30,25 @@ export const projectsFromSearch = (search: string): readonly string[] => {
 
 /** `/p/<key>/tasks/<id>/diff[?file=]`: the full-page diff review. */
 export const diffPath = (project: string, id: string, file?: string): string =>
-  `${taskPath(project, id)}/diff${file !== undefined && file !== "" ? `?file=${encodeURIComponent(file)}` : ""}`;
+  withReview(`${taskPath(project, id)}/diff${file !== undefined && file !== "" ? `?file=${encodeURIComponent(file)}` : ""}`);
 
 /** `/p/<key>/tasks/<id>/file?path=` (code or doc) or `?evidence=<ev-id>`: the artifact views. */
 export const filePath = (project: string, id: string, target: { readonly path: string } | { readonly evidence: string }): string =>
-  `${taskPath(project, id)}/file?${"path" in target ? `path=${encodeURIComponent(target.path)}` : `evidence=${encodeURIComponent(target.evidence)}`}`;
+  withReview(`${taskPath(project, id)}/file?${"path" in target ? `path=${encodeURIComponent(target.path)}` : `evidence=${encodeURIComponent(target.evidence)}`}`);
+
+/** The `?review=` bundle of the page address, or undefined (inventory 1: every in-app link carries it). */
+export const currentBundle = (): string | undefined => {
+  if (typeof location === "undefined") return undefined;
+  const value = new URLSearchParams(location.search).get("review");
+  return value === null || value === "" ? undefined : value;
+};
+
+/** Appends the current page's `?review=` bundle to an in-app address, so the TASKS column keeps its review queue. */
+export const withReview = (url: string): string => {
+  const bundle = currentBundle();
+  if (bundle === undefined) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}review=${encodeURIComponent(bundle).replace(/%2C/g, ",").replace(/%3A/g, ":")}`;
+};
+
+/** `/p/<key>/review`: the review entry of a project (redirects to the diff page of a reviewable task). */
+export const reviewPath = (project: string | null): string => (project === null ? "/review" : `/p/${encodeURIComponent(project)}/review`);

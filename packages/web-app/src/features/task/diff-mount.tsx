@@ -10,14 +10,15 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { create } from "zustand";
+import { currentBundle, withReview } from "@/lib/project";
 import { DiffReview } from "@/review/diff-review";
 import { useDiffModalOpen, useOverlays } from "@/review/overlays";
 
 const base = (project: string, id: string): string => `/p/${encodeURIComponent(project)}/tasks/${encodeURIComponent(id)}`;
 
-export const diffHref = (project: string, id: string, file?: string): string => `${base(project, id)}/diff${file === undefined ? "" : `?file=${encodeURIComponent(file)}`}`;
-export const fileHref = (project: string, id: string, path: string): string => `${base(project, id)}/file?path=${encodeURIComponent(path)}`;
-export const evidenceHref = (project: string, id: string, evidence: string): string => `${base(project, id)}/file?evidence=${encodeURIComponent(evidence)}`;
+export const diffHref = (project: string, id: string, file?: string): string => withReview(`${base(project, id)}/diff${file === undefined ? "" : `?file=${encodeURIComponent(file)}`}`);
+export const fileHref = (project: string, id: string, path: string): string => withReview(`${base(project, id)}/file?path=${encodeURIComponent(path)}`);
+export const evidenceHref = (project: string, id: string, evidence: string): string => withReview(`${base(project, id)}/file?evidence=${encodeURIComponent(evidence)}`);
 
 export interface ArtifactViews {
   /** Open the diff modal on `file` (at `hunk` when given; null: the first file needing review). */
@@ -68,7 +69,7 @@ export const DiffTabMount = ({ project, id, reviewable }: DiffTabProps) => {
             project={project}
             issueId={id}
             embedded
-            onOpenFile={(path) => void navigate({ to: "/p/$key/tasks/$id/file", params: { key: project, id }, search: { path } })}
+            onOpenFile={(path) => void navigate({ to: "/p/$key/tasks/$id/file", params: { key: project, id }, search: { path, review: currentBundle() } })}
           />
         </DiffBoundary>
       )}

@@ -34,7 +34,7 @@ describe("project key in the address", () => {
     vi.stubGlobal("fetch", fetchMock);
     await mount("/p/tasks-a1b2c3/tasks/tk-1");
     expect(await screen.findByRole("heading", { name: "Change bg to blue" })).toBeInTheDocument();
-    for (const call of fetchMock.mock.calls as unknown as [string, RequestInit][]) {
+    for (const call of (fetchMock.mock.calls as unknown as [string, RequestInit][]).filter(([url, init]) => url === "/api/rpc" && ["board.get", "review.taskview"].includes((JSON.parse(String(init.body)) as { method: string }).method))) {
       expect((call[1].headers as Record<string, string>)["x-tk-project"]).toBe("tasks-a1b2c3");
     }
     vi.unstubAllGlobals();
@@ -43,7 +43,8 @@ describe("project key in the address", () => {
   it("shell: Inbox is a route; Review, List, Board, Graph, Insights link to /legacy", async () => {
     await mount("/");
     expect(screen.getByRole("link", { name: "Inbox" })).toHaveAttribute("href", "/inbox");
-    for (const view of ["Review", "List", "Board", "Graph", "Insights"]) {
+    expect(screen.getByRole("link", { name: "Review" })).toHaveAttribute("href", "/review");
+    for (const view of ["List", "Board", "Graph", "Insights"]) {
       expect(screen.getByRole("link", { name: view })).toHaveAttribute("href", `/legacy/${view.toLowerCase()}`);
     }
   });

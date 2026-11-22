@@ -9,6 +9,8 @@ import { rpc } from "@/lib/rpc";
 import { rpcKey, useRpcQuery } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { toast } from "@/store/toast";
+import { useUi } from "@/store/ui";
+import { useTaskModal } from "@/features/modal/task-modal";
 import { parseBundle, qualify, rowOf, tasksColumn, verdictRows, type Row, type TaskRef } from "./bundle";
 import { CommentsTab } from "./comments-tab";
 import { DiffTabMount } from "./diff-mount";
@@ -33,6 +35,7 @@ export const TaskPage = () => {
   const search = useSearch({ from: FROM });
   const navigate = useNavigate();
   const client = useQueryClient();
+  const taskModal = useTaskModal();
   const [verdictBusy, setVerdictBusy] = useState(false);
 
   const bundle = useMemo(() => parseBundle(search.review, project), [search.review, project]);
@@ -87,6 +90,7 @@ export const TaskPage = () => {
     return row === undefined ? null : { project: row.project, id: row.taskId };
   };
 
+  useEffect(() => { useUi.getState().select(project, id); }, [project, id]);
   useTaskKeys({
     tab,
     cycleTab: () => goTab(MAIN_TABS[(MAIN_TABS.indexOf(tab) + 1) % MAIN_TABS.length]!),
@@ -95,6 +99,7 @@ export const TaskPage = () => {
       const ref = target === null ? null : rowRef(target);
       if (ref !== null) goTask(ref);
     },
+    openModal: () => taskModal.open(id),
     stepEvidence: (delta) => {
       if (items.length < 2) return;
       const next = items[(evidenceIndex(items, search.evidence) + delta + items.length) % items.length]!;

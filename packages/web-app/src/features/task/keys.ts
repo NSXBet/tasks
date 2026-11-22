@@ -8,6 +8,8 @@ export interface TaskKeyActions {
   readonly step: (delta: 1 | -1) => void;
   /** `h` / `l`: another evidence image, wrapping. */
   readonly stepEvidence: (delta: 1 | -1) => void;
+  /** Enter outside a control: the task modal over this task (inventory 2.4 keys). */
+  readonly openModal: () => void;
 }
 
 const FIELDS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
@@ -34,6 +36,11 @@ export const useTaskKeys = (actions: TaskKeyActions): void => {
       }
       if (inField || event.metaKey || event.ctrlKey || event.altKey) return;
       const current = ref.current;
+      // Enter on a focused link or button is that control's own action; anywhere else it opens the task modal.
+      if (event.key === "Enter") {
+        if (document.querySelector('[role="dialog"]') === null && !(document.activeElement as Element | null)?.closest?.("a, button")) { event.preventDefault(); current.openModal(); }
+        return;
+      }
       if (event.key === "t") { event.preventDefault(); current.cycleTab(); return; }
       if (current.tab === "diff" && ["[", "]", "h", "l"].includes(event.key)) return;
       if (event.key === "[" || event.key === "]") { event.preventDefault(); current.step(event.key === "]" ? 1 : -1); return; }

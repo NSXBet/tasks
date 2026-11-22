@@ -8,19 +8,21 @@ export const reviewRoutes = (root: AnyRoute) => [
   createRoute({
     getParentRoute: () => root,
     path: "/p/$key/tasks/$id/diff",
-    validateSearch: (search: Record<string, unknown>): { file?: string } => {
+    validateSearch: (search: Record<string, unknown>): { file?: string; review?: string } => {
       const file = text(search["file"]);
-      return file === undefined ? {} : { file };
+      const review = text(search["review"]);
+      return { ...(file !== undefined ? { file } : {}), ...(review !== undefined ? { review } : {}) };
     },
     component: DiffPage,
   }),
   createRoute({
     getParentRoute: () => root,
     path: "/p/$key/tasks/$id/file",
-    validateSearch: (search: Record<string, unknown>): { path?: string; evidence?: string } => {
+    validateSearch: (search: Record<string, unknown>): { path?: string; evidence?: string; review?: string } => {
       const path = text(search["path"]);
       const evidence = text(search["evidence"]);
-      return { ...(path !== undefined ? { path } : {}), ...(evidence !== undefined ? { evidence } : {}) };
+      const review = text(search["review"]);
+      return { ...(path !== undefined ? { path } : {}), ...(evidence !== undefined ? { evidence } : {}), ...(review !== undefined ? { review } : {}) };
     },
     component: FilePage,
   }),

@@ -1,33 +1,130 @@
-import { Link } from "@tanstack/react-router";
-import { Inbox, LayoutList, Columns3, Network, BarChart3, GitPullRequest } from "lucide-react";
-import type { ReactNode } from "react";
+import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
+import { BarChart3, Columns3, Inbox, LayoutList, Menu, Network, GitPullRequest, Power, Command as CommandIcon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { PaletteHost } from "@/components/palette";
+import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/toaster";
+import { reviewable } from "@/features/task/format";
+import { TaskModalHost } from "@/features/modal/task-modal";
+import { useRpcQuery } from "@/lib/queries";
+import { reviewPath } from "@/lib/project";
+import { useCurrentProject, useProjects, useServerStatus } from "@/lib/session";
+import { useShellKeys } from "@/lib/shell-keys";
 import { useUi } from "@/store/ui";
 
 const item = "flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground";
+const LEGACY_VIEWS = ["list", "board", "graph", "insights"] as const;
+
+/** `⏻ stop` (inventory 2.1 item 6): two clicks within 4 s, then `POST /api/stop` and the stopped overlay. */
+const StopButton = () => {
+  const [armed, setArmed] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const setStopped = useUi((state) => state.setStopped);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const click = (): void => {
+    if (!armed) {
+      setArmed(true);
+      timer.current = setTimeout(() => setArmed(false), 4000);
+      return;
+    }
+    clearTimeout(timer.current);
+    setArmed(false);
+    // The connection dies with the process: the answer does not matter.
+    void fetch("/api/stop", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => undefined).finally(() => setStopped(true));
+  };
+  return (
+    <Button size="sm" variant="outline" onClick={click} title="Stop the tk web server" id="stopBtn"><Power size={14} />{armed ? "sure?" : "stop"}</Button>
+  );
+};
+
+/** The workspace picker, as projects (W10): the machine's registered projects; choosing one opens its review. */
+const ProjectPicker = ({ current }: { readonly current: string | null }) => {
+  const projects = useProjects();
+  const navigate = useNavigate();
+  const list = projects.data?.workspaces ?? [];
+  return (
+    <select
+      aria-label="project"
+      title="Project"
+      className="max-w-48 rounded-md border border-border bg-background px-2 py-1 text-xs"
+      value={current ?? ""}
+      onChange={(e) => { if (e.target.value !== "") void navigate({ to: "/p/$key/review", params: { key: e.target.value } }); }}
+    >
+      {current === null || !list.some((entry) => entry.key === current) ? <option value={current ?? ""}>{current ?? "—"}</option> : null}
+      {list.map((entry) => <option key={entry.key} value={entry.key} title={entry.path}>{entry.path.split("/").pop() ?? entry.key}</option>)}
+    </select>
+  );
+};
 
 /**
- * The shell: a left bar and the routed page. Inbox and Review are this app's
- * (placeholders until their screens land); List, Board, Graph and Insights
- * still live on the legacy page and link there (W17).
+ * The shell: a top bar, a left bar and the routed page. Inbox and Review are this app's; List, Board,
+ * Graph and Insights still live on the legacy page and link there (W17). The shell carries the keys
+ * (`1`..`6`, `:`, `\`), the palette, the task modal (`?task=`), stop, the project picker, toasts and the actor.
  */
 export const Shell = ({ children }: { readonly children: ReactNode }) => {
   const connection = useUi((state) => state.connection);
+  const collapsed = useUi((state) => state.sidebarCollapsed);
+  const toggleSidebar = useUi((state) => state.toggleSidebar);
+  const setPalette = useUi((state) => state.setPalette);
+  const stopped = useUi((state) => state.stopped);
+  const router = useRouter();
+  const project = useCurrentProject();
+  useServerStatus();
+  const board = useRpcQuery("board.get", {}, { project: project ?? undefined, enabled: project !== null });
+  const reviewCount = (board.data?.issues ?? []).filter((issue) => reviewable(issue)).length;
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const reviewHref = reviewPath(project);
+
+  const goView = useCallback((digit: number): void => {
+    if (digit >= 1 && digit <= 4) { location.assign(`/legacy/${LEGACY_VIEWS[digit - 1]!}`); return; }
+    router.history.push(digit === 5 ? reviewPath(project) : "/inbox");
+  }, [router, project]);
+  useShellKeys({ palette: () => setPalette(true), sidebar: toggleSidebar, view: goView });
+
+  const reviewClick = (event: MouseEvent<HTMLAnchorElement>): void => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    router.history.push(reviewHref);
+  };
+  const closeDrawer = (): void => {
+    if (typeof matchMedia === "function" && matchMedia("(max-width: 900px)").matches && !collapsed) useUi.setState({ sidebarCollapsed: true });
+  };
+  const reviewing = /\/review\/?$/.test(pathname) || /\/diff\/?$/.test(pathname) || /\/file\/?$/.test(pathname);
+
   return (
-    <div className="flex min-h-screen">
-      <nav aria-label="tk web" className="flex w-52 shrink-0 flex-col gap-1 border-r border-border bg-muted p-3">
-        <Link to="/" className="mb-3 px-3 text-sm font-semibold">tk web</Link>
-        <Link to="/inbox" className={item} activeProps={{ className: `${item} bg-accent text-accent-foreground` }}><Inbox size={16} />Inbox</Link>
-        <a className={item} href="/legacy/review"><GitPullRequest size={16} />Review</a>
-        <div className="my-2 border-t border-border" />
-        <a className={item} href="/legacy/list"><LayoutList size={16} />List</a>
-        <a className={item} href="/legacy/board"><Columns3 size={16} />Board</a>
-        <a className={item} href="/legacy/graph"><Network size={16} />Graph</a>
-        <a className={item} href="/legacy/insights"><BarChart3 size={16} />Insights</a>
-        <p className="mt-auto px-3 text-xs text-muted-foreground" data-testid="connection">live: {connection}</p>
-      </nav>
-      <main className="min-w-0 flex-1">{children}</main>
+    <div className="flex min-h-screen flex-col">
+      <header className="flex items-center gap-3 border-b border-border px-3 py-2">
+        <Button size="sm" variant="ghost" aria-label="toggle sidebar" title="toggle sidebar (\ or ⌘B)" onClick={toggleSidebar}><Menu size={16} /></Button>
+        <Link to="/" className="text-sm font-semibold">tk·web</Link>
+        <ProjectPicker current={project} />
+        <span className="ml-auto text-xs text-muted-foreground" data-testid="connection" title="live · event stream">live: {connection}</span>
+        <Button size="sm" variant="outline" onClick={() => setPalette(true)} title="Command palette (Ctrl+K or :)"><CommandIcon size={14} />commands</Button>
+        <StopButton />
+      </header>
+      <div className="flex min-h-0 flex-1">
+        {collapsed ? null : (
+          <nav aria-label="tk web" className="flex w-52 shrink-0 flex-col gap-1 border-r border-border bg-muted p-3 max-[900px]:fixed max-[900px]:inset-y-0 max-[900px]:left-0 max-[900px]:z-40 max-[900px]:shadow-xl">
+            <Link to="/inbox" className={item} activeProps={{ className: `${item} bg-accent text-accent-foreground` }}><Inbox size={16} />Inbox</Link>
+            <a className={`${item}${reviewing ? " bg-accent text-accent-foreground" : ""}`} href={reviewHref} onClick={reviewClick} data-view="review"><GitPullRequest size={16} />Review<span className="ml-auto text-xs" data-testid="review-count">{reviewCount > 0 ? reviewCount : ""}</span></a>
+            <div className="my-2 border-t border-border" />
+            <a className={item} href="/legacy/list"><LayoutList size={16} />List</a>
+            <a className={item} href="/legacy/board"><Columns3 size={16} />Board</a>
+            <a className={item} href="/legacy/graph"><Network size={16} />Graph</a>
+            <a className={item} href="/legacy/insights"><BarChart3 size={16} />Insights</a>
+            <p className="mt-auto px-3 text-xs text-muted-foreground" data-testid="actor">actor <b>{board.data?.actor ?? "—"}</b></p>
+          </nav>
+        )}
+        <main className="min-w-0 flex-1" onClick={closeDrawer}>{children}</main>
+      </div>
+      <PaletteHost goView={goView} />
+      <TaskModalHost />
       <Toaster />
+      {stopped ? (
+        <div className="fixed inset-0 z-[300] flex flex-col items-center justify-center gap-3 bg-background/95 text-sm" role="alert" data-testid="stopped">
+          <p>tk web has stopped. Start it again with <code>tk web</code>.</p>
+          <Button onClick={() => location.reload()}>reload</Button>
+        </div>
+      ) : null}
     </div>
   );
 };

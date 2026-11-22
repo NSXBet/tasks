@@ -13,7 +13,6 @@ export const WelcomePage = () => (
   </Page>
 );
 export const InboxPage = () => <Page title="Inbox">Placeholder: the cross-project inbox lands here.</Page>;
-export const ReviewPage = () => <Page title="Review">Placeholder: review moves over from the legacy page.</Page>;
 
 export const ProjectPage = () => {
   const { key } = useParams({ from: "/p/$key" });

@@ -70,3 +70,25 @@ describe("review frames", () => {
     live.stop();
   });
 });
+
+describe("live toasts (inventory section 3)", () => {
+  it("names review moments and collapses sent comments of one burst", async () => {
+    const { taskToast, liveToasts } = await import("../src/lib/live");
+    const e = (type: string, data: Record<string, unknown>, issueId = "tk-1") => ({ project: "p", seq: 1, type, issueId, data });
+    expect(taskToast(e("task.status", { to: "ready-to-review" }))).toBe("tk-1 ready for review");
+    expect(taskToast(e("task.status", { to: "approved" }))).toBe("tk-1 approved");
+    expect(taskToast(e("task.status", { to: "rejected" }))).toBe("tk-1 rejected");
+    expect(taskToast(e("task.status", { to: "closed" }))).toBeNull();
+    expect(taskToast(e("task.comment", { kind: "note", author: "ana", body: "looks   good" }))).toBe("tk-1 · ana: looks good");
+    expect(taskToast(e("task.comment", { kind: "review", to: "open", from: "none", location: "a.ts:3" }))).toBe("tk-1 · review comment at a.ts:3");
+    expect(taskToast(e("task.comment", { kind: "review", to: "open", from: "open" }))).toBeNull();
+    const pushed: string[] = [];
+    const notify = liveToasts((text) => pushed.push(text));
+    notify(e("task.comment", { kind: "review", to: "sent" }));
+    notify(e("task.comment", { kind: "review", to: "sent" }));
+    notify(e("task.status", { to: "approved" }, "tk-2"));
+    expect(pushed).toEqual(["tk-2 approved"]);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(pushed).toEqual(["tk-2 approved", "tk-1 · 2 review comments sent"]);
+  });
+});
