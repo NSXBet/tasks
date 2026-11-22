@@ -72,6 +72,8 @@ export type ArtifactTarget =
 export interface AnnotateTarget {
   readonly issueId: string;
   readonly path: string | null;
+  /** A captured terminal pane (`tk-tui annotate --terminal`): `path` is its `tk:terminal:<ref>:<timestamp>` placement, `text` the capture. */
+  readonly terminal?: { readonly name: string; readonly text: string };
 }
 
 /** A new note for `review.thread.create`: placement, body and the quote anchor. */

@@ -12,6 +12,7 @@ import { ReviewKeybar } from "./diff.js";
 import { DocLayout, cellAtColumn, move, searchLayout, type Motion, type Position, type Row, type TextRange } from "../annotate/layout.js";
 import { BOLD, ITALIC, STRIKE, UNDERLINE, type Cell, type RenderCache, type Tone } from "../annotate/render.js";
 import { columnsOn, isEmpty, selectionRange, startSelection, type Selection } from "../annotate/selection.js";
+import { terminalSource } from "../annotate/terminal.js";
 import { DESCRIPTION_PATH, noteInput, placeNotes, type AnnotateDocument, type PlacedNote } from "../annotate/notes.js";
 
 /**
@@ -615,7 +616,7 @@ export const AnnotateView = () => {
   const path = target?.path ?? null;
   const [file, setFile] = useState<Loaded>({ status: "loading" });
   useEffect(() => {
-    if (path === null || root === null) return;
+    if (path === null || root === null || target?.terminal !== undefined) return;
     let alive = true;
     void readGuardedFile(root, path).then((outcome) => { if (alive) setFile({ status: "read", outcome }); });
     return () => { alive = false; };
@@ -628,6 +629,8 @@ export const AnnotateView = () => {
   const issue = issueId === null ? undefined : state.board.issues.find((candidate) => candidate.id === issueId);
   const doc: AnnotateDocument | null = target === null
     ? null
+    : target.terminal !== undefined && path !== null
+      ? { issueId: target.issueId, path, name: target.terminal.name, source: terminalSource(target.terminal.text) }
     : path === null
       ? issue === undefined ? null : { issueId: target.issueId, path: DESCRIPTION_PATH, name: `${issue.title} — description`, source: issue.description }
       : file.status === "read" && file.outcome.ok ? { issueId: target.issueId, path, name: path, source: file.outcome.text } : null;

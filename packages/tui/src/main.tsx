@@ -7,6 +7,7 @@ import { bootSink, resolveTarget, type BootSlots } from "./app/routes.js";
 import { daemonInboxSource } from "./inbox.js";
 import { openTuiStore, parseImageSize, resolveImageSize, type ImageSize } from "./store.js";
 import { annotateLaunch } from "./annotate/launch.js";
+import { DEFAULT_TERMINAL_LINES, captureTerminal, saveCapture, type Multiplexer, type TerminalCapture } from "./annotate/terminal.js";
 
 /**
  * tk-tui entry: owns renderer lifecycle, store lifetime, and global keys
@@ -54,11 +55,34 @@ if (linkIndex !== -1) {
 
 // `tk-tui annotate <file|task> [--task <id>]`: boots straight into the annotator (resolved once the store is open).
 let annotate: { readonly arg: string | undefined; readonly task: string | null } | null = null;
+// `--terminal [--surface <ref>] [--lines N] [--backend cmux|herdr|tmux] --task <id>`: captures a pane's text first.
+let terminalCapture: TerminalCapture | null = null;
+let terminalTask: string | null = null;
 if (args[0] === "annotate") {
   args.shift();
-  const taskIndex = args.indexOf("--task");
-  const task = taskIndex === -1 ? null : args.splice(taskIndex, 2)[1] ?? null;
-  annotate = { arg: args.shift(), task };
+  const take = (flag: string): string | null => {
+    const at = args.indexOf(flag);
+    return at === -1 ? null : args.splice(at, 2)[1] ?? null;
+  };
+  const task = take("--task");
+  const terminalAt = args.indexOf("--terminal");
+  if (terminalAt !== -1) {
+    args.splice(terminalAt, 1);
+    const surface = take("--surface");
+    const lines = Number(take("--lines") ?? DEFAULT_TERMINAL_LINES);
+    const backend = take("--backend");
+    if (task === null || !Number.isInteger(lines) || lines < 1 || (backend !== null && backend !== "cmux" && backend !== "herdr" && backend !== "tmux")) {
+      process.stderr.write("usage: tk-tui annotate --terminal [--surface <ref>] [--lines N] [--backend cmux|herdr|tmux] --task <id>\n");
+      process.exit(2);
+    }
+    const captured = await captureTerminal({ surface, lines, backend: backend as Multiplexer | null, env: process.env });
+    if (!captured.ok) {
+      process.stderr.write(`tk tui: ${captured.error}\n`);
+      process.exit(2);
+    }
+    terminalCapture = captured.capture;
+    terminalTask = task;
+  } else annotate = { arg: args.shift(), task };
 }
 
 const rootArg = args[0];
@@ -81,6 +105,18 @@ if (annotate !== null) {
   }
   const { sink, slots } = bootSink();
   resolved.target.apply(sink);
+  boot = slots;
+}
+if (terminalCapture !== null && terminalTask !== null) {
+  const board = await store.loadBoard();
+  if (!board.issues.some((issue) => issue.id === terminalTask)) {
+    process.stderr.write(`tk tui: unknown task ${terminalTask}\n`);
+    await store.close();
+    process.exit(2);
+  }
+  saveCapture(store.surface.store.tasksDir, terminalCapture);
+  const { sink, slots } = bootSink();
+  sink.openAnnotate({ issueId: terminalTask, path: terminalCapture.path, terminal: { name: terminalCapture.name, text: terminalCapture.text } });
   boot = slots;
 }
 const config = await readWorkspaceConfig(store.surface.store.tasksDir);
