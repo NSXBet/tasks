@@ -122,6 +122,7 @@ describe("Inbox page", () => {
     await user.click(within(storage).getByRole("button", { name: "Accept recommended" }));
     expect(within(storage).getByRole("radio", { name: /SQLite/ })).toBeChecked();
     expect(within(storage).getByText("Answered")).toBeInTheDocument();
+    expect(within(storage).queryByRole("button", { name: "Accept recommended" })).toBeNull();
     await user.click(within(targets).getByRole("checkbox", { name: /Web/ }));
     await user.type(within(targets).getByRole("textbox", { name: "Other answer to question 2" }), "CLI too");
     await user.type(within(thread).getByRole("textbox", { name: "reply" }), "Go ahead.");

@@ -59,7 +59,10 @@ export const QuestionCard = ({ question, number, total, draft, onDraft, readOnly
   const status = readOnly ? (sent === undefined ? "open" : "answered") : draftStatus(draft);
   const inputType = question.kind === "multi" ? "checkbox" : "radio";
   const suggestionPicked = suggestion !== null && shown.other === suggestion && shown.picks.length === 0;
-  const canAccept = !readOnly && question.recommended !== undefined;
+  // As Plannotator: Accept recommended is offered until the card already holds exactly the recommended answer.
+  const accepted = acceptRecommended(question, draft);
+  const holdsRecommended = accepted.other === draft.other && accepted.picks.length === draft.picks.length && accepted.picks.every((pick) => draft.picks.includes(pick));
+  const canAccept = !readOnly && question.recommended !== undefined && !holdsRecommended;
   const eyebrow = total > 1 ? `Question ${number} of ${total}` : "Question";
 
   return (
