@@ -80,7 +80,7 @@ One JSON object per line (NDJSON). Requests and responses both carry `v: 2` (`PR
 Call `hello` first. It returns the contract versions and the full method list:
 
 ```jsonc
-{ "tk": "tk", "protocol": 2, "verbs": 12, "methods": ["board.get", "comments.list", …] }
+{ "tk": "tk", "protocol": 2, "verbs": 13, "methods": ["board.get", "comments.list", …] }
 ```
 
 Clients must fail loudly on drift — `expectContract()` throws `ContractMismatch` when either version differs. `protocol` bumps on envelope changes (fields, error kinds); `verbs` bumps when methods, params, or result shapes change.
@@ -264,6 +264,8 @@ Verbs marked **fan-out** also accept `workspaces?: string[]` (registry keys); se
 | `views.duplicates` | fan-out; `{ minSimilarity? }` |
 | `views.lint` | fan-out; `{ ids?, type?, status? }` |
 | `workspaces.list` | — (no root needed) → `{ workspaces: [{ key, path, lastSeen }] }` — the machine-level [workspace registry](/architecture/#workspace-registry), most recently seen first. Named `workspaces.*` because `inbox.*` is taken by agent-run inbox entries |
+| `agent.deliveries` | fan-out; `{ session }` → `{ session, cursor, items: [{ seq, task, kind, at, actor, comment? }] }` — review deliveries for the agent session that finished a task (see [Agent deliveries](#agent-deliveries)) |
+| `agent.ack` | `{ session, seq }` → `{ session, cursor }` — marks that workspace's deliveries up to `seq` delivered; the cursor never moves back |
 | `runtime.list` | — |
 | `runtime.activity` | `{ limit? }` |
 | `inbox.list` | `{ all? }` |
@@ -275,7 +277,7 @@ Verbs marked **fan-out** also accept `workspaces?: string[]` (registry keys); se
 
 ### Cross-workspace fan-out
 
-The read verbs marked **fan-out** (`board.get`, `issue.list|ready|blocked|search|query|stale|orphans`, `views.*`) answer for every registered workspace when a daemon request carries no `root` (over MCP: no `transport.bind` root and no `root` argument). With a `root` they behave exactly as before and return the verb's bare value. Write verbs and id-addressed reads (`issue.show`, `issue.children`, `issue.epic`, …) are not fanned out: without `root` they still fail `root_invalid`. The in-process web dispatcher always injects a root, so it never fans out.
+The read verbs marked **fan-out** (`board.get`, `issue.list|ready|blocked|search|query|stale|orphans`, `views.*`, `agent.deliveries`) answer for every registered workspace when a daemon request carries no `root` (over MCP: no `transport.bind` root and no `root` argument). With a `root` they behave exactly as before and return the verb's bare value. Write verbs and id-addressed reads (`issue.show`, `issue.children`, `issue.epic`, …) are not fanned out: without `root` they still fail `root_invalid`. The in-process web dispatcher always injects a root, so it never fans out.
 
 ```jsonc
 // request: no root
@@ -293,6 +295,15 @@ The read verbs marked **fan-out** (`board.get`, `issue.list|ready|blocked|search
 - Surfaces open lazily and in parallel through the daemon's existing cache, so a workspace is opened the first time something reads it and is reused by later rooted or rootless calls. Fan-out reads do not re-stamp the registry's `lastSeen`. Open surfaces live until the daemon exits (idle shutdown closes them all); there is no per-surface eviction.
 
 The actor identity for mutations comes from the workspace (the daemon's store actor, `process.env.USER ?? 'unknown'`), not from the frame.
+
+### Agent deliveries
+
+`agent.deliveries` / `agent.ack` (verbs 13) are what the [Claude Code plugin](/integrations/#claude-code-plugin-review-wake) polls so a reviewer's actions reach the agent session that handed the task over. Logic: `packages/surface/src/events/agent-deliveries.ts`.
+
+- Ownership comes from the event log: a task belongs to the session named in its latest finish line (`task.status` to `ready-to-review` carrying `data.session`, written by `tk finish --session`) until another session finishes it.
+- Delivered kinds, for tasks the session owns at the time of the event: `comment` (a review comment moved to `sent`; `comment: { id, file, line, location, body }`), `approved`, `rejected` (a `task.status` to that verdict).
+- The cursor is the subscriber `agent:<session>` in that workspace's `.tasks/cursors.json`. `agent.deliveries` is a read: it lists items with `seq` past the cursor (oldest first) until `agent.ack` moves the cursor to the last delivered `seq`.
+- Rootless on the daemon it fans out over every registered workspace like the other fan-out reads; `tk deliveries --session <sid> [--wait <sec>] --json` flattens the envelope to `{ session, items: [{ project: { key, path }, …item }], skipped }` (one workspace registered under two spellings is read once) and `tk deliveries ack --session <sid> --root <path> --seq N` acks one project.
 
 ### Resource leases
 

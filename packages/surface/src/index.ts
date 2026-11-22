@@ -41,3 +41,4 @@ export * from './events/cursors.js';
 export * from './events/watch.js';
 export * from './events/merged.js';
 export * from './inbox.js';
+export * from './events/agent-deliveries.js';

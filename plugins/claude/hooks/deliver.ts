@@ -1,0 +1,258 @@
+/**
+ * The review wake: what a reviewer does in tk (review comments sent to the
+ * agent, approve, reject) arrives in the Claude Code session that finished the
+ * task as its next prompt, as Plannotator's Inbox reply wake does.
+ *
+ * Mechanism (copied from Plannotator's `apps/hook/hooks/mod/inbox.ts`, adapted):
+ *
+ * - A tick (every few seconds, `$.clock.every`) long-polls
+ *   `tk deliveries --session <sid> --wait N --json` while the session is idle.
+ *   That command asks the per-user tk daemon (spawned if needed) for
+ *   `agent.deliveries` across every registered project: events on tasks whose
+ *   latest `tk finish --session` is this session, past this session's cursor.
+ * - Items found while a turn runs wait here: `$.prompt.submit` never folds
+ *   into a running turn and a queued prompt cannot be withdrawn, so delivery
+ *   happens when the session is idle (the next `turn.complete` ticks at once).
+ * - Before submitting, the batch is read again (another process may have
+ *   delivered it) and claimed once across processes with `mkdir` per project
+ *   batch (`<project key>-<last seq>`): exactly one Claude Code process on the
+ *   session submits it.
+ * - ONE prompt per batch (`formatPrompt`), then `tk deliveries ack` per project
+ *   advances the session's cursor in that project's `.tasks/cursors.json`, so
+ *   nothing is listed again. A prompt the engine dropped (`{ drop }`) gives
+ *   the claims back and is retried on a later tick; a failed ack is retried
+ *   every tick (the claim keeps it from being submitted twice meanwhile).
+ *
+ * Pure logic over a {@link Host}: register.ts builds one from `$`, the tests
+ * from memory.
+ */
+
+export interface RunResult {
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+export interface Host {
+  /** `$.process.run`: a host command by argv (no shell). */
+  run(argv: readonly string[], init?: { readonly timeoutMs?: number }): Promise<RunResult>;
+  /** `$.prompt.submit`: resolves `null` once the prompt went in, or the engine's drop reason. */
+  submit(text: string): Promise<string | null>;
+  /** A line for the debug log / transcript notice; never the model. */
+  log(text: string): void;
+}
+
+export interface DeliveryComment {
+  readonly id: string;
+  readonly file: string | null;
+  readonly line: number | null;
+  readonly location: string | null;
+  readonly body: string;
+}
+
+export interface Delivery {
+  readonly project: { readonly key: string; readonly path: string };
+  readonly seq: number;
+  readonly task: string;
+  readonly kind: 'comment' | 'approved' | 'rejected';
+  readonly at: string;
+  readonly actor: string;
+  readonly comment?: DeliveryComment;
+}
+
+export interface WakeOptions {
+  readonly session: string;
+  /** The session's folder: commands for tasks in that project need no `-C`. */
+  readonly cwd: string;
+  /** argv prefix that runs tk, e.g. `['tk']`. */
+  readonly tk: readonly string[];
+  /** Where per-session delivery claims live (mkdir locks). */
+  readonly claimsDir: string;
+  /** Long-poll length in seconds while idle. */
+  readonly waitSec: number;
+}
+
+const BODY_MAX = 600;
+
+const clip = (text: string): string => {
+  const flat = text.trim();
+  return flat.length > BODY_MAX ? `${flat.slice(0, BODY_MAX)}…` : flat;
+};
+
+const where = (comment: DeliveryComment): string =>
+  comment.location ?? (comment.file !== null ? (comment.line !== null ? `${comment.file}:${comment.line}` : comment.file) : 'general');
+
+/** `tk` with `-C <project>` unless the project is the session's own folder. */
+const tkIn = (project: Delivery['project'], cwd: string): string => (project.path === cwd ? 'tk' : `tk -C ${project.path}`);
+
+/** Groups by project then task, keeping first-seen order (items arrive oldest first per project). */
+const byTask = (items: readonly Delivery[]): Delivery[][] => {
+  const groups = new Map<string, Delivery[]>();
+  for (const item of items) {
+    const key = `${item.project.path}\u0000${item.task}`;
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return [...groups.values()];
+};
+
+/** The one prompt a batch becomes. */
+export const formatPrompt = (items: readonly Delivery[], session: string, cwd: string): string => {
+  const sections: string[] = [];
+  for (const group of byTask(items)) {
+    const first = group[0]!;
+    const { task, project } = first;
+    const tk = tkIn(project, cwd);
+    const comments = group.filter((item) => item.kind === 'comment' && item.comment !== undefined);
+    const verdicts = group.filter((item) => item.kind !== 'comment');
+    const verdict = verdicts.at(-1);
+    const head = `Review on ${task} (project ${project.key})${verdict ? `: ${verdict.kind} by ${verdict.actor}` : ''}.`;
+    const lines = [head];
+    if (comments.length > 0) {
+      lines.push(`${comments.length} review comment${comments.length === 1 ? '' : 's'} sent to you:`);
+      comments.forEach((item, index) => {
+        const body = clip(item.comment!.body);
+        lines.push(`${index + 1}) ${where(item.comment!)}${body ? ` — ${body}` : ''}`);
+      });
+    }
+    if (verdict?.kind === 'approved') {
+      lines.push(`${task} is approved; the reviewer's \`tk close\` lands it — do not merge by hand.${comments.length > 0 ? ' Comments above are for the record; no new commit is needed unless they ask for one.' : ''}`);
+    } else {
+      lines.push(`Run \`${tk} comments ${task}\`, fix in the task worktree, commit there, resolve each addressed comment (\`${tk} comments resolve ${task} <cid>\`), then \`${tk} finish ${task} --session ${session}\`.`);
+    }
+    sections.push(lines.join('\n'));
+  }
+  return `[tk review — delivered to this session by the tk Claude Code plugin]\n\n${sections.join('\n\n')}`;
+};
+
+/** Parses `tk deliveries --json`; null when the output is not that shape. */
+export const parseDeliveries = (stdout: string): Delivery[] | null => {
+  try {
+    const value = JSON.parse(stdout) as { items?: unknown };
+    if (!Array.isArray(value.items)) return null;
+    return value.items.filter((item): item is Delivery =>
+      typeof item === 'object' && item !== null && typeof (item as Delivery).seq === 'number' && typeof (item as Delivery).task === 'string'
+      && typeof (item as Delivery).project?.path === 'string' && typeof (item as Delivery).project?.key === 'string');
+  } catch {
+    return null;
+  }
+};
+
+/** Per project: its items and the last seq (what the ack and the claim name). */
+export const projectBatches = (items: readonly Delivery[]): { readonly project: Delivery['project']; readonly items: Delivery[]; readonly lastSeq: number }[] => {
+  const map = new Map<string, { project: Delivery['project']; items: Delivery[]; lastSeq: number }>();
+  for (const item of items) {
+    const entry = map.get(item.project.path) ?? { project: item.project, items: [], lastSeq: 0 };
+    entry.items.push(item);
+    entry.lastSeq = Math.max(entry.lastSeq, item.seq);
+    map.set(item.project.path, entry);
+  }
+  return [...map.values()];
+};
+
+const safe = (text: string): string => text.replace(/[^A-Za-z0-9._-]/g, '_');
+
+export class ReviewWake {
+  #busy = false;
+  #ticking = false;
+  #held: Delivery[] = [];
+  /** Acks owed after a submit whose ack failed: retried every tick. */
+  #owedAcks: { path: string; seq: number }[] = [];
+  #disposed = false;
+  /** The engine dropped our prompt (the person stopped the session): wait for their next turn. */
+  #paused = false;
+
+  constructor(private readonly host: Host, private readonly options: WakeOptions) {}
+
+  get held(): readonly Delivery[] { return this.#held; }
+
+  /** A main-loop turn started: hold anything found until it ends. */
+  onTurnStart(): void { this.#busy = true; }
+
+  /** A main-loop turn ended: the session is idle, deliver what waits. */
+  onTurnComplete(): Promise<void> {
+    this.#busy = false;
+    this.#paused = false;
+    return this.tick();
+  }
+
+  dispose(): void { this.#disposed = true; }
+
+  /** One step: settle owed acks, poll while idle, deliver when idle. Never runs twice at once. */
+  async tick(): Promise<void> {
+    if (this.#ticking || this.#disposed) return;
+    this.#ticking = true;
+    try {
+      await this.#settleAcks();
+      if (this.#busy || this.#paused) return;
+      if (this.#held.length === 0) {
+        const found = await this.#fetch(this.options.waitSec);
+        if (found === null || found.length === 0) return;
+        this.#held = found;
+      }
+      if (!this.#busy && !this.#paused && !this.#disposed) await this.#deliver();
+    } catch (error) {
+      this.host.log(`tk review wake: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      this.#ticking = false;
+    }
+  }
+
+  async #fetch(waitSec: number): Promise<Delivery[] | null> {
+    const result = await this.host.run([...this.options.tk, 'deliveries', '--session', this.options.session, '--wait', String(waitSec), '--json'], { timeoutMs: (waitSec + 30) * 1000 });
+    if (result.exitCode !== 0) {
+      this.host.log(`tk review wake: tk deliveries exited ${result.exitCode}: ${result.stderr.trim().slice(0, 300)}`);
+      return null;
+    }
+    const items = parseDeliveries(result.stdout);
+    if (items === null) this.host.log('tk review wake: unreadable tk deliveries output');
+    return items;
+  }
+
+  async #claim(name: string): Promise<boolean> {
+    const parent = `${this.options.claimsDir}/${safe(this.options.session)}`;
+    await this.host.run(['mkdir', '-p', parent]);
+    return (await this.host.run(['mkdir', `${parent}/${safe(name)}`])).exitCode === 0;
+  }
+
+  async #release(name: string): Promise<void> {
+    await this.host.run(['rmdir', `${this.options.claimsDir}/${safe(this.options.session)}/${safe(name)}`]);
+  }
+
+  async #ack(path: string, seq: number): Promise<boolean> {
+    const result = await this.host.run([...this.options.tk, 'deliveries', 'ack', '--session', this.options.session, '--root', path, '--seq', String(seq), '--json'], { timeoutMs: 30_000 });
+    if (result.exitCode !== 0) this.host.log(`tk review wake: ack of ${path} up to seq ${seq} failed (exit ${result.exitCode}): ${(result.stderr || result.stdout).trim().slice(0, 300)}; will retry`);
+    return result.exitCode === 0;
+  }
+
+  async #settleAcks(): Promise<void> {
+    const owed = this.#owedAcks;
+    this.#owedAcks = [];
+    for (const entry of owed) if (!(await this.#ack(entry.path, entry.seq))) this.#owedAcks.push(entry);
+  }
+
+  async #deliver(): Promise<void> {
+    // Read again: another process may have delivered, or more may have come.
+    const fresh = await this.#fetch(0);
+    if (fresh === null) return; // keep what is held; try again next tick
+    this.#held = [];
+    if (fresh.length === 0) return;
+    const won: ReturnType<typeof projectBatches> = [];
+    for (const batch of projectBatches(fresh)) {
+      if (await this.#claim(`${batch.project.key}-${batch.lastSeq}`)) won.push(batch);
+      else this.host.log(`tk review wake: ${batch.project.key} up to seq ${batch.lastSeq} is being delivered by another process`);
+    }
+    if (won.length === 0) return;
+    const items = won.flatMap((batch) => batch.items);
+    const drop = await this.host.submit(formatPrompt(items, this.options.session, this.options.cwd)).catch((error: unknown) => (error instanceof Error ? error.message : String(error)) || 'submit failed');
+    if (drop !== null) {
+      for (const batch of won) await this.#release(`${batch.project.key}-${batch.lastSeq}`);
+      this.#held = items;
+      this.#paused = true;
+      this.host.log(`tk review wake: prompt not taken (${drop}); will retry`);
+      return;
+    }
+    for (const batch of won) if (!(await this.#ack(batch.project.path, batch.lastSeq))) this.#owedAcks.push({ path: batch.project.path, seq: batch.lastSeq });
+  }
+}

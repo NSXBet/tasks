@@ -65,6 +65,27 @@ order: 7
 - **`tasks_watch_start`** tails the log for arbitrary kinds (`task.created`, `task.status`, `task.comment`, `task.owner`, `task.update`, `task.evidence`, `task.worktree`, `task.pr`, `task.report`, `task.deleted`, `run.changed`; legacy `issue.*` / `ready.changed` / `counts.changed` names are accepted as aliases) and posts one formatted line per event. `task.pr` posts `🔀 tasks: PR #<n> for <id> — <state> (<url>)`; `task.report` posts the stat card `📊 tasks: Changes · <id>  N commits · +A −D · F files  → <web>/tasks/<id>/diff · tk review <id>`, built from the event data alone (no git, no store read; the web base is resolved once at `session_start`).
 - **`tasks` tool `changes` op** — `changes(id)` returns the counts-only `ChangesView` (`{id, source, stale, at, stat{commits,files,additions,deletions}, links{tui,web}}`, or null when no changes are recorded) via `TasksSurface.changes` — never a diff.
 
+### Claude Code plugin (review wake)
+- `plugins/claude/` is a Claude Code plugin whose hooks module (`hooks/register.ts`, logic in `hooks/deliver.ts`) brings review into the agent's session: when a reviewer sends review comments to the agent ("send to agent"), approves or rejects a task in the web UI or the TUI, that arrives in the Claude Code session that ran `tk finish <id> --session <sid>` as its next prompt, waking it if idle. The mechanism is Plannotator's Inbox reply wake (`apps/hook/hooks/mod/inbox.ts`), adapted. The repo root's `.claude-plugin/marketplace.json` lists it as plugin `tk` in marketplace `tk`.
+- How it works:
+  1. `session.start`: reads the session id (`$.session.id()`) and folder, starts a 3 s tick (`$.clock.every`).
+  2. While the session is idle the tick long-polls `tk deliveries --session <sid> --wait 20 --json` (`$.process.run`). That command connects to the per-user daemon (spawning it like any CLI command) and calls [`agent.deliveries`](/rpc/#agent-deliveries) across every registered project: comments sent, approvals and rejections on tasks whose latest finish session is this session, past this session's cursor.
+  3. Found during a turn (`turn.start` … `turn.complete`, main loop only), items wait: `$.prompt.submit` never folds into a running turn and cannot be withdrawn, so delivery runs when the turn completes.
+  4. Before submitting, the batch is read again and claimed per project with `mkdir <state>/claude-plugin/claims/<sid>/<project key>-<last seq>` (state = `$TK_STATE_DIR`, else `$XDG_STATE_HOME/tk`, else `~/.local/state/tk`), so two Claude Code processes on one session never both submit it.
+  5. One prompt per batch (`$.prompt.submit`), grouped per task: `Review on <id> (project <key>): rejected by <reviewer>.`, the numbered comments (`location — body`), then the next steps (`tk comments <id>`, fix and commit in the task worktree, `tk comments resolve`, `tk finish <id> --session <sid>`; `tk -C <project>` when the task is in another project). An approval says the reviewer's `tk close` lands it and not to merge by hand.
+  6. `tk deliveries ack --session <sid> --root <project> --seq <last>` per project advances the cursor, so nothing is delivered twice. A prompt the engine drops (the person stopped the session) gives the claims back and is retried after the person's next turn; a failed ack is retried every tick.
+- Environment: `TK_CLAUDE_WAKE=0` turns it off; `TK_CLAUDE_TK` is the command that runs tk (default `tk`, split on spaces, e.g. `bun /path/to/tasks/packages/cli/src/tk.ts`).
+- Install (folder marketplace: Claude Code reads the plugin from the checkout itself, so `/reload-plugins` picks up edits):
+
+  ```sh
+  claude plugin marketplace add /path/to/tasks
+  claude plugin install tk@tk
+  ```
+
+  or, for one session, `claude --plugin-dir /path/to/tasks/plugins/claude`.
+- Limits: a session resumed under a new id does not inherit the old id's tasks (re-run `tk finish --session` with the new id); delivery waits for the session to go idle; claim folders are never cleaned up (one empty folder per delivered batch).
+- Tests: `plugins/claude/test/deliver.test.ts` (formatting, batching, cursor, claim, drop and ack retry over a fake host), `packages/daemon/test/agent-deliveries.test.ts` (the verbs over real workspaces and a real daemon).
+
 ### Harness registry and detection
 - `tk finish <id> --session <sid> [--harness <id>]` records which agent harness finished the task as `metadata.agent_harness`; `tk show` renders it as `agent <harness> · session <id> finished <time>` (see [The review record](#the-review-record)). The harness list is data, not code: adding a harness and its detection is one `HARNESS_REGISTRY` entry `{ id, status, note, env }`. Precedence: `--harness` > `TK_HARNESS` > detected from the session env below > `omp` (registry default). Detection is data: each entry in `HARNESS_REGISTRY` (`packages/domain/src/review-record.ts`) lists its env vars, and `detectHarness` checks them in registry order (a non-default match beats omp in nested shells; empty values do not count).
 

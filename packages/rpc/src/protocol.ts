@@ -34,8 +34,11 @@ export const PROTOCOL_VERSION = 2;
  * 12: `events.subscribe` without `root` is the merged cross-project stream
  * (`workspaces` key filter, `after` as a key → seq cursor map; events carry
  * `project` and `path`).
+ * 13: `agent.deliveries` (fan-out) and `agent.ack`: review deliveries (comments
+ * sent to the agent, approve, reject) for the agent session that finished a task,
+ * with a per-session cursor.
  */
-export const VERBS_VERSION = 12;
+export const VERBS_VERSION = 13;
 
 export type RpcErrorCode =
   | 'method_unknown' // method not in the table (client too new, or typo)

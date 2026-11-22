@@ -1,0 +1,4 @@
+{
+  "description": "tk review wake (register.ts): polls the tk daemon for review deliveries addressed to this session (tasks it finished with `tk finish --session`) and submits one prompt per batch when the session is idle.",
+  "modules": ["./register.ts"]
+}

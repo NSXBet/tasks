@@ -1,0 +1,8 @@
+{
+  "name": "tk",
+  "version": "0.1.0",
+  "author": { "name": "gastownhall" },
+  "description": "tk review wake: review comments sent to the agent, approvals and rejections in tk arrive in the Claude Code session that finished the task as its next prompt.",
+  "repository": "https://github.com/gastownhall/tasks",
+  "keywords": ["tk", "tasks", "review", "hooks"]
+}

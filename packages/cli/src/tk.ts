@@ -996,6 +996,12 @@ WORKING WITH ISSUES
                           owner=me,actor=x,mine (comma = AND, | = or); ids add task=
   watch [--kinds k1,k2] [--ids id1,id2] [--label l] [--interval ms] [--after seq]
                           Frame mode (no --until/--drain/--follow): NDJSON ready/event frames
+  deliveries --session <sid> [--wait <sec>] [--json]
+                          Review deliveries for an agent session across every registered
+                          project (comments sent to the agent, approve, reject on tasks
+                          that session finished), via the daemon; --wait long-polls
+  deliveries ack --session <sid> --root <path> --seq N
+                          Mark them delivered up to seq in that project (never re-listed)
   runtime list            Live watcher registry (id, pid, heartbeat age)
   runtime activity [-l N] Last N runtime activity rows
   inbox [--all]           Run inbox, unread first (--all includes archived)
@@ -1337,6 +1343,54 @@ async function runMcp(args: ParsedArgs, start: string): Promise<void> {
   exit(await bridgeStdio({ root: root! }));
 }
 
+/**
+ * `tk deliveries` — the agent side of review: what a reviewer did to the tasks
+ * an agent session finished (`agent.deliveries`, fanned out over every
+ * registered project by the daemon), and `ack` to mark a batch delivered
+ * (`agent.ack`, per project). Spawns the daemon if needed. `--wait <sec>`
+ * long-polls (1 s steps) until something is pending or the time is up, so the
+ * Claude Code plugin runs one process per wait instead of one per second.
+ * JSON: `{ session, items: [{ project: { key, path }, seq, task, kind, … }], skipped }`.
+ */
+async function runDeliveries(args: ParsedArgs): Promise<void> {
+  const session = stringFlag(args, "session") ?? process.env["TK_SESSION"] ?? fail("tk deliveries: --session <sid> is required");
+  const sub = args.positionals[1];
+  const asJson = booleanFlag(args, "json");
+  if (sub === "ack") {
+    const root = stringFlag(args, "root") ?? fail("tk deliveries ack: --root <path> is required");
+    const seqRaw = stringFlag(args, "seq") ?? fail("tk deliveries ack: --seq N is required");
+    if (!/^\d+$/.test(seqRaw)) fail("tk deliveries ack: --seq must be a non-negative integer");
+    const client = await connectOrSpawn(resolve(root)).catch((error: unknown) => fail(`tk deliveries: daemon unavailable (${error instanceof Error ? error.message : String(error)})`));
+    try {
+      const value = await client.call("agent.ack", { session, seq: Number(seqRaw) });
+      if (asJson) output(value, true); else console.log(green(`✓ Delivered up to seq ${seqRaw}`));
+    } finally { client.close(); }
+    return;
+  }
+  if (sub !== undefined) fail("usage: tk deliveries --session <sid> [--wait <sec>] [--json] | tk deliveries ack --session <sid> --root <path> --seq N");
+  const waitRaw = stringFlag(args, "wait") ?? "0";
+  if (!/^\d+$/.test(waitRaw)) fail("tk deliveries: --wait must be a non-negative integer (seconds)");
+  const deadline = Date.now() + Number(waitRaw) * 1000;
+  const client = await connectOrSpawn(undefined).catch((error: unknown) => fail(`tk deliveries: daemon unavailable (${error instanceof Error ? error.message : String(error)})`));
+  type Envelope = { readonly workspaces: readonly { readonly key: string; readonly path: string; readonly value: { readonly items: readonly { readonly seq: number; readonly task: string; readonly kind: string }[] } }[]; readonly skipped: readonly unknown[] };
+  try {
+    for (;;) {
+      const envelope = await client.call("agent.deliveries", { session }) as Envelope;
+      // One workspace can sit in the registry under two spellings (/tmp vs /private/tmp): read it once.
+      const seen = new Set<string>();
+      const unique = envelope.workspaces.filter((ws) => { let real = ws.path; try { real = realpathSync(ws.path); } catch { /* gone: keep the spelling */ } if (seen.has(real)) return false; seen.add(real); return true; });
+      const items = unique.flatMap((ws) => ws.value.items.map((item) => ({ project: { key: ws.key, path: ws.path }, ...item })));
+      if (items.length > 0 || Date.now() >= deadline) {
+        if (asJson) output({ session, items, skipped: envelope.skipped }, true);
+        else if (items.length === 0) console.log(dim(`No review deliveries pending for session ${session}`));
+        else for (const item of items) console.log(`${cyan(item.task)} ${dim(`(${item.project.key})`)} ${item.kind} ${dim(`seq ${item.seq}`)}`);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  } finally { client.close(); }
+}
+
 async function runDaemon(args: ParsedArgs, start: string): Promise<void> {
   const sub = args.positionals[1];
   if (sub !== undefined && sub !== "start" && sub !== "status" && sub !== "stop" && sub !== "restart") {
@@ -1658,6 +1712,7 @@ async function main(): Promise<void> { const rawTokens = process.argv.slice(2); 
   if (command === "web") { await runWeb(args, root, start); return; }
   if (command === "daemon") { await runDaemon(args, start); return; }
   if (command === "mcp") { await runMcp(args, start); return; }
+  if (command === "deliveries") { await runDeliveries(args); return; }
   if (command === "watch") { await runWatch(args, start); return; }
 /**
  * `tk setup cursor|codex [--global] [--remove]` — agent lifecycle hooks.json

@@ -37,6 +37,8 @@ tasks/
 │   ├── pi-extention/          # pi/omp agent-host extension (sic — misspelled, do not rename)
 │   ├── terminal-image/        # @tasks/terminal-image — TUI image helper
 │   └── lua/                   # @tasks/lua — hand-written Luau tk client (json/transport/wire/client/events), lune-tested
+├── plugins/claude/            # Claude Code plugin `tk`: review wake hooks module (hooks/register.ts, hooks/deliver.ts)
+├── .claude-plugin/            # marketplace.json: this repo as Claude Code marketplace `tk`
 ├── examples/tern/tk-board/    # Tern plugin: live tk board over the Luau client
 ├── docs/
 │   ├── src/content/docs/      # This docs site (Astro): overview, architecture, … rpc

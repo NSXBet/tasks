@@ -1,5 +1,5 @@
 import { Type, type Static, type TSchema } from 'typebox';
-import { listWorkspaces, type FanoutEntry as SurfaceFanoutEntry, type FanoutEnvelope, type FanoutSkipped, type SprintStartOutcome, type TasksSurface } from '@tasks/surface';
+import { ackAgentDeliveries, listWorkspaces, pendingAgentDeliveries, type FanoutEntry as SurfaceFanoutEntry, type FanoutEnvelope, type FanoutSkipped, type SprintStartOutcome, type TasksSurface } from '@tasks/surface';
 import { PROTOCOL_VERSION, VERBS_VERSION, type HelloResult, type RpcWireError } from './protocol.js';
 
 /**
@@ -243,6 +243,9 @@ const VERBS = {
   'views.graph': fanout(verb('Return the dependency graph of all issues (nodes and edges).', FanoutParams, (surface) => surface.graph())),
   'views.duplicates': fanout(verb('Find likely duplicate issues; optional minSimilarity threshold. Returns groups of similar issues.', Type.Object({ workspaces: workspacesFilter(), minSimilarity: Type.Optional(Type.Number()) }), (surface, p) => surface.duplicates(p.minSimilarity))),
   'views.lint': fanout(verb('Lint issues for missing or inconsistent fields; optionally restrict by ids, type, or status. Returns the findings.', Type.Object({ workspaces: workspacesFilter(), ids: Type.Optional(Type.Array(str())), type: optStr(), status: optStr() }), (surface, p) => surface.lint({ ids: p.ids, type: p.type, status: p.status }))),
+
+  'agent.deliveries': fanout(verb('List the review deliveries not yet delivered to an agent session (session = the id `tk finish --session` recorded): review comments sent to the agent, approvals and rejections on tasks that session finished, oldest first. Returns { session, cursor, items: [{ seq, task, kind: comment|approved|rejected, at, actor, comment? }] }; ack the last seq with agent.ack once delivered.', Type.Object({ workspaces: workspacesFilter(), session: str() }), async (_surface, p) => ({ ok: true as const, value: await pendingAgentDeliveries(_surface.store.tasksDir, p.session) }))),
+  'agent.ack': verb('Mark review deliveries up to seq as delivered to an agent session in this workspace, so agent.deliveries never lists them again. The cursor never moves back. Returns { session, cursor }.', Type.Object({ session: str(), seq: Type.Integer({ minimum: 0 }) }), async (surface, p) => ({ ok: true as const, value: await ackAgentDeliveries(surface.store.tasksDir, p.session, p.seq) })),
 
   'runtime.list': noParams('List the running agent runtimes (sessions) known to tk. Returns an array of runs.', (surface) => surface.runtimeList().then((value) => ({ ok: true as const, value }))),
   'runtime.activity': verb('List recent runtime activity; optional limit. Returns an array of activity entries.', Type.Object({ limit: Type.Optional(Type.Number()) }), (surface, p) => surface.runtimeActivity({ limit: p.limit }).then((value) => ({ ok: true as const, value }))),

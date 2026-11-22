@@ -1,0 +1,11 @@
+{
+  "name": "tk",
+  "owner": { "name": "gastownhall" },
+  "plugins": [
+    {
+      "name": "tk",
+      "source": "./plugins/claude",
+      "description": "tk review wake: reviewer comments, approvals and rejections arrive in the agent's Claude Code session as its next prompt."
+    }
+  ]
+}

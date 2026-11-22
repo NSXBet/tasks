@@ -1,0 +1,190 @@
+import { describe, expect, it } from 'bun:test';
+import { formatPrompt, parseDeliveries, ReviewWake, type Delivery, type Host, type RunResult } from '../hooks/deliver';
+
+const P1 = { key: 'tasks-1a2b3c', path: '/w/tasks' };
+const P2 = { key: 'other-9f8e7d', path: '/w/other' };
+
+const comment = (seq: number, task = 'tasks-x1', project = P1, body = `fix ${seq}`): Delivery => ({
+  project, seq, task, kind: 'comment', at: '2026-11-21T00:00:00Z', actor: 'yuri',
+  comment: { id: `c${seq}`, file: 'src/a.ts', line: seq, location: null, body },
+});
+const verdict = (seq: number, kind: 'approved' | 'rejected', task = 'tasks-x1', project = P1): Delivery => ({ project, seq, task, kind, at: '2026-11-21T00:00:00Z', actor: 'yuri' });
+
+/**
+ * A fake engine + tk daemon: `tk deliveries` answers from `pending` minus what
+ * was acked; `ack` moves the per-project cursor; mkdir/rmdir share `dirs`
+ * (so two wakes on one fake model two processes on one machine).
+ */
+class World {
+  pending: Delivery[] = [];
+  cursors = new Map<string, number>();
+  dirs = new Set<string>();
+  submitted: string[] = [];
+  drop: string | null = null;
+  ackFails = false;
+  calls: string[][] = [];
+
+  host(): Host & { logs: string[] } {
+    const logs: string[] = [];
+    return {
+      logs,
+      run: async (argv): Promise<RunResult> => {
+        this.calls.push([...argv]);
+        const ok = (stdout = ''): RunResult => ({ exitCode: 0, stdout, stderr: '' });
+        if (argv[0] === 'mkdir') {
+          if (argv[1] === '-p') return ok();
+          if (this.dirs.has(argv[1]!)) return { exitCode: 1, stdout: '', stderr: 'exists' };
+          this.dirs.add(argv[1]!);
+          return ok();
+        }
+        if (argv[0] === 'rmdir') { this.dirs.delete(argv[1]!); return ok(); }
+        if (argv[0] === 'tk' && argv[1] === 'deliveries' && argv[2] === 'ack') {
+          if (this.ackFails) return { exitCode: 1, stdout: '', stderr: 'daemon down' };
+          const root = argv[argv.indexOf('--root') + 1]!;
+          const seq = Number(argv[argv.indexOf('--seq') + 1]);
+          this.cursors.set(root, Math.max(seq, this.cursors.get(root) ?? 0));
+          return ok('{}');
+        }
+        if (argv[0] === 'tk' && argv[1] === 'deliveries') {
+          const items = this.pending.filter((item) => item.seq > (this.cursors.get(item.project.path) ?? 0));
+          return ok(JSON.stringify({ session: 's1', items, skipped: [] }));
+        }
+        return { exitCode: 127, stdout: '', stderr: 'unknown' };
+      },
+      submit: async (text) => {
+        if (this.drop !== null) return this.drop;
+        this.submitted.push(text);
+        return null;
+      },
+      log: (text) => { logs.push(text); },
+    };
+  }
+
+  wake(host = this.host()): ReviewWake {
+    return new ReviewWake(host, { session: 's1', cwd: '/w/tasks', tk: ['tk'], claimsDir: '/state/claims', waitSec: 0 });
+  }
+}
+
+describe('formatPrompt', () => {
+  it('a rejection with comments: one section per task, numbered comments, the fix-and-finish steps with the session id', () => {
+    const text = formatPrompt([comment(3), comment(4, 'tasks-x1', P1, 'second'), verdict(5, 'rejected')], 's1', '/w/tasks');
+    expect(text).toContain('Review on tasks-x1 (project tasks-1a2b3c): rejected by yuri.');
+    expect(text).toContain('2 review comments sent to you:');
+    expect(text).toContain('1) src/a.ts:3 — fix 3');
+    expect(text).toContain('2) src/a.ts:4 — second');
+    expect(text).toContain('`tk finish tasks-x1 --session s1`');
+    expect(text).toContain('`tk comments tasks-x1`');
+  });
+
+  it('an approval says the reviewer lands it; another project gets -C', () => {
+    const text = formatPrompt([verdict(9, 'approved', 'other-7', P2)], 's1', '/w/tasks');
+    expect(text).toContain('Review on other-7 (project other-9f8e7d): approved by yuri.');
+    expect(text).toContain("the reviewer's `tk close` lands it — do not merge by hand");
+    const rejected = formatPrompt([verdict(9, 'rejected', 'other-7', P2)], 's1', '/w/tasks');
+    expect(rejected).toContain('`tk -C /w/other finish other-7 --session s1`');
+  });
+
+  it('comments alone (sent without a verdict) still ask for the fix', () => {
+    const text = formatPrompt([comment(1)], 's1', '/w/tasks');
+    expect(text).toContain('Review on tasks-x1 (project tasks-1a2b3c).');
+    expect(text).toContain('1 review comment sent to you:');
+  });
+
+  it('parseDeliveries keeps well-formed items and refuses other output', () => {
+    expect(parseDeliveries('nope')).toBeNull();
+    expect(parseDeliveries(JSON.stringify({ items: [comment(1), { seq: 'x' }] }))).toHaveLength(1);
+  });
+});
+
+describe('ReviewWake', () => {
+  it('delivers one prompt per batch across projects, acks each project, never twice', async () => {
+    const world = new World();
+    world.pending = [comment(3), verdict(4, 'rejected'), verdict(7, 'approved', 'other-7', P2)];
+    const wake = world.wake();
+    await wake.tick();
+    expect(world.submitted).toHaveLength(1);
+    expect(world.submitted[0]).toContain('tasks-x1');
+    expect(world.submitted[0]).toContain('other-7');
+    expect(world.cursors.get(P1.path)).toBe(4);
+    expect(world.cursors.get(P2.path)).toBe(7);
+    await wake.tick();
+    await wake.tick();
+    expect(world.submitted).toHaveLength(1);
+    // A new event: a second, separate batch.
+    world.pending.push(verdict(8, 'approved'));
+    await wake.tick();
+    expect(world.submitted).toHaveLength(2);
+    expect(world.submitted[1]).toContain('approved');
+    expect(world.submitted[1]).not.toContain('1) src/a.ts:3');
+  });
+
+  it('holds what it finds while a turn runs and delivers when the turn completes', async () => {
+    const world = new World();
+    const wake = world.wake();
+    wake.onTurnStart();
+    world.pending = [verdict(2, 'rejected')];
+    await wake.tick();
+    expect(world.submitted).toEqual([]);
+    await wake.onTurnComplete();
+    expect(world.submitted).toHaveLength(1);
+  });
+
+  it('two processes on one session: the mkdir claim lets exactly one submit', async () => {
+    const world = new World();
+    world.pending = [verdict(2, 'rejected')];
+    world.ackFails = true; // the first process has not acked yet when the second looks
+    const a = world.wake();
+    const b = world.wake();
+    await Promise.all([a.tick(), b.tick()]);
+    expect(world.submitted).toHaveLength(1);
+    world.ackFails = false;
+    await a.tick();
+    await b.tick();
+    expect(world.submitted).toHaveLength(1);
+    expect(world.cursors.get(P1.path)).toBe(2);
+  });
+
+  it('a dropped prompt gives the claim back and waits for the next turn, then delivers once', async () => {
+    const world = new World();
+    world.pending = [verdict(2, 'rejected')];
+    world.drop = 'the session was stopped';
+    const host = world.host();
+    const wake = world.wake(host);
+    await wake.tick();
+    expect(world.submitted).toEqual([]);
+    expect(world.dirs.size).toBe(0);
+    expect(host.logs.join('\n')).toContain('will retry');
+    world.drop = null;
+    await wake.tick(); // paused until the person's next turn
+    expect(world.submitted).toEqual([]);
+    wake.onTurnStart();
+    await wake.onTurnComplete();
+    expect(world.submitted).toHaveLength(1);
+    expect(world.cursors.get(P1.path)).toBe(2);
+  });
+
+  it('a failed ack is retried on later ticks without resubmitting', async () => {
+    const world = new World();
+    world.pending = [verdict(2, 'approved')];
+    world.ackFails = true;
+    const wake = world.wake();
+    await wake.tick();
+    await wake.tick();
+    expect(world.submitted).toHaveLength(1);
+    world.ackFails = false;
+    await wake.tick();
+    expect(world.cursors.get(P1.path)).toBe(2);
+    await wake.tick();
+    expect(world.submitted).toHaveLength(1);
+  });
+
+  it('tk failing is logged, nothing submitted', async () => {
+    const world = new World();
+    const host = world.host();
+    const broken: Host = { ...host, run: async () => ({ exitCode: 1, stdout: '', stderr: 'tk: command not found' }) };
+    const wake = world.wake({ ...broken, logs: host.logs } as never);
+    await wake.tick();
+    expect(world.submitted).toEqual([]);
+    expect(host.logs.join('\n')).toContain('command not found');
+  });
+});
