@@ -139,7 +139,7 @@ Side actors:
 ### Primary Request Path (CLI mutation)
 
 1. `tk update tk-abc --status in_progress` — shebang entry, arg parsing, command dispatch (`packages/cli/src/tk.ts:1`).
-2. `rootFrom(cwd)` — upward walk for `.tasks/`, falling back to the main git worktree (`packages/surface/src/discover.ts`; the single implementation, shared by the CLI, TUI, web, daemon and pi extension). The resolved root is then recorded in the machine-level [workspace registry](#workspace-registry).
+2. `rootFrom(cwd)` — upward walk for `.tasks/`, falling back to the main git worktree. A `.tasks/` at the top of a linked git worktree (the worktree checks out the tracked `.tasks/config.json`, but has no database) resolves to the primary checkout when that has `.tasks/`, so every command run inside a task worktree acts on the shared store; a `.tasks/` in a subdirectory, or in a repo that is not a linked worktree, is its own workspace, and `-C <path>` still names any root (`packages/surface/src/discover.ts`; the single implementation, shared by the CLI, TUI, web, daemon and pi extension). The resolved root is then recorded in the machine-level [workspace registry](#workspace-registry).
 3. `createSurface({ root })` → `openSurfaceStore` reads `.tasks/config.json`, resolves backend config, calls `openStorage()` (`packages/surface/src/store.ts:70`, `packages/workspace/src/storage.ts:66`).
 4. Operation runs inside `SurfaceStoreImpl.transact()` → `adapter.withinTransaction(uow => ...)`; thrown errors are classified into `SurfaceError` kinds (`packages/surface/src/store.ts:38-64`, `packages/surface/src/errors.ts` `classifyMessage`).
 5. Adapter persists (file: JSONL rewrite `packages/file/src/index.ts`; sqlite: SQL + audit row `packages/sqlite/src/index.ts`).
