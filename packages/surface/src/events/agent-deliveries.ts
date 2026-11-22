@@ -1,5 +1,5 @@
 import { readCursor, writeCursor } from './cursors.js';
-import { readEvents, type TaskEvent } from './log.js';
+import { appendEvents, readEvents, type TaskEvent } from './log.js';
 
 /**
  * Deliveries for an agent session: what a reviewer did to the tasks an
@@ -8,7 +8,8 @@ import { readEvents, type TaskEvent } from './log.js';
  * plugin) can put it in front of that session as its next prompt.
  *
  * A task belongs to a session from that session's latest `tk finish` on it
- * (the `task.status` line carrying `data.session`) until another session
+ * (the `task.status` line carrying `data.session`) or latest gated annotator
+ * (a `gate` open event, see {@link recordGate}) until another session
  * finishes it. Delivered, for tasks the session owns at the time of the event:
  *
  * - `comment`: a review comment moved to `sent` ("send to agent");
@@ -35,7 +36,31 @@ import { readEvents, type TaskEvent } from './log.js';
  * writes the log.
  */
 
-export type AgentDeliveryKind = 'comment' | 'approved' | 'rejected' | 'note' | 'answer';
+export type AgentDeliveryKind = 'comment' | 'approved' | 'rejected' | 'note' | 'answer' | 'gate';
+
+export type GateDecisionKind = 'approved' | 'annotated' | 'dismissed';
+
+/**
+ * The annotator's approval gate (`tk annotate --gate --session <sid>`), as
+ * `task.comment` events of kind `gate` on the task:
+ *
+ * - `open`: the session that asked for the review owns the task's deliveries
+ *   from here on (like a `tk finish --session`), so the notes sent and the
+ *   verdict reach it even when it never finished the task;
+ * - `decision`: how the review ended — `approved` (the status event follows
+ *   alongside, with the unsent notes sent first), `annotated`, `dismissed`.
+ *   Delivered as kind `gate`; a dismissal is recorded but never delivered.
+ */
+export const recordGate = async (
+  tasksDir: string,
+  input: { readonly task: string; readonly session: string; readonly phase: 'open'; readonly gate?: boolean } | { readonly task: string; readonly session: string; readonly phase: 'decision'; readonly decision: GateDecisionKind },
+  actor: string,
+): Promise<void> => {
+  const data = input.phase === 'open'
+    ? { kind: 'gate', phase: 'open', session: input.session, gate: input.gate === true, author: actor, body: `annotator opened${input.gate === true ? ' (gated)' : ''}` }
+    : { kind: 'gate', phase: 'decision', session: input.session, decision: input.decision, author: actor, body: `annotator gate: ${input.decision}` };
+  await appendEvents(tasksDir, [{ task: input.task, type: 'task.comment', data }], { actor, session: input.session });
+};
 
 /** The marker that addresses a plain task comment to the agent that finished the task. */
 export const AGENT_NOTE_MARKER = '@agent';
@@ -79,6 +104,8 @@ export interface AgentDelivery {
   };
   /** Present for `answer`: the message answered and the reply. */
   readonly answer?: AgentAnswer;
+  /** Present for `gate`: how the annotator's gated review ended. */
+  readonly gate?: { readonly decision: 'approved' | 'annotated' };
 }
 
 /** One question of an answered message, with what the person answered (null: unanswered). */
@@ -145,6 +172,10 @@ const str = (value: unknown): string | null => (typeof value === 'string' && val
 export const deliveryOf = (event: TaskEvent): AgentDelivery | null => {
   if (event.task === undefined) return null;
   const base = { seq: event.seq, task: event.task, at: event.ts, actor: event.actor };
+  if (event.type === 'task.comment' && event.data['kind'] === 'gate') {
+    const decision = event.data['decision'];
+    return event.data['phase'] === 'decision' && (decision === 'approved' || decision === 'annotated') ? { ...base, kind: 'gate', gate: { decision } } : null;
+  }
   if (event.type === 'task.status') {
     const to = event.data['to'];
     if ((to === 'approved' || to === 'rejected') && event.data['from'] !== to) return { ...base, kind: to };
@@ -201,7 +232,8 @@ export const deliveryOf = (event: TaskEvent): AgentDelivery | null => {
 
 /** The finish session an event records (`tk finish` stamps `data.session` on its `task.status` line), or null. */
 const finishSessionOf = (event: TaskEvent): string | null =>
-  event.type === 'task.status' && event.data['to'] === 'ready-to-review' ? str(event.data['session']) : null;
+  event.type === 'task.status' && event.data['to'] === 'ready-to-review' ? str(event.data['session'])
+    : event.type === 'task.comment' && event.data['kind'] === 'gate' && event.data['phase'] === 'open' ? str(event.data['session']) : null;
 
 /** Pure: the deliveries for `session` in `events` (file order) past `cursor`. */
 export const selectDeliveries = (events: readonly TaskEvent[], session: string, cursor: number): AgentDelivery[] => {

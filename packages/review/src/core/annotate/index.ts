@@ -6,3 +6,4 @@
 export * from "./anchor";
 export * from "./feedback";
 export * from "./diff";
+export * from "./gate";

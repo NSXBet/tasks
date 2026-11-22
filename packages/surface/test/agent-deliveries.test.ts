@@ -93,3 +93,36 @@ describe("diff notes in deliveries", () => {
     ]);
   });
 });
+
+describe("annotator gate deliveries (tk annotate --session / --gate)", () => {
+  const gate = (seq: number, data: Record<string, unknown>, task = "t-1") => ev(seq, "task.comment", { kind: "gate", author: "yuri", body: "annotator gate", ...data }, task);
+  const status = (seq: number, to: string, task = "t-1") => ev(seq, "task.status", { from: "in-progress", to }, task);
+
+  it("the gating session owns the task from the open event on, and gets the verdict and the decision", () => {
+    const events = [finish(1, "agent"), gate(2, { phase: "open", session: "gater", gate: true }), status(3, "approved"), gate(4, { phase: "decision", session: "gater", decision: "approved" })];
+    expect(selectDeliveries(events, "gater", 0).map((d) => [d.seq, d.kind, d.gate?.decision])).toEqual([[3, "approved", undefined], [4, "gate", "approved"]]);
+    expect(selectDeliveries(events, "agent", 0)).toEqual([]);
+  });
+
+  it("an open event alone delivers nothing; a dismissal is recorded, never delivered; an approval before the open is the finisher's", () => {
+    expect(selectDeliveries([gate(1, { phase: "open", session: "s" })], "s", 0)).toEqual([]);
+    expect(selectDeliveries([gate(1, { phase: "open", session: "s" }), gate(2, { phase: "decision", session: "s", decision: "dismissed" })], "s", 0)).toEqual([]);
+    expect(selectDeliveries([finish(1, "agent"), status(2, "approved"), gate(3, { phase: "open", session: "s" })], "s", 0)).toEqual([]);
+  });
+
+  it("recordGate appends the two events the selector reads", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { readEvents } = await import("../src/events/log");
+    const { recordGate } = await import("../src/events/agent-deliveries");
+    const dir = mkdtempSync(join(tmpdir(), "tk-gate-"));
+    try {
+      await recordGate(dir, { task: "t-1", session: "s", phase: "open", gate: true }, "yuri");
+      await recordGate(dir, { task: "t-1", session: "s", phase: "decision", decision: "annotated" }, "yuri");
+      const events = await readEvents(dir);
+      expect(events.map((event) => [event.type, event.data["phase"], event.data["decision"]])).toEqual([["task.comment", "open", undefined], ["task.comment", "decision", "annotated"]]);
+      expect(selectDeliveries(events, "s", 0).map((d) => [d.kind, d.gate?.decision])).toEqual([["gate", "annotated"]]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});

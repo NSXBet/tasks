@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { annotationFeedback as pluginFeedback, diffFeedback as pluginDiffFeedback, formatPrompt, parseDeliveries, ReviewWake, type Delivery, type Host, type RunResult } from '../hooks/deliver';
+import { annotationFeedback as pluginFeedback, approvalMessage as pluginApproval, diffFeedback as pluginDiffFeedback, formatPrompt, GATE_APPROVED as pluginApproved, parseDeliveries, ReviewWake, type Delivery, type Host, type RunResult } from '../hooks/deliver';
 import { annotationFeedback as sharedFeedback, diffFeedback as sharedDiffFeedback, type DiffFeedbackEntry, type FeedbackEntry } from '../../../packages/review/src/core/annotate/feedback';
+import { approvalMessage as sharedApproval, GATE_APPROVED as sharedApproved } from '../../../packages/review/src/core/annotate/gate';
 
 const P1 = { key: 'tasks-1a2b3c', path: '/w/tasks' };
 const P2 = { key: 'other-9f8e7d', path: '/w/other' };
@@ -226,6 +227,43 @@ describe('formatPrompt', () => {
     ];
     expect(pluginDiffFeedback('the changes of t', entries)).toBe(sharedDiffFeedback('the changes of t', entries));
     expect(pluginDiffFeedback('x', [])).toBe(sharedDiffFeedback('x', []));
+  });
+
+  it('the gate texts are the shared ones, byte for byte', () => {
+    expect(pluginApproved).toBe(sharedApproved);
+    for (const [feedback, context] of [['', 'File: a.md'], ['# Annotations on a.md\n\n## Annotation 1\nx\n\n', 'File: a.md'], ['notes', '']] as const) {
+      expect(pluginApproval(feedback, context)).toBe(sharedApproval(feedback, context));
+    }
+  });
+
+  describe('a gated review (tk annotate --gate): Plannotator\'s decision texts', () => {
+    const gate = (seq: number, decision: 'approved' | 'annotated', task = 'tasks-x1'): Delivery => ({ project: P1, seq, task, kind: 'gate', at: '2026-11-21T00:00:00Z', actor: 'yuri', gate: { decision } });
+    const quoted = (seq: number, file = 'docs/plan.md'): Delivery => ({
+      project: P1, seq, task: 'tasks-x1', kind: 'comment', at: '2026-11-21T00:00:00Z', actor: 'yuri',
+      comment: { id: `a${seq}`, file, line: 3, location: `${file}:3`, body: 'Which page?', annotation: { kind: 'comment', quote: 'login page', endLine: null } },
+    });
+    const head = '[tk review — delivered to this session by the tk Claude Code plugin]\n\n';
+
+    it('approved with nothing else: "The user approved." and nothing more', () => {
+      expect(formatPrompt([verdict(1, 'approved'), gate(2, 'approved')], 's1', '/w/tasks')).toBe(`${head}The user approved.`);
+    });
+
+    it('approved with notes: "# Approved with Notes", the file, the numbered feedback', () => {
+      const text = formatPrompt([quoted(1), verdict(2, 'approved'), gate(3, 'approved')], 's1', '/w/tasks');
+      expect(text).toBe(`${head}${sharedApproval('# Annotations on docs/plan.md\n\n## Annotation 1 (line 3)\nComment on: "login page"\n> Which page?', 'File: docs/plan.md')}`);
+      expect(text).toContain('# Approved with Notes\n\nThe artifact is approved. The notes below are non-blocking guidance');
+      expect(text).not.toContain('approved by');
+    });
+
+    it('annotated: the numbered feedback only', () => {
+      const text = formatPrompt([quoted(1), gate(2, 'annotated')], 's1', '/w/tasks');
+      expect(text).toBe(`${head}# Annotations on docs/plan.md\n\n## Annotation 1 (line 3)\nComment on: "login page"\n> Which page?`);
+    });
+
+    it('a note on the description names the task', () => {
+      const text = formatPrompt([quoted(1, 'tk:description'), gate(2, 'approved')], 's1', '/w/tasks');
+      expect(text).toContain('Task: tasks-x1 (description)\n\n# Annotations on the description of tasks-x1');
+    });
   });
 
   it('parseDeliveries keeps well-formed items and refuses other output', () => {

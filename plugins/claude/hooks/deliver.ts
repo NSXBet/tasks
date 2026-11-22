@@ -194,6 +194,21 @@ export const diffFeedback = (diff: string, entries: readonly DiffFeedbackEntry[]
   return out.join('\n');
 };
 
+/*
+ * The approval gate's texts, Plannotator's (plannotator-tui `gate.rs`). A
+ * byte-identical copy of `packages/review/src/core/annotate/gate.ts`
+ * (plugins/claude/test/deliver.test.ts pins the two together).
+ */
+
+export const GATE_APPROVED = 'The user approved.';
+
+export const approvalMessage = (feedback: string, context: string): string => {
+  const notes = feedback.trimEnd();
+  if (notes.trim() === '') return GATE_APPROVED;
+  const where = context === '' ? '' : `${context}\n\n`;
+  return `# Approved with Notes\n\nThe artifact is approved. The notes below are non-blocking guidance, not a request for another revision.\n\n${where}${notes}\n\nDo not revise or reopen the artifact solely because of these notes unless the user explicitly requests it. Carry the notes into subsequent work where applicable.`;
+};
+
 /** The thread placement tk's annotator uses for a task's description. */
 export const DESCRIPTION_PATH = 'tk:description';
 
@@ -249,11 +264,13 @@ export interface Delivery {
   readonly seq: number;
   readonly task: string;
   /** `answer` comes from tk with verbs 16; older tk never sends it. */
-  readonly kind: 'comment' | 'approved' | 'rejected' | 'note' | 'answer';
+  readonly kind: 'comment' | 'approved' | 'rejected' | 'note' | 'answer' | 'gate';
   readonly at: string;
   readonly actor: string;
   readonly comment?: DeliveryComment;
   readonly answer?: DeliveryAnswer;
+  /** The annotator's approval gate (`tk annotate --gate`, verbs 18): how the review ended. */
+  readonly gate?: { readonly decision: 'approved' | 'annotated' };
 }
 
 export interface WakeOptions {
@@ -377,6 +394,21 @@ export const formatPrompt = (items: readonly Delivery[], session: string, cwd: s
     const comments = group.filter((item) => item.kind === 'comment' && item.comment !== undefined);
     const notes = group.filter((item) => item.kind === 'note' && item.comment !== undefined);
     const verdict = group.filter((item) => item.kind === 'approved' || item.kind === 'rejected').at(-1);
+    // A gated review (`tk annotate --gate`) ends in one decision: Plannotator's texts, nothing else.
+    const gate = group.filter((item) => item.kind === 'gate' && item.gate !== undefined).at(-1);
+    if (gate !== undefined) {
+      const annotated = comments.filter((item) => item.comment!.annotation !== undefined);
+      const plain = comments.filter((item) => item.comment!.annotation === undefined);
+      const feedback = [
+        ...annotationBlocks(task, annotated),
+        ...(plain.length === 0 ? [] : [plain.map((item, index) => `${index + 1}) ${where(item.comment!)} — ${clip(item.comment!.body)}`).join('\n')]),
+      ].join('\n\n');
+      const file = annotated[0]?.comment?.file ?? null;
+      const context = file === null || file === '' ? `Task: ${task}` : file === DESCRIPTION_PATH ? `Task: ${task} (description)` : `File: ${file}`;
+      if (gate.gate!.decision === 'approved') sections.push(approvalMessage(feedback, context));
+      else if (feedback !== '') sections.push(feedback);
+      continue;
+    }
     const onlyNotes = comments.length === 0 && verdict === undefined;
     const head = onlyNotes ? `Note on ${task} (project ${project.key}).` : `Review on ${task} (project ${project.key})${verdict ? `: ${verdict.kind} by ${verdict.actor}` : ''}.`;
     const lines = [head];

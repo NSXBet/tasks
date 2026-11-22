@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { access, copyFile, cp, mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
-import { fstatSync, realpathSync } from "node:fs";
+import { existsSync, fstatSync, realpathSync } from "node:fs";
 import { cwd, exit, stdin } from "node:process";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -20,7 +20,7 @@ import {
 } from "./presentation.js";
 import { withEventLog, resolveChanges, changesWire, prCreate, prSync, prShow, prClose, prMerge, PR_MERGE_METHODS, attachEvidenceUow, attachPathUow, detachBlobUow, deriveChangeset, pruneIssueWorktree, evidenceReadUow, finishIssueUow, freezeChangesetUow, readChangesetBase, readChangesetSnapshot, reviewComments, reviewCommentListUow, reviewCommentSendUow, reviewCommentSetStatusUow, messageSendUow, messageListUow, messageAnswerUow, openMessages, inboxEntries, markInboxArchived, markInboxRead, openSurfaceStore, probeWebServer, readActivity, readInboxMarkers, readRuntimeRegistry, resolveWebBase, resolveWebPort, unregisterRuntime, WEB_DEFAULT_PORT, type ActivityRow, type BlobContent, type BlobSource, type InboxEntry, type RuntimeRow, acquirePolling, clampTtl, LeaseBusyError, LeaseStateError, readLeases, releaseLeaseFile, renewLeaseFile, waitDeadline, getOrThrow, landOnClose, readLanding, refuseUnlandedClose, refuseSyncInProgress, syncIssueUow, syncReport, branchBehind, type SyncResult, type SyncReport, type LeaseRequest, type LeaseRow } from "@tasks/surface";
 import { outsideLandingWarning, readOutsideLanding, readRounds, recordOutsideLanding, recordOutsideLandings, startFreshRound } from "@tasks/surface";
-import { addressToAgent, pollableWorkspaces, QualifiedIdError, tryResolveQualified, listWorkspaces, pruneWorkspaces, recordWorkspace, resolveWebHost, rootFrom, webBindWarning, webProbeUrl, workspaceKey } from "@tasks/surface";
+import { addressToAgent, createSurface, pollableWorkspaces, QualifiedIdError, tryResolveQualified, listWorkspaces, pruneWorkspaces, recordWorkspace, resolveWebHost, rootFrom, webBindWarning, webProbeUrl, workspaceKey } from "@tasks/surface";
 import { ALL_PROJECTS_COMMANDS, connectRootless, runAllProjects, sessionHandoffAcrossProjects, verifyProjectTasks } from "./all-projects.js";
 import { answersFromFlags, formatInbox as formatMessageInbox, formatMessage, formatMessageList, messageSession, requireQuestions, runMessagesAllProjects } from "./messages.js";
 import { bridgeStdio, cleanStaleSocket, connectDaemon, connectOrSpawn, daemonSocketPath, probeDaemon, RpcCallError, socketAlive, type DaemonStatus } from "@tasks/daemon";
@@ -32,6 +32,8 @@ import { runCodexHook, runCursorHook } from "./agent-hooks.js";
 import { runSelfUpdate, UPDATER_HELP } from "./update.js";
 import { installSummary, installWarning, runSkill, tryInstallStatus } from "./skill.js";
 import { runOnboard } from "./onboard.js";
+import { annotateCommand, detectMux, MUXES, openBeside, type Direction, type Mux } from "./annotate.js";
+import { annotateLaunch } from "@tasks/surface";
 import { runPluginInstall } from "./plugin.js";
 import { evidenceKindProblem, parseEvidenceKind } from "@tasks/domain";
 
@@ -1015,6 +1017,14 @@ WORKING WITH ISSUES
   query <expr>            Structured query (status=open, title~bug)
   history <id>            Show audit history
 
+  annotate <file|task> [--gate] [--session <sid>] [--task <id>]
+                         Open the TUI annotator beside the calling agent (cmux split, herdr
+                         pane, tmux split; else the command is printed) and return at once:
+                         end your turn, do not wait or poll. Notes sent arrive as your next
+                         prompt. --gate adds Approve (A): the decision (approved / annotated /
+                         dismissed) arrives as "The user approved.", "# Approved with Notes"
+                         + notes, or numbered feedback. --result-file <path> --json
+                         [--require-approval] for scripts; --mux, --direction right|down
   tui [workspace] [tk://route]
                          Launch the terminal UI (board, kanban, graph, insights);
                          a tk:// deep link boots straight into that state, e.g.
@@ -1194,6 +1204,79 @@ const commandHelp = (topic: string): string | null => {
   const section = (name: string): string => { const start = lines.indexOf(name); if (start === -1) return ""; let end = start + 1; while (end < lines.length && lines[end] !== "") end += 1; return lines.slice(start, end).join("\n"); };
   return `tk ${topic}\n\n${usage}\n\n${section("GLOBAL FLAGS")}\n\n${section("ENVIRONMENT")}\n`;
 };
+/**
+ * `tk annotate <file|task> [--gate] [--session <sid>]` — opens the TUI annotator beside the calling
+ * agent (cmux split, herdr pane, tmux split, else the command is printed) and returns at once;
+ * the agent ends its turn and the notes / decision arrive as its next prompt (see `annotate.ts`).
+ * `--result-file <path>` and `--json` / `--require-approval` are Plannotator's script contract
+ * and ride into the annotator (they need `--gate --json`).
+ */
+async function runAnnotate(args: ParsedArgs, root: string | null, start: string): Promise<void> {
+  const target = args.positionals[1] ?? fail("usage: tk annotate <file|task> [--gate] [--session <sid>] [--task <id>] [--result-file <path>] [--json] [--require-approval] [--mux cmux|herdr|tmux|print] [--direction right|down]");
+  if (root === null) fail(await beadsHint(start));
+  const gate = booleanFlag(args, "gate");
+  const json = booleanFlag(args, "json");
+  const requireApproval = booleanFlag(args, "require-approval");
+  const resultRaw = stringFlag(args, "result-file");
+  if ((requireApproval || resultRaw !== undefined) && !(gate && json)) fail("tk annotate: --require-approval and --result-file require --gate --json");
+  const session = stringFlag(args, "session") || process.env["TK_SESSION"] || process.env["CLAUDE_CODE_SESSION_ID"] || null;
+  if (gate && session === null && resultRaw === undefined) fail("tk annotate --gate: name the session the decision is delivered to (--session <sid>, e.g. \"$CLAUDE_CODE_SESSION_ID\") or a --result-file");
+  const resultFile = resultRaw === undefined ? null : resolve(resultRaw);
+  if (resultFile !== null) {
+    if (existsSync(resultFile)) fail(`tk annotate: result file already exists: ${resultFile}`);
+    if (!existsSync(dirname(resultFile))) fail(`tk annotate: result file folder does not exist: ${dirname(resultFile)}`);
+  }
+  const taskFlag = stringFlag(args, "task") ?? null;
+  const surface = await createSurface({ root });
+  let resolved: ReturnType<typeof annotateLaunch>;
+  try {
+    const page = await surface.all();
+    if (!page.ok) fail("tk annotate: cannot read the board");
+    resolved = annotateLaunch({ arg: target, task: taskFlag, issues: page.value, root, cwd: cwd() });
+  } finally { await surface.store.close(); }
+  if (!resolved.ok) fail(`tk annotate: ${resolved.error}`);
+  const muxFlag = stringFlag(args, "mux");
+  if (muxFlag !== undefined && !(MUXES as readonly string[]).includes(muxFlag)) fail(`tk annotate: --mux must be one of ${MUXES.join(", ")}`);
+  const directionFlag = stringFlag(args, "direction") ?? "right";
+  if (directionFlag !== "right" && directionFlag !== "down") fail("tk annotate: --direction must be right or down");
+  const entry = join(import.meta.dir, "..", "..", "tui", "src", "main.tsx");
+  const runtime = [basename(process.execPath).startsWith("bun") ? process.execPath : "bun", entry];
+  const absolute = resolve(target);
+  const argv = annotateCommand({
+    runtime,
+    target: existsSync(absolute) ? absolute : target,
+    task: taskFlag,
+    workspace: root,
+    gate,
+    session,
+    json,
+    requireApproval,
+    resultFile,
+  });
+  const hasBin = (name: string): boolean => Bun.which(name, { PATH: process.env["PATH"] ?? "" }) !== null;
+  const mux: Mux = (muxFlag as Mux | undefined) ?? detectMux(process.env, hasBin);
+  const result = await openBeside({
+    mux,
+    argv,
+    cwd: cwd(),
+    env: process.env,
+    direction: directionFlag as Direction,
+    run: async (step) => {
+      const child = Bun.spawn([...step], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: process.env });
+      const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      return { exitCode, stdout, stderr };
+    },
+  });
+  const wire = { opened: result.opened, mux: result.mux, command: result.command, link: resolved.link, session, gate, ...(result.error === undefined ? {} : { error: result.error }) };
+  if (json && !gate) { output(wire, true); return; }
+  if (result.opened) {
+    process.stdout.write(`${green(`✓ Opened the annotator beside you (${result.mux}${gate ? ", gated" : ""}).`)}\nEnd your turn now — do not wait or poll. ${gate ? "The decision" : "Notes the person sends"} arrive${gate ? "s" : ""} as your next prompt${session === null ? " (pass --session so they find this session)" : ""}.\n`);
+    return;
+  }
+  process.stdout.write(`${result.error === undefined ? "No terminal multiplexer found (cmux, herdr, tmux)." : `Could not open the annotator: ${result.error}`} Run this in a terminal beside the agent:\n\n  ${result.command}\n\nThen end your turn — do not wait or poll. ${gate ? "The decision" : "Notes the person sends"} arrive${gate ? "s" : ""} as your next prompt.\n`);
+  if (result.error !== undefined) exit(1);
+}
+
 /**
  * `tk watch` — reads the event wire (`.tasks/events.jsonl`). With `--until`,
  * `--drain` or `--follow` it runs the spec §10 loop modes from a
@@ -1763,6 +1846,7 @@ async function main(): Promise<void> { const rawTokens = process.argv.slice(2); 
   const topic = command === "help" ? args.positionals[1] : command;
   if (command === "help" || booleanFlag(args, "help") || booleanFlag(args, "h")) { process.stdout.write(topic === undefined ? HELP : commandHelp(topic) ?? HELP); return; }
   if (command === "tui") { await runTui(args, root, start); return; }
+  if (command === "annotate") { await runAnnotate(args, root, start); return; }
   if (command === "web") { await runWeb(args, root, start); return; }
   if (command === "daemon") { await runDaemon(args, start); return; }
   if (command === "mcp") { await runMcp(args, start); return; }

@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { testRender } from "@opentui/react/test-utils";
 import { taskStoreCommentStore, type ReviewThread } from "@tasks/review";
-import { pendingAgentDeliveries } from "@tasks/surface";
+import { pendingAgentDeliveries, recordGate } from "@tasks/surface";
+import type { GateOutcome } from "@tasks/review/annotate";
+import type { GateSession } from "../src/app/context.js";
 import { App } from "../src/app/App.js";
 import { openTuiStore, type TuiStore } from "../src/store.js";
 import { cleanupFixtures, gitIn, repoWithIssue, repoWithWork, slotsFor, tk, write } from "./fixtures.js";
@@ -248,4 +250,148 @@ describe("tui annotator", () => {
       await store.close();
     }
   }, 60000);
+});
+
+
+describe("tui annotator: the approval gate (tk annotate --gate)", () => {
+  const SESSION = "gate-sess";
+  type Decided = { outcome: GateOutcome; about: { context: string; target: string } };
+
+  /** A task whose worktree holds docs/plan.md, gated for `SESSION` (which never finished the task). */
+  const gated = async (gate = true) => {
+    const { repo, id, worktree } = repoWithWork();
+    write(worktree, "docs/plan.md", "# Plan\n\nShip the login page by Friday.\n\nDrop the `legacy` path.\n");
+    gitIn(worktree, "add", ".");
+    gitIn(worktree, "commit", "-q", "-m", "plan");
+    const store = await openTuiStore(repo);
+    await recordGate(store.surface.store.tasksDir, { task: id, session: SESSION, phase: "open", gate }, "tester");
+    const decided: Decided[] = [];
+    const session: GateSession = { gate, session: SESSION, onDecision: (outcome, about) => { decided.push({ outcome, about }); } };
+    const setup = await testRender(
+      <App store={store} actor="tester" onQuit={() => {}} gate={session} boot={slotsFor({ view: "annotate", reviewId: id, targetId: id, annotate: { issueId: id, path: "docs/plan.md" } })} />,
+      { width: 110, height: 30, useThread: false },
+    );
+    await waitForFrameText(setup, "Ship the login page", 12000);
+    return { repo, id, store, setup, decided };
+  };
+  const decision = async (decided: Decided[]): Promise<Decided> => {
+    const deadline = performance.now() + 10000;
+    while (decided.length === 0) {
+      if (performance.now() > deadline) throw new Error("no gate decision");
+      await Bun.sleep(75);
+    }
+    return decided[0]!;
+  };
+  const promptFor = async (store: TuiStore, repo: string): Promise<string> => {
+    const pending = await pendingAgentDeliveries(store.surface.store.tasksDir, SESSION);
+    return formatPrompt(pending.items.map((item) => ({ ...item, project: { key: "p", path: repo } })) as unknown as Delivery[], SESSION, repo);
+  };
+  const statusOf = async (store: TuiStore, id: string): Promise<string | undefined> => (await store.loadBoard()).issues.find((issue) => issue.id === id)?.status;
+
+  test("the header offers Approve (A) beside send (E); with notes it counts them", async () => {
+    const { store, setup } = await gated();
+    try {
+      expect(setup.captureCharFrame()).toContain("Approve (A)");
+      expect(setup.captureCharFrame()).toContain("A approve  E send and finish  q dismiss");
+      await press(setup, "jvc");
+    } finally {
+      setup.renderer.destroy();
+      await store.close();
+    }
+  }, 30000);
+
+  test("A with no notes: approved, the task is approved, the agent gets 'The user approved.'", async () => {
+    const { repo, id, store, setup, decided } = await gated();
+    try {
+      await press(setup, "A");
+      const { outcome } = await decision(decided);
+      expect(outcome).toEqual({ decision: "approved", feedback: "", count: 0 });
+      expect(await statusOf(store, id)).toBe("approved");
+      const prompt = await promptFor(store, repo);
+      expect(prompt).toContain("The user approved.");
+      expect(prompt).not.toContain("approved by");
+    } finally {
+      setup.renderer.destroy();
+      await store.close();
+    }
+  }, 40000);
+
+  test("A with unsent notes: they ride along as '# Approved with Notes'", async () => {
+    const { repo, id, store, setup, decided } = await gated();
+    try {
+      await press(setup, "jiwwve");
+      await press(setup, "lllll");
+      await press(setup, "c");
+      await comment(setup, "Which page?");
+      await waitThreads(store, id, 1);
+      await waitForFrameText(setup, "Approve with 1 note (A)", 6000);
+      await press(setup, "A");
+      const { outcome, about } = await decision(decided);
+      expect(outcome.decision).toBe("approved");
+      expect(outcome).toMatchObject({ count: 1 });
+      expect((outcome as { feedback: string }).feedback).toContain("Comment on: \"login page\"\n> Which page?");
+      expect(about.context).toBe("File: docs/plan.md");
+      expect(await statusOf(store, id)).toBe("approved");
+      const prompt = await promptFor(store, repo);
+      expect(prompt).toContain("# Approved with Notes\n\nThe artifact is approved. The notes below are non-blocking guidance, not a request for another revision.\n\nFile: docs/plan.md\n\n# Annotations on docs/plan.md");
+      expect(prompt).toContain("## Annotation 1 (line 3)\nComment on: \"login page\"\n> Which page?");
+      expect(prompt).not.toContain("approved by");
+    } finally {
+      setup.renderer.destroy();
+      await store.close();
+    }
+  }, 60000);
+
+  test("E sends the notes and ends the review as annotated: numbered feedback, the task is not approved", async () => {
+    const { repo, id, store, setup, decided } = await gated();
+    try {
+      await press(setup, "jd");
+      await waitThreads(store, id, 1);
+      await press(setup, "E");
+      const { outcome } = await decision(decided);
+      expect(outcome.decision).toBe("annotated");
+      expect(await statusOf(store, id)).not.toBe("approved");
+      const prompt = await promptFor(store, repo);
+      expect(prompt).toContain("# Annotations on docs/plan.md");
+      expect(prompt).not.toContain("Approved");
+      expect(prompt).not.toContain("The user approved.");
+    } finally {
+      setup.renderer.destroy();
+      await store.close();
+    }
+  }, 60000);
+
+  test("E with nothing new does not end the review; q dismisses: nothing is sent, nothing is approved", async () => {
+    const { repo, id, store, setup, decided } = await gated();
+    try {
+      await press(setup, "E");
+      await waitForFrameText(setup, "nothing new to send", 6000);
+      expect(decided).toHaveLength(0);
+      await press(setup, "jd");
+      await waitThreads(store, id, 1);
+      await press(setup, "q");
+      const { outcome } = await decision(decided);
+      expect(outcome).toEqual({ decision: "dismissed" });
+      expect(await statusOf(store, id)).not.toBe("approved");
+      expect((await pendingAgentDeliveries(store.surface.store.tasksDir, SESSION)).items).toHaveLength(0);
+      void repo;
+    } finally {
+      setup.renderer.destroy();
+      await store.close();
+    }
+  }, 60000);
+
+  test("without --gate (a session only) A does nothing and q goes back to the task", async () => {
+    const { id, store, setup, decided } = await gated(false);
+    try {
+      expect(setup.captureCharFrame()).not.toContain("Approve");
+      await press(setup, "A");
+      await Bun.sleep(300);
+      expect(decided).toHaveLength(0);
+      expect(await statusOf(store, id)).not.toBe("approved");
+    } finally {
+      setup.renderer.destroy();
+      await store.close();
+    }
+  }, 30000);
 });

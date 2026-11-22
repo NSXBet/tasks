@@ -53,8 +53,10 @@ export const PROTOCOL_VERSION = 2;
  * 19: notes on diff lines — a thread's `anchor` may carry `scope` (`file` | `change`,
  * no quote); `annotation` adds `side` (old | new, the thread's side) and `scope`, so
  * the wake reads diff notes as Plannotator's code-review feedback.
+ * 20: `agent.deliveries` items may be `kind: 'gate'` (`gate: { decision: approved | annotated }`):
+ * the annotator's approval gate (`tk annotate --gate`); the gating session owns the task's deliveries.
  */
-export const VERBS_VERSION = 19;
+export const VERBS_VERSION = 20;
 
 export type RpcErrorCode =
   | 'method_unknown' // method not in the table (client too new, or typo)

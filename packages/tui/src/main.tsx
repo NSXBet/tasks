@@ -1,6 +1,9 @@
 import { createCliRenderer } from "@opentui/core";
 import { createRoot, useKeyboard } from "@opentui/react";
-import { recordWorkspace, rootFrom } from "@tasks/surface";
+import { existsSync, linkSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { gateExitCode, gateJson, gatePlain, gateStrictRecord, GATE_ERROR_EXIT, type GateOutcome } from "@tasks/review/annotate";
+import { recordGate, recordWorkspace, rootFrom } from "@tasks/surface";
 import { readWorkspaceConfig } from "@tasks/workspace";
 import { App } from "./app/App.js";
 import { bootSink, resolveTarget, type BootSlots } from "./app/routes.js";
@@ -92,6 +95,32 @@ if (args[0] === "annotate") {
 
 }
 
+// The approval gate and delivery of `tk annotate`: `--gate` offers Approve (A) beside send (E); `--session <sid>`
+// is the agent session the notes and the decision are delivered to; `--json`, `--require-approval` and
+// `--result-file <path>` are Plannotator's script contract (strict flags need `--gate --json`).
+const takeFlag = (name: string): boolean => { const at = args.indexOf(name); if (at === -1) return false; args.splice(at, 1); return true; };
+const takeValue = (name: string): string | null => {
+  const at = args.indexOf(name);
+  if (at === -1) return null;
+  const value = args.splice(at, 2)[1];
+  if (value === undefined || value.startsWith("--")) { process.stderr.write(`${name} requires a value\n`); process.exit(GATE_ERROR_EXIT); }
+  return value;
+};
+const gateFlag = annotate !== null && takeFlag("--gate");
+const jsonFlag = annotate !== null && takeFlag("--json");
+const requireApproval = annotate !== null && takeFlag("--require-approval");
+const resultFile = annotate === null ? null : takeValue("--result-file");
+const gateSessionId = annotate === null ? null : takeValue("--session");
+if ((requireApproval || resultFile !== null) && !(gateFlag && jsonFlag)) {
+  process.stderr.write("--require-approval and --result-file require --gate --json\n");
+  process.exit(GATE_ERROR_EXIT);
+}
+const resultPath = resultFile === null ? null : resolve(process.cwd(), resultFile);
+if (resultPath !== null) {
+  if (existsSync(resultPath)) { process.stderr.write(`result file already exists: ${resultPath}\n`); process.exit(GATE_ERROR_EXIT); }
+  if (!existsSync(dirname(resultPath))) { process.stderr.write(`result file folder does not exist: ${dirname(resultPath)}\n`); process.exit(GATE_ERROR_EXIT); }
+}
+
 const rootArg = args[0];
 const discovered = rootArg !== undefined ? rootArg : await rootFrom(process.cwd());
 if (discovered !== null) await recordWorkspace(discovered);
@@ -115,6 +144,10 @@ if (annotate !== null) {
   const { sink, slots } = bootSink();
   resolved.target.apply(sink);
   boot = slots;
+  // The asking session owns the task's deliveries from here: the notes sent and the verdict reach it.
+  if (gateSessionId !== null && slots.annotate !== null) {
+    await recordGate(store.surface.store.tasksDir, { task: slots.annotate.issueId, session: gateSessionId, phase: "open", gate: gateFlag }, process.env["USER"] ?? "unknown");
+  }
 }
 if (terminalCapture !== null && terminalTask !== null) {
   const board = await store.loadBoard();
@@ -143,9 +176,39 @@ const shutdown = async (): Promise<void> => {
 };
 const quit = (): void => { process.exitCode = 0; void shutdown(); };
 
+/** A gated review ended: tear the UI down, then print the decision and publish the result file. */
+const decide = (outcome: GateOutcome, about: { readonly context: string; readonly target: string }): void => {
+  void (async () => {
+    await shutdown();
+    let code = gateExitCode(outcome, requireApproval);
+    try {
+      if (resultPath !== null) {
+        // Atomic and never over an existing file: a private temp file beside it, hard-linked into place.
+        const temp = join(dirname(resultPath), `.${basename(resultPath)}.${process.pid}.tmp`);
+        writeFileSync(temp, `${JSON.stringify(gateStrictRecord(outcome))}\n`, { flag: "wx", mode: 0o600 });
+        try { linkSync(temp, resultPath); } finally { rmSync(temp, { force: true }); }
+      }
+      if (jsonFlag) process.stdout.write(`${resultPath !== null ? JSON.stringify(gateStrictRecord(outcome)) : gateJson(outcome, about.target)}\n`);
+      else {
+        const text = gatePlain(outcome, about.context);
+        if (text !== null) process.stdout.write(`${text}\n`);
+      }
+    } catch (cause) {
+      process.stderr.write(`${cause instanceof Error ? cause.message : String(cause)}\n`);
+      code = GATE_ERROR_EXIT;
+    }
+    process.exitCode = code;
+  })();
+};
+const gate = annotate !== null && (gateFlag || gateSessionId !== null)
+  ? { gate: gateFlag, session: gateSessionId, onDecision: decide }
+  : null;
+// Ctrl+C / Ctrl+Q on a gated review dismiss it (nothing is sent).
+const quitOrDismiss = (): void => { if (gateFlag) decide({ decision: "dismissed" }, { context: "", target: "" }); else quit(); };
+
 const GlobalKeys = (): null => {
   useKeyboard((key) => {
-    if ((key.name === "q" && key.ctrl) || (key.name === "c" && key.ctrl)) quit();
+    if ((key.name === "q" && key.ctrl) || (key.name === "c" && key.ctrl)) quitOrDismiss();
   });
   return null;
 };
@@ -154,7 +217,7 @@ try {
   createRoot(renderer).render(
     <>
       <GlobalKeys />
-      <App store={store} inboxSource={inboxSource} actor={actor} onQuit={quit} imageSize={imageSize} boot={boot} />
+      <App store={store} inboxSource={inboxSource} actor={actor} onQuit={quit} imageSize={imageSize} boot={boot} gate={gate} />
     </>,
   );
 } catch (cause) {

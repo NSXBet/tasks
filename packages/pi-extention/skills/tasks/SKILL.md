@@ -71,6 +71,16 @@ on; `Holds up: <work>` when other work waits; `--attach <file>` adds files (stor
 "…"`, or the web and TUI); with the tk Claude Code plugin the answer arrives as your next prompt ("Answers to your
 questions": each pick, free text, and their note). Without the plugin, `tk messages <id>` shows it.
 
+**To get a document or plan reviewed: open the annotator beside you, then end your turn.**
+`tk annotate <file> --gate --session "$CLAUDE_CODE_SESSION_ID"` (a task id works too; `--task <id>` names the task the
+notes land on for a file outside a task worktree) opens the TUI annotator in a split next to your terminal (cmux, herdr
+or tmux; elsewhere it prints the command for the person to run) and returns at once. Do not wait, poll, or sleep: end your
+turn. The decision arrives as your next prompt with the tk Claude Code plugin: `The user approved.`, `# Approved with
+Notes` followed by their notes (non-blocking guidance: do not redo the document, carry them into the work), or numbered
+feedback (`# Annotations on <file>`) to act on; if they dismiss it you hear nothing. `--gate` adds Approve (the task
+becomes `approved`); without it the person can still send notes with `E`. For scripts: `--gate --json
+--result-file <path> [--require-approval]` writes `{"decision":"approved|annotated|dismissed","feedback":"…"}`.
+
 Lifecycle: `tk close` on an approved task first lands its branch on the base branch (strategy from `merge.strategy`, default rebase; `--strategy` overrides, `--no-merge` skips) and then prunes the task's worktree and `tk/<id>` branch; a conflict or dirty tree refuses the close and the task stays `approved`. Agents never run `git merge`, `git rebase` onto main, or `git worktree` by hand. When a close is refused with a conflict, or `tk finish`/`tk show` says the branch is behind its base, run `tk sync <id>` (`--check` reports without changing anything): it rebases `tk/<id>` onto the base inside the task worktree and re-pins the changeset base. On a sync conflict the rebase is left in progress there: resolve the files, `git add` them, then `git rebase --continue` (or `tk sync <id> --continue`), or `tk sync <id> --abort`; that is the one place an agent runs `git rebase` by hand. Closing a task that is not approved is refused while its branch has commits not on the base (`--force` overrides), else prunes only when merged and clean (a refusal is a note on the close line; the close still succeeds); `tk worktree clean` lists leftover worktrees of closed tasks, `--yes` removes them. A landed task that is reopened (`tk reopen <id>`) starts a fresh round: the next `tk work <id>` creates a new `tk/<id>` from the current base with a new pinned base, and the earlier round stays on the task as history (`reopen.mode: refuse` declines; create a follow-up task instead). If `tk show`/`tk finish`/`tk close` warns that the branch was merged outside tk close, do not land it again: `tk close` closes it cleanly.
 
 ## Verbs
@@ -86,6 +96,7 @@ Lifecycle: `tk close` on an approved task first lands its branch on the base bra
 | comment | `tk comment <id> "body"` | `--stdin` for pipes |
 | note | `tk note <id> "text"` | appends to the issue notes |
 | ask / say | `tk ask <id> --session <sid> [body\|-]` / `tk say <id> --session <sid> "text"` | questions (`:::question` blocks) or a message to the person; the answer comes back to that session |
+| annotate | `tk annotate <file\|id> [--gate] --session <sid>` | opens the annotator beside you and returns; end your turn, the decision arrives as your next prompt |
 | messages / answer | `tk messages [<id>] [-A]` / `tk answer <id> <thread> --pick q1=<choice> --text q2="…" --note "…"` | the person's side: open questions (across projects with `-A`), one reply |
 | attach / detach | `tk attach <id> <path>` / `tk detach <id> <path\|name\|id>` | see below |
 | finish | `tk finish <id> --session <sid>` | into `ready-to-review`; prints the stat card, then the handoff line to relay |

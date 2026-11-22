@@ -44,3 +44,4 @@ export * from './events/watch.js';
 export * from './events/merged.js';
 export * from './inbox.js';
 export * from './events/agent-deliveries.js';
+export * from './annotate-launch.js';

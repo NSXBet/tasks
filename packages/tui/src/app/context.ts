@@ -8,6 +8,7 @@ import type { DiffNoteInput, ReviewCursor } from "../review/lines.js";
 import type { WatchEvent } from "@tasks/surface";
 import type { MainTab, TasksFilter } from "./review-filter.js";
 import type { InboxViewState } from "./inbox.js";
+import type { GateDecision, GateOutcome } from "@tasks/review/annotate";
 
 export type ViewKind = "list" | "board" | "graph" | "insights" | "inbox" | "task" | "artifact" | "diff" | "annotate";
 
@@ -80,6 +81,18 @@ export interface AnnotateTarget {
   readonly terminal?: { readonly name: string; readonly text: string };
   /** The agent's last reply (`tk://annotate/<id|_>?last=<session|->`): session null = pick from the project's newest sessions. */
   readonly reply?: { readonly session: string | null };
+}
+
+/**
+ * The annotator's approval gate (`tk annotate --gate`): the session the
+ * decision is delivered to, and who hears how the review ended.
+ */
+export interface GateSession {
+  /** Approve (`A`) is offered; false = `--session` alone (notes reach the agent, nothing ends the review). */
+  readonly gate: boolean;
+  readonly session: string | null;
+  /** The review ended: the outcome plus what the plain text names (`File: …`) and the reviewed target. */
+  readonly onDecision: (outcome: GateOutcome, about: { readonly context: string; readonly target: string }) => void;
 }
 
 /** A new note for `review.thread.create`: placement, body and the quote anchor. */
@@ -191,6 +204,8 @@ export interface AppState {
   readonly artifact: ArtifactTarget | null;
   /** The annotator's document; null = the description of the task the task view shows. */
   readonly annotate: AnnotateTarget | null;
+  /** The approval gate of `tk annotate`; null = an ordinary session. */
+  readonly gate: GateSession | null;
   /** A view's own text input (the annotator's comment box or search line) has the keys: the shell keeps out. */
   readonly inputCaptured: boolean;
   /** The cross-project Inbox (`5`): rows, filter and registry; `enabled` false without a daemon source. */
@@ -269,6 +284,12 @@ export interface AppActions {
   readonly removeNotes: (issueId: string, threadIds: readonly string[]) => Promise<void>;
   /** E / R: send these notes to the agent (review.send); `resend` reopens sent ones first. */
   readonly sendNotes: (issueId: string, threadIds: readonly string[], resend: boolean) => Promise<void>;
+  /**
+   * The gate's end: `approved` sends the open notes (`ids`) and sets the task
+   * approved, `annotated` sends them, `dismissed` sends nothing; the decision
+   * is recorded for the gating session and reported to `GateSession.onDecision`.
+   */
+  readonly gateFinish: (issueId: string, decision: GateDecision, ids: readonly string[], feedback: string, about: { readonly context: string; readonly target: string }) => Promise<void>;
   /** Open (or re-target) the live review session for one issue. */
   readonly openReview: (id: string | null) => void;
   /** Load (or retarget) the review session without changing the view. */

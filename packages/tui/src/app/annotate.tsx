@@ -1,8 +1,9 @@
+import { join } from "node:path";
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
 import { TextAttributes, type BoxRenderable, type MouseEvent, type TextareaRenderable } from "@opentui/core";
 import type { ReviewThread } from "@tasks/review";
-import type { AnnotationKind } from "@tasks/review/annotate";
+import { annotationFeedback, lineSpan, type AnnotationKind, type FeedbackEntry } from "@tasks/review/annotate";
 import { navWidth, useApp, type AnnotateTarget } from "./context.js";
 import type { RouteEntry } from "./routes.js";
 import { colors } from "../theme.js";
@@ -208,6 +209,17 @@ const ComposeBox = ({ title, initial, width, onSave }: { readonly title: string;
 };
 
 /** The annotator over one loaded document. */
+/** The numbered feedback of these notes: what Send delivers and what the gate's result carries. */
+const feedbackOf = (doc: AnnotateDocument, notes: readonly PlacedNote[]): string => {
+  const entries: FeedbackEntry[] = notes.map((note) => ({
+    kind: note.kind,
+    quote: note.quote,
+    body: note.body,
+    lines: note.range === null ? null : lineSpan(doc.source, note.range.start, note.range.end),
+  }));
+  return notes.length === 0 ? "" : annotationFeedback(doc.path === DESCRIPTION_PATH ? `the description of ${doc.issueId}` : doc.path, entries).trimEnd();
+};
+
 export const Annotator = ({ doc, threads }: { readonly doc: AnnotateDocument; readonly threads: readonly ReviewThread[] }) => {
   const { state, actions } = useApp();
   const renderer = useRenderer();
@@ -345,6 +357,13 @@ export const Annotator = ({ doc, threads }: { readonly doc: AnnotateDocument; re
         set(toMatch({ ...current.search, at }));
         return;
       }
+      if (state.gate?.gate === true && (seq === "A" || seq === "E")) {
+        // The gate: A approves (unsent notes ride along), E sends and ends; either way the review ends here.
+        const pending = notes.filter((note) => note.pending);
+        const about = { context: doc.path === DESCRIPTION_PATH ? `Task: ${doc.issueId} (description)` : `File: ${doc.path}`, target: doc.absPath ?? `tk://annotate/${doc.issueId}` };
+        void actions.gateFinish(doc.issueId, seq === "A" ? "approved" : "annotated", pending.map((note) => note.thread.id), feedbackOf(doc, pending), about);
+        return;
+      }
       if (seq === "E" || seq === "R") {
         const ids = (seq === "E" ? notes.filter((note) => note.pending) : notes).map((note) => note.thread.id);
         if (ids.length === 0) { actions.notify(seq === "E" ? "nothing new to send" : "no notes to send"); return; }
@@ -356,6 +375,11 @@ export const Annotator = ({ doc, threads }: { readonly doc: AnnotateDocument; re
 
     switch (current.mode) {
       case "block": {
+        if (seq === "q" && state.gate?.gate === true) {
+          // Quitting a gated review dismisses it: nothing is sent.
+          void actions.gateFinish(doc.issueId, "dismissed", [], "", { context: "", target: doc.absPath ?? `tk://annotate/${doc.issueId}` });
+          return;
+        }
         if (name === "escape" || seq === "q") {
           if (current.search !== null) { set({ search: null }); return; }
           actions.setView("task");
@@ -523,6 +547,8 @@ export const Annotator = ({ doc, threads }: { readonly doc: AnnotateDocument; re
   const range = u.selection === null ? null : selectionRange(layout, u.selection);
   const head = `${doc.issueId} / `;
   const right = `${notes.length} note${notes.length === 1 ? "" : "s"}${pendingCount > 0 ? ` · ${pendingCount} new` : ""}${outdated > 0 ? ` · ${outdated} outdated` : ""}  ${u.mode.toUpperCase()}`;
+  const gated = state.gate?.gate === true;
+  const approveLabel = `Approve${pendingCount > 0 ? ` with ${pendingCount} note${pendingCount === 1 ? "" : "s"}` : ""} (A)`;
   const keyLine = (() => {
     switch (u.mode) {
       case "cursor": return "hjkl w b e 0 $ move  v select  V rows  a/c/d block  / search  esc blocks";
@@ -530,7 +556,9 @@ export const Annotator = ({ doc, threads }: { readonly doc: AnnotateDocument; re
       case "toolbar": return "a looks good  c comment  d delete  y copy  esc cancel";
       case "notes": return "j/k note  enter go to  e edit  x remove  tab/esc back";
       case "search": return "type to search  enter keep  esc close";
-      default: return "j/k block  a looks good  c comment  d delete  x clear block  v select  V rows  i cursor  / search  n/N  z notes  tab notes  E send new  R resend all  esc back";
+      default: return gated
+        ? "j/k block  a looks good  c comment  d delete  x clear block  v select  V rows  i cursor  / search  n/N  z notes  tab notes  A approve  E send and finish  q dismiss"
+        : "j/k block  a looks good  c comment  d delete  x clear block  v select  V rows  i cursor  / search  n/N  z notes  tab notes  E send new  R resend all  esc back";
     }
   })();
 
@@ -539,10 +567,11 @@ export const Annotator = ({ doc, threads }: { readonly doc: AnnotateDocument; re
       <box style={{ flexDirection: "row", height: 1, flexShrink: 0, paddingLeft: 1 }}>
         <text style={{ flexGrow: 1 }}>
           <span fg={colors.dim}>{head}</span>
-          <span fg={colors.text} attributes={TextAttributes.BOLD}>{truncate(doc.name, Math.max(1, available - head.length - right.length - 4))}</span>
+          <span fg={colors.text} attributes={TextAttributes.BOLD}>{truncate(doc.name, Math.max(1, available - head.length - right.length - 4 - (gated ? approveLabel.length + 2 : 0)))}</span>
         </text>
         <text>
           <span fg={pendingCount > 0 ? colors.yellow : colors.dim}>{right}</span>
+          {gated ? <span fg={colors.green} attributes={TextAttributes.BOLD}>{`  ${approveLabel}`}</span> : null}
           <span> </span>
         </text>
       </box>
@@ -636,7 +665,7 @@ const DocView = () => {
       ? { issueId: target.issueId, path, name: target.terminal.name, source: terminalSource(target.terminal.text) }
     : path === null
       ? issue === undefined ? null : { issueId: target.issueId, path: DESCRIPTION_PATH, name: `${issue.title} — description`, source: issue.description }
-      : file.status === "read" && file.outcome.ok ? { issueId: target.issueId, path, name: path, source: file.outcome.text } : null;
+      : file.status === "read" && file.outcome.ok ? { issueId: target.issueId, path, name: path, source: file.outcome.text, absPath: join(root ?? "", path) } : null;
 
   if (doc === null) {
     const message = target === null

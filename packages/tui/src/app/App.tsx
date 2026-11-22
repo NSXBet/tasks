@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useKeyboard } from "@opentui/react";
-import { commitWorktree, prCreate, readChangesetBase, storeTransact, WEB_DEFAULT_PORT, type UpdatePatch, type WatchEvent } from "@tasks/surface";
+import { commitWorktree, prCreate, readChangesetBase, recordGate, storeTransact, WEB_DEFAULT_PORT, type UpdatePatch, type WatchEvent } from "@tasks/surface";
 import { taskStoreCommentStore, type ReviewCommentStore } from "@tasks/review";
 import { EXPANDED_CONTEXT_LINES, hunkAnchorLine, resolveReviewSource, type ResolveReviewOptions, type ReviewSource } from "../review/source.js";
 import { reviewSelectionText } from "../review/selection.js";
@@ -8,7 +8,7 @@ import { startReviewWatch } from "../review/live.js";
 import { applyHunkEdit, hunkEditRange, readHunkRegion } from "../review/edit.js";
 import type { BootSlots } from "./routes.js";
 import type { MainTab, TasksFilter } from "./review-filter.js";
-import { AppContext, useApp, type AnnotateTarget, type AppActions, type AppContextValue, type AppState, type ArtifactTarget, type ReviewState, type ViewKind } from "./context.js";
+import { AppContext, useApp, type AnnotateTarget, type GateSession, type AppActions, type AppContextValue, type AppState, type ArtifactTarget, type ReviewState, type ViewKind } from "./context.js";
 import { Composer } from "./composer.js";
 import { HelpOverlay } from "./help.js";
 import { NavRail } from "./nav.js";
@@ -43,6 +43,8 @@ interface AppProps {
   readonly imageSize?: ImageSize;
   /** Deep-link boot slots from main.tsx; null = plain launch. */
   readonly boot?: BootSlots | null;
+  /** `tk annotate`'s approval gate / delivery session; null = an ordinary session. */
+  readonly gate?: GateSession | null;
 }
 
 /** Trailing debounce for event-log board reloads: one reload per burst (T-10-27). */
@@ -73,7 +75,7 @@ const emptyBoard: Board = { issues: [], activeSprintId: null, counts: { open: 0,
  * here — the detail pane when open, else the focused row/card — so the same
  * key never hits two panes.
  */
-export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageSize = DEFAULT_IMAGE_SIZE, boot = null }: AppProps) => {
+export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageSize = DEFAULT_IMAGE_SIZE, boot = null, gate = null }: AppProps) => {
   const [board, setBoard] = useState(emptyBoard);
   const [stale, setStale] = useState(true);
   const [view, setView] = useState<ViewKind>(boot?.view ?? "list");
@@ -489,6 +491,23 @@ export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageS
         notify("send failed");
       }
     },
+    gateFinish: async (issueId, decision, ids, feedback, about) => {
+      if (gate === null) return;
+      try {
+        if (decision !== "dismissed") {
+          if (decision === "annotated" && ids.length === 0) { notify("nothing new to send"); return; }
+          if (ids.length > 0) await reviewStore().sendOpen(issueId, ids);
+          if (decision === "approved") {
+            const outcome = await store.surface.status(issueId, { status: "approved" });
+            if (!reportError(outcome, `approve ${issueId}`)) return;
+          }
+          if (gate.session !== null) await recordGate(store.surface.store.tasksDir, { task: issueId, session: gate.session, phase: "decision", decision }, actor);
+        }
+        gate.onDecision(decision === "dismissed" ? { decision } : { decision, feedback, count: ids.length }, about);
+      } catch {
+        notify("gate failed");
+      }
+    },
     openReview: (id) => { setReviewId(id); setView("diff"); setHelpOpen(false); setPaletteOpen(false); },
     ensureReview: (id) => setReviewId(id),
     setReviewLayout: (layout) => setReview((current) => current === null ? null : { ...current, layout }),
@@ -667,12 +686,12 @@ export const App = ({ store, inboxSource, actor, onQuit, wipLimit = null, imageS
     },
     notify,
     quit: onQuit,
-  }), [store, refresh, notify, reportError, onQuit, review, composer, actor, reviewStore, diffOpen, resolveOptions]);
+  }), [store, refresh, notify, reportError, onQuit, review, composer, actor, reviewStore, diffOpen, resolveOptions, gate]);
 
   const state: AppState = useMemo(() => ({
     store, actor, imageSize, board, stale, view, navHidden, helpOpen, modalId, paletteOpen, filter, search, selected, detailId, composer,
-    boardSel: { ...boardSel }, graphId, graphWalk, diffOpen, review, reviewFilter, tasksFilter, taskTab, artifact, annotate, inputCaptured, insightsSel: { ...insightsSel }, wipLimit, toast, inbox,
-  }), [inbox, tasksFilter, taskTab, store, actor, imageSize, board, stale, view, navHidden, helpOpen, modalId, paletteOpen, filter, search, selected, detailId, composer, boardSel, graphId, graphWalk, diffOpen, review, reviewFilter, artifact, annotate, inputCaptured, insightsSel, wipLimit, toast]);
+    boardSel: { ...boardSel }, graphId, graphWalk, diffOpen, review, reviewFilter, tasksFilter, taskTab, artifact, annotate, gate, inputCaptured, insightsSel: { ...insightsSel }, wipLimit, toast, inbox,
+  }), [inbox, tasksFilter, taskTab, store, actor, imageSize, board, stale, view, navHidden, helpOpen, modalId, paletteOpen, filter, search, selected, detailId, composer, boardSel, graphId, graphWalk, diffOpen, review, reviewFilter, artifact, annotate, gate, inputCaptured, insightsSel, wipLimit, toast]);
 
   const value: AppContextValue = useMemo(() => ({ state, actions, lastEvent }), [state, actions, lastEvent]);
 

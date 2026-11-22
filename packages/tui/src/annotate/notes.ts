@@ -24,6 +24,8 @@ export interface AnnotateDocument {
   /** Shown in the header and the feedback (`# Annotations on <name>`). */
   readonly name: string;
   readonly source: string;
+  /** The file's absolute path, for the gate's `target`; absent for a description. */
+  readonly absPath?: string;
 }
 
 export interface PlacedNote {
