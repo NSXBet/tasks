@@ -190,3 +190,13 @@ describe("uow-level lifecycle (caller's transaction, explicit actor)", () => {
     expect(reviewCommentLog((await readMetadata(store, id)).metadata)).toEqual([]);
   });
 });
+
+describe("diff note annotations", () => {
+  it("reads side and scope off the thread record; a document quote has neither", async () => {
+    const { reviewCommentAnnotation } = await import("../src/operations/review-comments");
+    expect(reviewCommentAnnotation({ side: "old", anchor: { kind: "delete", quote: "OLD_C;" } })).toEqual({ kind: "delete", quote: "OLD_C;", side: "old" });
+    expect(reviewCommentAnnotation({ side: "new", anchor: { kind: "comment", quote: "", scope: "change" } })).toEqual({ kind: "comment", quote: "", side: "new", scope: "change" });
+    expect(reviewCommentAnnotation({ anchor: { kind: "comment", quote: "login" } })).toEqual({ kind: "comment", quote: "login" });
+    expect(reviewCommentAnnotation({ anchor: { kind: "comment", quote: "" } })).toBeNull();
+  });
+});

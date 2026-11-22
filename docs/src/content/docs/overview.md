@@ -624,20 +624,82 @@ Keys (hunk's own):
 | `v` | start / end a hunk-range selection at the selected hunk (`]`/`[` extend it; `esc` clears it) |
 | `y` | copy the selected hunks (else the selected hunk, else the file patch) through OSC 52 |
 | `a` | hide / show the notes (thread) rail |
+| `i` | enter the **line cursor** (below); `m` marks the file viewed, `C` a note on the whole file, `N` a note on the whole change |
 | `t` | cycle the diff theme |
 | `q` | quit |
 | `?` | help |
 
 Where tk's TUI differs from hunk: `z` expands context for the whole diff, not one hunk (the vendored view has no
-per-hunk gap expansion). `v`/`y` select whole hunks, because the view has no line cursor. `a` toggles the notes
+per-hunk gap expansion). `v`/`y` select whole hunks until `i` starts the line cursor (below). `a` toggles the notes
 rail, because tk has no separate agent-rationale notes. `t` cycles the bundled themes and has no selector popup.
 `/` is file search, which hunk leaves unbound in the review view. Live refreshes and inline edit saves keep the
 expanded context. `y` needs a terminal that accepts OSC 52 clipboard writes; otherwise it toasts
 `clipboard unavailable`.
 
+**Line cursor and notes on diff lines (`i`).** Plannotator TUI's diff review (`plannotator-tui-review`: `patch.rs`,
+`annotation.rs`, `export.rs`), in tk's TUI. `i` (or a click, or a mouse drag over rows) puts a cursor on a line of the
+file's diff, on a *side*: the new side (added and context lines) or the old side (deleted and context lines). In
+unified the cursor row is tinted; in split the half under the cursor is. While it is on, these keys take over (the
+rest of the diff keys, `]`/`[`, `.`/`,`, `1`/`2`, `z`, `/`, `t`, `s`, `l`, `o`, `e`, `S`, still work):
+
+| key | action |
+|---|---|
+| `j` / `k`, `↓` / `↑` | next / previous line on the cursor's side (`ctrl+d` / `ctrl+u`: ten lines; `g` / `G`: first / last) |
+| `h` / `l` | flip to the other side (the nearest line that has it; an added line flips to the line it replaced) |
+| `]` / `[` | first line of the next / previous hunk |
+| `v` | start / end a line selection (motions extend it); `V` selects the hunk's lines on this side; a mouse drag selects too |
+| `a` / `c` / `d` | **looks good** / **comment** (asks for text) / **delete** (mark for removal) on the selection, or the cursor line |
+| `y` | copy the selected lines (OSC 52) |
+| `x` | remove the notes on the selected lines |
+| `E` / `R` | send the new diff notes / resend all (`review.send`; the plugin wakes the agent) |
+| `A` | hide / show the notes rail |
+| `esc` | clear the selection, then leave the line cursor |
+
+A selection is the lines of one side from its start to the cursor: `src/a.ts:3-4 new` or `:3 old`. The status line says
+`· 2 lines new 3–4`. Each note is a review thread on the task (the same record `tk comments` and the web diff read)
+placed at the file, the line range and the side (`side`), with a quote anchor: the selected lines' text and two lines
+of context on each side. A note whose lines changed is found again by its quote (moved, or `outdated` and kept).
+`C` makes a note on the whole file (thread at the file, no line) and `N` one on the whole change (placement
+`tk:change`, listed in every file's rail as "whole change"); `m` marks the file viewed (`viewed 2/7` in the status line,
+kept for the session). The Claude Code plugin delivers them to the agent session that finished the task as
+Plannotator's code-review feedback:
+
+````
+# Code Review Feedback
+
+**Diff:** the changes of tk-bzd
+
+## Global comments
+
+Two PRs please
+
+## src/a.ts
+
+### Lines 3-4 (new)
+why rewrite this?
+
+**Highlighted text:**
+```
+NEW_C;
+const a4 = 4;
+```
+
+### Line 3 (old)
+I don't want this.
+
+**Remove this:**
+```
+OLD_C;
+```
+````
+
+(`### File Comment` leads a file's section for a whole-file note; a `looks good` note keeps its `Looks good.` text.
+Plannotator's closing "treat the findings as unverified" paragraph is left out: the delivery prompt carries tk's own
+next steps.)
+
 `j` / `k` (step the hunk selection) and `p` (split) stay as tk aliases. There is no `r` refresh key: hunk binds
 `r` to refresh, but the review re-renders live, so `r` is unbound. In the diff view `1`, `2` and
-`g` belong to the review, not the shell's view switches; `3`, `4`, `b` and `i` still switch views. In the
+`g` and `i` belong to the review, not the shell's view switches; `3`, `4` and `b` still switch views. In the
 artifact view only `g` (first line or block) is taken; every other view key switches as usual. `o` in the full
 diff view opens the selected file (or evidence entry) in the artifact view.
 

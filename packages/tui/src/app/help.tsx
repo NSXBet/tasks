@@ -68,6 +68,8 @@ const sections: readonly { readonly title: string; readonly lines: readonly stri
     "s files pane · l line numbers · a notes rail · t theme (cycles)",
     "z context (whole diff, ±25 lines; hunk's z is per hunk)",
     "/ search files · v select hunks · y copy (OSC 52) · esc clear selection",
+    "i line cursor: j k line · h l side · v V select · a good · c comment · d delete · y copy · x clear · E send new · R resend all · esc",
+    "C note on the whole file · N note on the whole change · m viewed · drag with the mouse to select lines",
     "o open the selected file as a file in the artifact view · evidence lives in the task view's Evidence tab",
     "live: commits and edits in the task worktree re-render the diff (no refresh key)",
     "watching worktree ● = live watcher running",

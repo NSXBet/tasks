@@ -50,8 +50,11 @@ export const PROTOCOL_VERSION = 2;
  * cards and `agent.deliveries` comment items carry `annotation` ({ kind, quote, endLine }).
  * 18: `message.inbox` takes `answered` (answered messages too, for the Inbox's Sent
  * group).
+ * 19: notes on diff lines — a thread's `anchor` may carry `scope` (`file` | `change`,
+ * no quote); `annotation` adds `side` (old | new, the thread's side) and `scope`, so
+ * the wake reads diff notes as Plannotator's code-review feedback.
  */
-export const VERBS_VERSION = 18;
+export const VERBS_VERSION = 19;
 
 export type RpcErrorCode =
   | 'method_unknown' // method not in the table (client too new, or typo)

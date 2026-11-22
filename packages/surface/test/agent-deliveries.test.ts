@@ -78,3 +78,18 @@ describe("notes on a session's last reply", () => {
     expect(replySessionOf("tk:reply:")).toBeNull();
   });
 });
+
+describe("diff notes in deliveries", () => {
+  const sent = (seq: number, annotation: Record<string, unknown> | undefined) =>
+    ev(seq, "task.comment", { kind: "review", comment: `c${seq}`, to: "sent", file: "src/a.ts", line: 3, location: "src/a.ts:3-4", body: "why?", ...(annotation === undefined ? {} : { annotation }) });
+
+  it("keeps the side and scope of a note on diff lines, a file or the whole change", () => {
+    const events = [finish(1, "s1"), sent(2, { kind: "comment", quote: "NEW_C;", endLine: 4, side: "new" }), sent(3, { kind: "delete", quote: "", endLine: null, side: "new", scope: "file" }), sent(4, { kind: "comment", quote: "q", endLine: null })];
+    const got = selectDeliveries(events, "s1", 0).map((delivery) => delivery.comment?.annotation);
+    expect(got).toEqual([
+      { kind: "comment", quote: "NEW_C;", endLine: 4, side: "new" },
+      { kind: "delete", quote: "", endLine: null, side: "new", scope: "file" },
+      { kind: "comment", quote: "q", endLine: null },
+    ]);
+  });
+});

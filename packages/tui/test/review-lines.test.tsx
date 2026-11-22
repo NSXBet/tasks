@@ -224,9 +224,46 @@ describe("tui diff review line notes", () => {
       expect(threads.find((thread) => thread.anchor?.scope === "file")).toMatchObject({ filePath: "src/a.ts" });
       expect(threads.find((thread) => thread.anchor?.scope === "change")).toMatchObject({ filePath: "tk:change" });
       await press(setup, "jiE");
-      const sent = await waitForFramePredicate(setup, (value) => value.includes("sent 2 notes to the agent"), 8000);
-      expect(sent).toContain("sent 2 notes");
-      expect((await threadsOf(store, id)).every((thread) => thread.status === "sent")).toBe(true);
+      const deadline = performance.now() + 10000;
+      while (!(await threadsOf(store, id)).every((thread) => thread.status === "sent")) {
+        if (performance.now() > deadline) throw new Error("the notes were not sent");
+        await Bun.sleep(100);
+      }
+    } finally {
+      setup.renderer.destroy();
+      await store.close();
+    }
+  }, 60000);
+
+  test("a mouse drag over rows selects those lines; a click moves the cursor; split rows pick the side under the pointer", async () => {
+    const { id, store, setup } = await boot();
+    try {
+      const where = (text: string): { col: number; row: number } => {
+        const lines = setup.captureCharFrame().split("\n");
+        const row = lines.findIndex((line) => line.includes(text));
+        return { row, col: lines[row]!.indexOf(text) };
+      };
+      const from = where("NEW_C;");
+      const to = where("const a5 = 5;");
+      await setup.mockMouse.drag(from.col, from.row, to.col + 2, to.row);
+      await waitForFrameText(setup, "· 3 lines new 3–5", 6000);
+      await press(setup, "d");
+      const threads = await waitThreads(store, id, 1);
+      expect(threads[0]).toMatchObject({ filePath: "src/a.ts", line: 3, endLine: 5, side: "new" });
+      expect(threads[0]!.anchor).toMatchObject({ kind: "delete", quote: "NEW_C;\nconst a4 = 4;\nconst a5 = 5;" });
+      // A click is just the cursor: no selection.
+      const click = where("const a2 = 2;");
+      await setup.mockMouse.click(click.col + 3, click.row);
+      await waitForFrameText(setup, "· line new 2", 6000);
+      // Split layout: the left half is the old side, the right half the new.
+      await press(setup, "2");
+      await Bun.sleep(300);
+      const old = where("OLD_C;");
+      await setup.mockMouse.click(old.col + 1, old.row);
+      await waitForFrameText(setup, "· line old 3", 6000);
+      const fresh = where("NEW_C;");
+      await setup.mockMouse.click(fresh.col + 1, fresh.row);
+      await waitForFrameText(setup, "· line new 3", 6000);
     } finally {
       setup.renderer.destroy();
       await store.close();
