@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 import { access, copyFile, cp, mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
-import { fstatSync } from "node:fs";
+import { fstatSync, realpathSync } from "node:fs";
 import { cwd, exit, stdin } from "node:process";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { findBeadsWorkspace, inferPrefix, migrateBeadsJsonl, resolveBeadsJsonl, type MigrationSummary } from "@tasks/beads";
-import { AgentAccessSchema, AgentModeSchema, AgentSchema, RunSchema, RunStateSchema, agentId, agentName, agentSlug, dependencyTarget, isBlobAttachment, issueDescription, issueFromBdWire, issueId, issuePriority, issueTitle, issueToBdWire, runId, reviewDoors, reviewIds, reviewLink, handoffFor, sessionReviewIds, reviewTarget, readReportStat, readPrRecord, detectHarness, SprintSchema, type PrRecord, sprintSlug, sprintToBdWire, type Agent, type AgentAccess, type AgentMode, type Issue, type IssueAttachment, type IssueId, type IssuePathAttachment, type Metadata, type Run, type Sprint } from "@tasks/domain";
+import { AgentAccessSchema, AgentModeSchema, AgentSchema, RunSchema, RunStateSchema, agentId, agentName, agentSlug, dependencyTarget, isBlobAttachment, issueDescription, issueFromBdWire, issueId, issuePriority, issueTitle, issueToBdWire, runId, reviewDoors, reviewIds, reviewLink, handoffFor, sessionReviewIds, reviewTarget, crossProjectReviewLink, qualifiedTaskId, type Handoff, type ProjectTaskRef, readReportStat, readPrRecord, detectHarness, SprintSchema, type PrRecord, sprintSlug, sprintToBdWire, type Agent, type AgentAccess, type AgentMode, type Issue, type IssueAttachment, type IssueId, type IssuePathAttachment, type Metadata, type Run, type Sprint } from "@tasks/domain";
 import { applyRunSideEffects, canonicalTimestampCodec, err, isActiveRunState, nextRunId, ok, type IssueUnitOfWork, type Result } from "@tasks/application";
 import { DEFAULT_STORAGE, describeStorage, openEphemeralScratch, openStorage, readWorkspaceConfig, resolveStorageConfig, writeWorkspaceConfig, type StorageAdapter, type StorageConfig, type WorkspaceConfig } from "@tasks/workspace";
 import { booleanFlag, directory, parseArgs, stringFlag, ArgumentParseError, type ParsedArgs } from "./args.js";
@@ -19,7 +19,8 @@ import {
   HUMAN_HELP, INIT_HELP, LINT_SECTIONS, PRIME, QUICKSTART, SWITCH_BACKEND_HELP, VERSION, cyan, dim, duration, formatError, formatMarkdown, green, issueWire, output, rasterizeSvgImages, treeNodeWire,
 } from "./presentation.js";
 import { withEventLog, resolveChanges, changesWire, prCreate, prSync, prShow, prClose, prMerge, PR_MERGE_METHODS, attachEvidenceUow, attachPathUow, detachBlobUow, deriveChangeset, pruneIssueWorktree, evidenceReadUow, finishIssueUow, freezeChangesetUow, readChangesetBase, readChangesetSnapshot, reviewComments, reviewCommentListUow, reviewCommentSendUow, reviewCommentSetStatusUow, inboxEntries, markInboxArchived, markInboxRead, openSurfaceStore, probeWebServer, readActivity, readInboxMarkers, readRuntimeRegistry, resolveWebBase, resolveWebPort, unregisterRuntime, WEB_DEFAULT_PORT, type ActivityRow, type BlobContent, type BlobSource, type InboxEntry, type RuntimeRow, acquirePolling, clampTtl, LeaseBusyError, LeaseStateError, readLeases, releaseLeaseFile, renewLeaseFile, waitDeadline, getOrThrow, landOnClose, readLanding, refuseUnlandedClose, refuseSyncInProgress, syncIssueUow, syncReport, branchBehind, type SyncResult, type SyncReport, type LeaseRequest, type LeaseRow } from "@tasks/surface";
-import { QualifiedIdError, tryResolveQualified, listWorkspaces, pruneWorkspaces, recordWorkspace, resolveWebHost, rootFrom, webBindWarning, webProbeUrl } from "@tasks/surface";
+import { QualifiedIdError, tryResolveQualified, listWorkspaces, pruneWorkspaces, recordWorkspace, resolveWebHost, rootFrom, webBindWarning, webProbeUrl, workspaceKey } from "@tasks/surface";
+import { ALL_PROJECTS_COMMANDS, connectRootless, runAllProjects, sessionHandoffAcrossProjects, verifyProjectTasks } from "./all-projects.js";
 import { bridgeStdio, cleanStaleSocket, connectDaemon, connectOrSpawn, daemonSocketPath, probeDaemon, RpcCallError, socketAlive, type DaemonStatus } from "@tasks/daemon";
 import { isMergeStrategy, MERGE_STRATEGIES, type MergeStrategy } from "@tasks/git";
 import { buildTree, type TreeOptions } from "./tree.js";
@@ -230,6 +231,49 @@ async function applyQualifiedIds(args: ParsedArgs, command: string): Promise<{ r
     throw error;
   }
   return workspace === null ? null : { args: { ...args, positionals }, workspace };
+}
+
+/**
+ * `tk review` ids that name tasks in other projects. `none`: every id is plain
+ * (today's path). `single`: all ids land in one project, so the command runs
+ * against it with plain ids (today's output). `cross`: ids span projects; the
+ * ordered refs drive a project-key link (see runCrossReview).
+ */
+type ReviewPlan =
+  | { readonly kind: "none" }
+  | { readonly kind: "single"; readonly args: ParsedArgs; readonly workspace: string }
+  | { readonly kind: "cross"; readonly refs: readonly ProjectTaskRef[] };
+
+const sameDir = (a: string, b: string): boolean => { try { return realpathSync(a) === realpathSync(b); } catch { return a === b; } };
+
+async function planReview(args: ParsedArgs, start: string): Promise<ReviewPlan> {
+  const given = args.positionals.slice(1).map((text) => text.trim()).filter((text) => text !== "");
+  let resolved: ({ readonly workspace: { readonly key: string; readonly path: string }; readonly id: string } | null)[];
+  try { resolved = []; for (const text of given) resolved.push(await tryResolveQualified(text)); } catch (error) { if (error instanceof QualifiedIdError) fail(error.message); throw error; }
+  if (resolved.every((entry) => entry === null)) return { kind: "none" };
+  const current = await rootFrom(start);
+  const paths: (string | null)[] = resolved.map((entry) => (entry === null ? current : entry.workspace.path));
+  const distinct: string[] = [];
+  for (const path of paths) if (path !== null && !distinct.some((known) => sameDir(known, path))) distinct.push(path);
+  if (distinct.length === 1 && !paths.includes(null)) {
+    return { kind: "single", workspace: distinct[0]!, args: { ...args, positionals: [args.positionals[0]!, ...resolved.map((entry, index) => entry === null ? given[index]! : entry.id)] } };
+  }
+  if (current === null) fail("plain task ids need a tasks workspace; qualify every id as <key>:<id> or run inside a project");
+  const registered = await listWorkspaces();
+  const currentKey = registered.find((entry) => sameDir(entry.path, current!))?.key ?? workspaceKey(current!);
+  return { kind: "cross", refs: resolved.map((entry, index) => entry === null ? { key: currentKey, id: given[index]! } : { key: entry.workspace.key, id: entry.id }) };
+}
+
+/** `tk review` over ids from several projects: one project-key link (`/p/<key>/tasks/<id>?review=<key>:<id>,…`). No TUI door: the TUI shows one project. */
+async function runCrossReview(refs: readonly ProjectTaskRef[], args: ParsedArgs, start: string, json: boolean): Promise<void> {
+  const unique = refs.filter((ref, index) => refs.findIndex((other) => other.key === ref.key && other.id === ref.id) === index);
+  const client = await connectRootless(start).catch((error: unknown) => fail(`tk review: ${error instanceof Error ? error.message : String(error)}`));
+  try { await verifyProjectTasks(client, unique, fail); } finally { client.close(); }
+  const firstPath = (await listWorkspaces()).find((entry) => entry.key === unique[0]!.key)?.path ?? start;
+  const web = crossProjectReviewLink(unique, await webBase(firstPath))!;
+  const review = { ids: unique.map(qualifiedTaskId), source: "ids" as const, web, tui: null };
+  if (booleanFlag(args, "web")) openBrowser(web);
+  if (json) output(review, true); else console.log(booleanFlag(args, "web") ? `tk review → ${web}` : `tk review ${review.ids.join(" ")}\n${dim("review")} ${cyan(web)}\n${dim("(the legacy single-project page shows only one project's tasks; the bundle opens fully in the new app once Review moves there)")}`);
 }
 
 async function runWorktree(args: ParsedArgs, start: string, json: boolean): Promise<void> {
@@ -891,7 +935,7 @@ WORKING WITH ISSUES
   create <title> [opts]   Create issue (-t type, -p priority, --labels, --deps, --parent, --assignee)
   q <title>               Quick capture: create and print only the ID
   show <id>               Show issue details
-  list [--status <s>]     List issues (filters: --parent --assignee --type --priority --label; shorthands: --open --closed --all --ready-to-review --approved --rejected)
+  list [--status <s>]     List issues (filters: --parent --assignee --type --priority --label; shorthands: --open --closed --all --ready-to-review --approved --rejected; --all-projects/-A spans every registered project, rows as <key>:<id>)
   ready [--claim]         List ready (unblocked) issues
   blocked                 List blocked issues
   update <id> [flags]     Update fields (--title --status --branch ...)
@@ -920,7 +964,7 @@ WORKING WITH ISSUES
   duplicate <id> --of <c> Mark id as a duplicate of a canonical issue
   supersede <id> --with <n>  Mark id as superseded by a newer issue
   todo add|done|list      Manage TODOs (task-type issue shortcuts)
-  search <text>           Full-text search
+  search <text>           Full-text search (--all-projects/-A: across every project; also on ready, blocked)
   query <expr>            Structured query (status=open, title~bug)
   history <id>            Show audit history
 
@@ -983,7 +1027,7 @@ SETUP
   doctor                  Health check
   ping                    Liveness probe
   work <id>               Create or re-enter the task's worktree on branch tk/<id>
-  review [id…] [--web]    Review tasks: one id opens its diff review; several open the task view filtered to that ordered list
+  review [id…] [--web]    Review tasks: one id opens its diff review; several open the task view filtered to that ordered list; ids may be <key>:<id>, mixed across projects
                           No ids = every task in ready-to-review (provisional default); --web opens the same review in the browser; --json prints the ids and links without opening anything
   changes <id>            Stat card for the task's changes (commits · +− · files) + changes-view link
   pr create <id>          Push the task's branch and open (or adopt) its one PR via gh (--title, --body)
@@ -1593,8 +1637,15 @@ async function runHooks(args: ParsedArgs, start: string, json: boolean): Promise
 async function main(): Promise<void> { const rawTokens = process.argv.slice(2); // `-d` after the `web` token is daemon mode, not the global description alias (covers `tk web -d` and `tk -C ws web -d`)
   const webIdx = rawTokens.indexOf("web"); let args = parseArgs(webIdx === -1 ? rawTokens : rawTokens.map((token, index) => index > webIdx && token === "-d" && rawTokens[index - 1] !== "-d" && rawTokens[index - 1] !== "--description" ? "--daemon" : token)); const command = args.positionals[0] ?? "help"; const json = booleanFlag(args, "json"); const markdown = !json && (booleanFlag(args, "markdown") || booleanFlag(args, "md")); let start = directory(args, cwd());
   // Qualified ids (tasks-c2g8): `<key>:<id>` positionals run the command against that workspace, whatever the cwd.
-  const qualifiedRun = await applyQualifiedIds(args, command);
-  if (qualifiedRun !== null) { args = qualifiedRun.args; start = qualifiedRun.workspace; }
+  // `tk review` is the one command whose ids may span projects, so it plans its own.
+  let crossReview: readonly ProjectTaskRef[] | null = null;
+  if (command === "review") {
+    const plan = await planReview(args, start);
+    if (plan.kind === "single") { args = plan.args; start = plan.workspace; } else if (plan.kind === "cross") crossReview = plan.refs;
+  } else {
+    const qualifiedRun = await applyQualifiedIds(args, command);
+    if (qualifiedRun !== null) { args = qualifiedRun.args; start = qualifiedRun.workspace; }
+  }
   let root = await rootFrom(start); if (root !== null) await recordWorkspace(root);
   if (command === "init" && (booleanFlag(args, "help") || booleanFlag(args, "h"))) { process.stdout.write(INIT_HELP); return; }
   if (command === "help" && args.positionals[1] === "init") { process.stdout.write(INIT_HELP); return; }
@@ -1638,6 +1689,8 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
   // Hook commands work without a .tasks workspace (install/run must work in
   // any git repo, like bd hooks). Dispatch before workspace resolution.
   if (command === "workspaces") { await runWorkspaces(args, json); return; }
+  if (crossReview !== null) { await runCrossReview(crossReview, args, start, json); return; }
+  if (booleanFlag(args, "all-projects") && ALL_PROJECTS_COMMANDS.has(command)) { await runAllProjects({ args, command, start, json, markdown, status: statusFilter(args), fail }); return; }
   if (command === "hooks") { await runHooks(args, start, json); return; }
   if (command === "setup") { await runAgentHooksSetup(args, start, json); return; }
   if (command === "skill") { const result = await runSkill(args, import.meta.dir, root ?? start); if (json) output(result.status ?? { path: result.path, skill: result.skill, target: result.target, scope: result.scope, action: result.action, version: result.version, previous_version: result.previous_version }, true); else if (markdown) process.stdout.write(formatMarkdown(result, false)); else console.log(result.text); return; }
@@ -1811,7 +1864,10 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
       wire["pr"] = readPrRecord(issue.metadata);
       // R75–R77: the handoff line — every task this session has in ready-to-review, in finish order, as one link to the web review.
       const stamped = issue.metadata["agent_session"];
-      const handoff = typeof stamped === "string" ? handoffFor(sessionReviewIds(await service.all(), stamped), await webBase(root!), root!) : null;
+      const finishBase = await webBase(root!); const finishAll = await service.all();
+      const plainHandoff = (): Handoff | null => (typeof stamped === "string" ? handoffFor(sessionReviewIds(finishAll, stamped), finishBase, root!) : null);
+      // Tasks this session has in other projects make the line qualified (`<key>:<id>`); one project stays plain.
+      const handoff = typeof stamped === "string" ? await sessionHandoffAcrossProjects({ session: stamped, currentKey: (await listWorkspaces()).find((entry) => sameDir(entry.path, root!))?.key ?? workspaceKey(root!), local: finishAll, plain: plainHandoff, webBase: finishBase }) : null;
       if (handoff !== null) wire["handoff"] = handoff;
       // Behind its base: tell the agent now (the reviewer's land would otherwise hit the conflict later).
       const behind = await branchBehind({ root: root!, tasksDir }, issue); const behindNote = behind !== null && behind.behind > 0 ? behind : null;

@@ -999,3 +999,32 @@ function writeAllStdout(text: string): void {
 function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
+
+/* ---------------- All-projects listings (tk list|ready|search|blocked -A) ---------------- */
+
+/** One row of an all-projects listing: the issue plus the qualified id that names it across projects. */
+export type ProjectRow = Issue & { readonly qualifiedId: string };
+
+const projectCount = (rows: readonly ProjectRow[]): number => new Set(rows.map((row) => row.qualifiedId.slice(0, row.qualifiedId.indexOf(":")))).size;
+
+/** Rows like `tk list`, each showing its qualified id (`<key>:<id>`) so it pastes into any id-taking command. */
+export function formatAllProjects(kind: "list" | "ready" | "search" | "blocked", rows: readonly ProjectRow[], text?: string): string {
+  if (rows.length === 0) {
+    if (kind === "ready") return `${yellow("No ready issues")} in any project`;
+    if (kind === "search") return `No issues found matching '${text ?? ""}' in any project`;
+    if (kind === "blocked") return green("No blocked issues in any project");
+    return "No issues in any project";
+  }
+  const lines = rows.map((issue) => {
+    const type = issue.type === "task" ? "" : ` ${typeBadge(issue.type)}`;
+    const labels = issue.labels.length === 0 ? "" : dim(`  ${issue.labels.map((label) => `#${label}`).join(" ")}`);
+    return `${statusColored(kind === "blocked" ? "blocked" : issue.status)} ${cyan(issue.qualifiedId)} ${priorityBadge(issue.priority)}${type} ${issue.title}${labels}`;
+  });
+  const projects = projectCount(rows);
+  const where = `across ${projects} project${projects === 1 ? "" : "s"}`;
+  const summary = kind === "ready" ? green(`Ready: ${rows.length} issues with no active blockers ${where}`)
+    : kind === "search" ? bold(`${rows.length} issues matching '${text ?? ""}' ${where}`)
+    : kind === "blocked" ? bold(red(`Blocked: ${rows.length} issues ${where}`))
+    : `Total: ${rows.length} issues ${where}`;
+  return [...lines, "", RULE, summary, "", LEGEND].join("\n");
+}

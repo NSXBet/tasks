@@ -125,7 +125,8 @@ tk daemon [start|status|stop|restart]  # Manage the tkd daemon (one per user; tk
 tk mcp [--root <path>]        # MCP stdio server for Claude Code / Cursor / Codex (bridges to the daemon); e.g. claude mcp add tasks -- tk mcp
 tk tree [--all] [--depth N]  # Tree view: epics, subtasks, dependency fan-out
 tk search <text>              # Full-text search
-tk review [id…] [--web]       # Review tasks in the TUI: one id = its diff; several = that ordered list; none = all ready-to-review; --web = browser
+tk list|ready|search|blocked --all-projects  # `-A`: the same listing across every registered project, rows named <key>:<id> (see All-projects listings)
+tk review [id…] [--web]       # Review tasks in the TUI: one id = its diff; several = that ordered list (ids may be <key>:<id>, mixed across projects); none = all ready-to-review; --web = browser
 tk changes <id>               # Stat card: N commits · +A −D · F files + changes-view links (never a diff)
 tk pr create|sync|close|merge <id>  # The task's one PR via gh (see Pull requests); tk pr <id> reads the record
 tk comments <id>              # Review comments: location, status, author, body (send|resolve|dismiss|reopen)
@@ -281,6 +282,10 @@ done, tasks to review → [tk review tk-abc tk-def](http://localhost:21579/tasks
   (`/tasks/<id>`), several → the first task's view with the list as its review filter
   (`/tasks/<first>?review=a,b,c`). It carries `ws=` like every web link. Opening it lands on the old page under `/legacy/` (the same task view as before) until Review moves into the new app. `tk web` is assumed
   running — the link is always printed, there is no plain-command fallback.
+- **Across projects.** When the session's tasks span more than one project (found through the running
+  daemon, which reads every registered workspace; without a daemon only the current project is
+  seen), the line is qualified: `done, tasks to review → [tk review tk-a:t-1 tk-b:t-2](http://localhost:21579/p/tk-a/tasks/t-1?review=tk-a:t-1,tk-b:t-2)`
+  (`<key>:<id>` per task, link in the project-key form of `tk review` below). One project keeps the plain form above.
 - **The link text is the command** (`tk review <id> [<id>…]`), so the line still works copied as
   plain text.
 - **Rendering.** The default — a pipe, an agent's shell, an unknown terminal — is the markdown line
@@ -493,6 +498,28 @@ once to catch up; the sidebar dot turns red while the stream is down. Review mom
 `<id> · review comment at <location>` for a new review comment, and `<id> · N review comments sent` for a sent
 batch. Repointing the page at another workspace switches the stream to that workspace's log.
 
+### All-projects listings
+
+`tk list`, `tk ready`, `tk search` and `tk blocked` take `--all-projects` (`-A`; `--all` already means all statuses on
+`tk list`). The CLI asks the daemon (starting it if needed) to run the read verb on every registered workspace
+(rpc.md, "Cross-workspace fan-out") and flattens the answer with `mergeFanoutLists` (most recently updated first); the
+CLI holds no merging logic. It works from any directory. The existing filters still apply (`--status` and shorthands,
+`--parent --assignee --type --priority --label --sprint --archived --limit`; `ready` applies them to the merged rows).
+Without the flag nothing changes.
+
+```
+$ tk list -A --open
+○ tasks-1a2b3c:tasks-met2 ● P2 1.7 CLI: listing across all projects
+○ other-9f8e7d:ot-12 ● P2 fix the thing
+Total: 2 issues across 2 projects
+```
+
+Every row is named by its qualified id, so it pastes into any id-taking command (`tk show other-9f8e7d:ot-12`).
+`--json` prints `{ "items": [...], "skipped": [...] }`: each item is the usual issue JSON plus `project: { key, path }`
+and `qualifiedId`; `skipped` lists projects the daemon could not read (`{ key, path, error }`). `--markdown` prints the
+same value with each id shown qualified. A skipped project also prints one dim warning line on stderr; it never fails
+the listing.
+
 `tk review` takes zero, one or many task ids:
 
 ```bash
@@ -508,6 +535,21 @@ Duplicate ids are dropped (the first occurrence keeps its place), and an id that
 with every unknown id listed (`unknown task ids: tk-nope, tk-zzz`). With no ids the bundle is every task in
 `ready-to-review`; when there is none, tk prints `No tasks in ready-to-review — nothing to review.` and opens
 nothing. That no-ids meaning is a provisional default and may change.
+
+**Across projects.** Ids may be qualified (`<key>:<id>`, keys from `tk workspaces`) and mixed freely with plain ids
+(plain = the current project); the order is kept. When they all belong to one project the command behaves exactly as
+above (plain ids, today's links). When they span projects, tk checks every task through the daemon and prints one link
+in the project-key form the new web app understands, without `ws=`:
+
+```bash
+tk review tasks-1a2b3c:tk-abc other-9f8e7d:ot-12 --web
+# http://localhost:21579/p/tasks-1a2b3c/tasks/tk-abc?review=tasks-1a2b3c:tk-abc,other-9f8e7d:ot-12
+```
+
+There is no TUI door for a cross-project list (the TUI shows one project), so tk prints the link, or opens it with
+`--web`; `--json` carries `{ ids (qualified), source, web, tui: null }`. **Known limit:** the old web page
+(`/legacy/…`) shows one project at a time and drops the other projects' entries, so a cross-project bundle only
+opens fully once Review moves to the new app (tasks-icrt).
 
 The list travels to both surfaces as one parameter, `review=<id>,<id>,…` (ids in order, comma-separated):
 

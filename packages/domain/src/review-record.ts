@@ -145,6 +145,30 @@ export const reviewLink = (ids: readonly string[], webBase: string = DEFAULT_WEB
   return webLink(webBase, list.length === 1 ? path : `${path}?${REVIEW_PARAM}=${formatReviewParam(list)}`, workspace);
 };
 
+/** A task named by its project: registry `key` plus the project-local `id`. */
+export interface ProjectTaskRef { readonly key: string; readonly id: string }
+
+/** `<key>:<id>` — the qualified id (mirrors `formatQualifiedId` in `@tasks/surface`, which domain cannot import). */
+export const qualifiedTaskId = (ref: ProjectTaskRef): string => `${ref.key}:${ref.id}`;
+
+/**
+ * Web URL of a review that may span projects: the new app's task route of the
+ * first task, `/p/<key>/tasks/<id>`, with the whole ordered list as
+ * `review=<key>:<id>,…` (colons stay literal; key and id are encoded one by
+ * one). Carries no `ws` — the key names the workspace. Null for an empty list.
+ * Known limit: the old single-project page drops other projects' entries; a
+ * cross-project bundle works fully once Review lives in the new app.
+ */
+export const crossProjectReviewLink = (refs: readonly ProjectTaskRef[], webBase: string = DEFAULT_WEB_BASE): string | null => {
+  const seen = new Set<string>();
+  const list = refs.filter((ref) => { const q = qualifiedTaskId(ref); if (seen.has(q)) return false; seen.add(q); return true; });
+  const first = list[0];
+  if (first === undefined) return null;
+  const param = list.map((ref) => `${encodeURIComponent(ref.key)}:${encodeURIComponent(ref.id)}`).join(',');
+  const path = `/p/${encodeURIComponent(first.key)}/tasks/${encodeURIComponent(first.id)}`;
+  return `${webBase.replace(/\/+$/, '')}${path}${list.length === 1 ? '' : `?${REVIEW_PARAM}=${param}`}`;
+};
+
 /**
  * TUI deep link for a review of `ids`: one id is the diff review as before
  * (`tk://diff/<id>`); several open the task view on the first id with the list
@@ -185,6 +209,18 @@ export const sessionReviewIds = (issues: readonly Issue[], session: string): rea
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .map((entry) => entry.id);
 
+/** {@link sessionReviewIds} across projects: refs in finish order (`finished_at`, then key, then id). */
+export const sessionReviewRefs = (
+  groups: readonly { readonly key: string; readonly issues: readonly Pick<Issue, 'id' | 'status' | 'metadata'>[] }[],
+  session: string,
+): readonly ProjectTaskRef[] =>
+  groups
+    .flatMap((group) => group.issues
+      .filter((issue) => issue.status === 'ready-to-review' && issue.metadata['agent_session'] === session)
+      .map((issue) => ({ key: group.key, id: issue.id as string, at: str(issue.metadata['finished_at']) ?? '' })))
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map(({ key, id }) => ({ key, id }));
+
 /** The handoff for an ordered id list; null when the list is empty (nothing to review). */
 export const handoffFor = (ids: readonly string[], webBase: string = DEFAULT_WEB_BASE, workspace?: string): Handoff | null => {
   const list = reviewIds(ids);
@@ -194,6 +230,16 @@ export const handoffFor = (ids: readonly string[], webBase: string = DEFAULT_WEB
   // Parentheses would end a markdown link target early; webLink percent-encodes the query, the path is ours.
   const target = web.replace(/\(/g, '%28').replace(/\)/g, '%29');
   return { ids: list, command, web, markdown: `${HANDOFF_LEAD}[${command}](${target})` };
+};
+
+/** Handoff for a list spanning projects: qualified ids in the command, the `/p/<key>/…` link as target. Null when empty. */
+export const crossProjectHandoff = (refs: readonly ProjectTaskRef[], webBase: string = DEFAULT_WEB_BASE): Handoff | null => {
+  const web = crossProjectReviewLink(refs, webBase);
+  if (web === null) return null;
+  const ids = reviewIds(refs.map(qualifiedTaskId));
+  const command = `tk review ${ids.join(' ')}`;
+  const target = web.replace(/\(/g, '%28').replace(/\)/g, '%29');
+  return { ids, command, web, markdown: `${HANDOFF_LEAD}[${command}](${target})` };
 };
 
 /**
