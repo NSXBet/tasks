@@ -28,7 +28,7 @@ test("open a task in a bundle, comment on its evidence, approve and land on the 
   await expect(box).toBeFocused();
   await box.fill("the heading is too small");
   await box.press("Enter");
-  await expect(page.getByTestId("toast")).toContainText("commented at evidence:ev-");
+  await expect(page.getByTestId("toast").filter({ hasText: /^commented at evidence:ev-/ })).toBeVisible();
   await expect(page.getByTestId("ev-threads").getByTestId("thread-row")).toHaveCount(1);
   await page.getByRole("tab", { name: /^COMMENTS/ }).click();
   await expect(page).toHaveURL(/tab=comments/);
