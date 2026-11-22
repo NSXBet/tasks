@@ -9,8 +9,8 @@ import { isBlobAttachment, reviewRows, stepTask as domainStepTask, workingTasks 
 export type { TasksFilter };
 
 /** The main column's tabs (R83), in `tab` order; the view opens on the first. */
-export type MainTab = "evidence" | "diff" | "comments";
-export const MAIN_TABS: readonly MainTab[] = ["evidence", "diff", "comments"];
+export type MainTab = "evidence" | "diff" | "comments" | "messages";
+export const MAIN_TABS: readonly MainTab[] = ["evidence", "diff", "comments", "messages"];
 
 /** Working tasks in board order plus the shown task; the one implementation lives in `@tasks/domain`. */
 export const workingTasks = (issues: readonly Issue[], shownId: string | null): readonly Issue[] => domainWorkingTasks(issues, shownId);

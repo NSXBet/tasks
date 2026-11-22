@@ -419,7 +419,7 @@ event log with `tk watch` (below).
 center column leads with the work: the title and status, the `worktree <path>` and `<branch> → <base>` chips
 (the worktree chip and the WORKSPC `worktree` row show the short label, e.g. `.worktrees/<repo>-<id>`, with the
 full absolute path on hover),
-`◧ open diff`, the description, then the main column's own tabs `EVIDENCE · N | DIFF · N files | COMMENTS · N`
+`◧ open diff`, the description, then the main column's own tabs `EVIDENCE · N | DIFF · N files | COMMENTS · N | MESSAGES · N`
 (opening on Evidence), the verdict buttons, and the review doors. The right rail is tabbed `SESSIONS · CHANGES · WORKSPC ·
 MINIMAP` (CHANGES by default) and refreshes live from the worktree. WORKSPC adds a `pr` row when the task has a PR
 (`PR #<n> · <state>`, a link opening in a new tab) and two buttons: `commit` and `open pr`. `commit`
@@ -822,7 +822,7 @@ clickable) and `esc` returns to the list:
 | Board | `2` | kanban columns (Open / In Progress / Review / Closed, Parked when non-empty), `h/l/j/k` movement, in-place status moves (`s/r/o/d`) |
 | Graph | `3` | dependency tree centered on selection, `▲ BLOCKED BY` / `▼ BLOCKS` sections, `(cycle)` markers |
 | Insights | `4` | ready picks, blocked panel with unblock-gain, critical chain, cycles / DAG health |
-| Inbox | `5` / `I` | open work across every registered project (`tk://inbox`): rows of project · id · status · title · age, newest updated first; `j/k` move, `↵` opens the task (a task of another project cannot open in this TUI: a toast gives the `tk-tui <path>` command), `p` project picker (all + each registered project), `a` all projects; starts on the project the TUI was started in (outside any workspace: all); live from the daemon's cross-project stream; unreadable projects show as one dim `skipped` line — design in Architecture, "TUI Inbox Path" |
+| Inbox | `5` / `I` | what agents wrote and what waits for review, across every registered project (`tk://inbox`), grouped like the web Inbox: *Stopped on you*, *Holding up work*, *Waiting on you*, *New since you looked*, *Ready to review*, *Sent*, *Quiet* (collapsed, `Q` shows it); rows: unread `●` · project · id · title · who asked · age · `N?` open questions · Stopped / Holds up. `j/k` move, `↵` opens the thread of a message row (the agent's message, each question as a card, earlier replies) or the task view of a Ready to review row (another project's task: a toast gives the `tk-tui <path>` command), `p` project picker, `a` all projects, `u` mark unread, `Q` Quiet; starts on the project the TUI was started in; live from the daemon's cross-project stream. **In a thread** (also the task view's Messages tab): `j/k` choice, `J/K` card, `space` pick (radio on a single question, checkbox on a multi one), `o` Other (free text; a text question's answer), `s` skip, `r` accept recommended, `n` the card's note, `m` the reply note, `S` or Ctrl+`↵` sends one reply with every answer plus the note (the card notes fold in as `Q2 note: …`), `esc` back; read marks in `<state dir>/tui-inbox-seen.json` — design in Architecture, "TUI Inbox Path" |
 | Task | `t` | the task view (`tk://task`): a `TASKS` column of working tasks on the left (the review filter of `tk review <id> <id> …` lives there), the work in the center under the tabs Evidence · Diff · Comments, a tabbed rail on the right — see below |
 | Artifact | `o` | one artifact of the task opened as a file (`tk://artifact`): code or evidence, with line and whole-file comments; a markdown file opens in the annotator — see below |
 | Annotator | `a` (task view) | the task's description or a markdown file of its worktree with real selection and notes (`tk://annotate/<id>[?file=<path>]`, `tk-tui annotate <file\|task>`) — see **Annotator** below |
@@ -834,7 +834,7 @@ Task view keys at a glance:
 
 | key | action |
 |---|---|
-| `tab` | next main-column tab: Evidence → Diff → Comments (a click on a tab selects it) |
+| `tab` | next main-column tab: Evidence → Diff → Comments → Messages (a click on a tab selects it) |
 | `shift+tab` | next rail tab (SESSIONS · CHANGES · WORKSPC · MINIMAP) |
 | `h` / `l` | previous / next evidence image (Evidence tab, wrapping) |
 | `c` | Evidence tab: comment on the image shown (`evidence:<id>`); Comments tab, or a task with no evidence: comment on the task |
@@ -849,7 +849,7 @@ Task view keys at a glance:
 
 On the **Diff tab** the diff's own keys win over the task view's: `]` / `[` step hunks (not tasks), `.` / `,` files, `1` / `2` unified / split (not the List / Board views), `l` line numbers, `j` / `k` hunks (the rail rows move with `↑` / `↓` there), `c` a note on the hunk, `v` / `y` select and copy hunks, `o` the file as an artifact, `s` / `a` / `t` / `z` / `/` as in the full diff view. `tab`, `shift+tab`, `A`, `X`, `F` and `V` keep their task-view meaning on every tab.
 
-**Main-column tabs.** `EVIDENCE │ DIFF │ COMMENTS`, each with its count; every task opens on Evidence and `tab` cycles them.
+**Main-column tabs.** `EVIDENCE │ DIFF │ COMMENTS │ MESSAGES`, each with its count; every task opens on Evidence and `tab` cycles them. **Messages** is the task's conversation with the agent: its messages, each question as a card, the earlier replies and one Send (keys under the Inbox row below).
 
 - **Evidence** shows one large image — the task's evidence blob under the cursor, fitted to the rows the terminal has left — followed by its caption row `▣ evidence:<id> · <name> · 💬 N`, a line with its kind (`mock` / `before` / `after`, when `tk attach --kind` set one) and mime type, and a strip of all the task's evidence `h ‹ before a.png │ after b.png › l  1 / 2` with the current entry highlighted (`…` marks entries that do not fit). `h` / `l` move through them. `c` comments on the image shown; the comment is stored at `evidence:<id>` and its first line appears under the strip. A task with no evidence shows `⚠ no evidence on this task` and the `tk attach` command in place of the image. Images paint as in the artifact view: kitty graphics when the terminal advertises them, half blocks on any other TTY, the caption row alone off a TTY; SVG is rasterized first, and with no rasterizer the row reads `<name> (image/svg+xml; no SVG rasterizer — …)`. Under the strip, `ARTIFACTS — evidence on the task` keeps the typed counts (`N src · N edit · N new · N other`) and the `IN CHANGES` / `UNREFERENCED` groups (each row ends in `● N` open comments or `—`; `J`/`K` select a row, `o` opens it in the artifact view).
 - **Diff** is the full diff in place: the same workbench and keys as the full diff view (`v`), drawn in the main column. Its header shows `<branch> ← <base> · +a −d`; the file list and the notes rail appear only when the column leaves the diff body at least 60 cells, otherwise a `file i/n · <path>` line names the selected file (`\` hides the VIEWS nav for more room). The diff modal (`V`, or `↵` in the rail) still opens over it, and its `f` still expands to the full diff view.

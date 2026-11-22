@@ -135,7 +135,7 @@ packages/<name>/
 **Core Logic:**
 - `packages/surface/src/store.ts`: storage open + `transact()` error classification.
 - `packages/surface/src/operations/*.ts`: every business operation (one file per area).
-- `packages/tui/src/inbox.ts`: the Inbox view's daemon-backed data source (list, registry, cross-project stream); `packages/tui/src/app/inbox.tsx`: the view (`5`).
+- `packages/tui/src/inbox.ts`: the Inbox view's daemon-backed data source (message and review fan-outs, registry, cross-project stream, per-project `message.list` / `message.answer`); `packages/tui/src/messages.ts`: the message model (body split, card drafts, the one answer payload, read-marker file); `packages/tui/src/app/inbox.tsx`: the view (`5`); `packages/tui/src/app/thread.tsx`: the thread with its question cards (Inbox and the task view's Messages tab); `packages/tui/src/app/markdown-doc.tsx`: markdown through the annotator's renderer.
 - `packages/tui/src/store.ts`: board derivation + dependency graph algorithms (pure functions).
 - `packages/tui/src/annotate/`: the annotator's engine — `blocks.ts` (top-level markdown blocks), `render.ts` (per-block render with source offsets, cached), `layout.ts` (row map, motions, search), `selection.ts`, `notes.ts` (threads placed by their anchors; `AnnotateDocument`, the surface shape), `snapshot.ts` (headless frame), `launch.ts` (`tk-tui annotate`, `--last`), `transcript.ts` (agent transcript readers: last reply, recent sessions); `packages/tui/src/app/annotate.tsx`: the view. Anchors and the numbered feedback renderer live in `packages/review/src/core/annotate/` (`@tasks/review/annotate`). `packages/tui/src/review/lines.ts`: the diff review's line cursor, selection and diff notes (`diffLines`, `placeDiffNote`, `lineNote`).
 

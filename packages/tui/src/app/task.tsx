@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { hostname } from "node:os";
 import { isAbsolute, relative } from "node:path";
 import { useKeyboard, useTerminalDimensions } from "@opentui/react";
@@ -10,6 +10,7 @@ import type { RouteEntry } from "./routes.js";
 import { TASKS_MIN_WIDTH, TASKS_WIDTH, TaskList } from "./tasklist.js";
 import { DIFF_TAB_KEYS, DiffTab, liveCount, locationThreads, reviewEvidence, wrapKeyLine } from "./diff.js";
 import { EvidenceImage } from "./evidence-image.js";
+import { ThreadPane, type ThreadApi } from "./thread.js";
 import { MAIN_TABS, bundleTasks, filteredTasks, nextToReview, reviewTally, stepTask, tallyLine, type MainTab } from "./review-filter.js";
 import { commentStatusBadge } from "@tasks/review/lifecycle";
 import { colors, priorityLabel, statusColor } from "../theme.js";
@@ -57,7 +58,7 @@ export const RAIL_TABS: readonly { readonly tab: RailTab; readonly label: string
 export const RAIL_TAB_ROW = RAIL_TABS.map((entry) => entry.label).join(" │ ");
 
 /** The main column's tab labels, in `tab` order (R83). */
-export const MAIN_TAB_LABELS: Readonly<Record<MainTab, string>> = { evidence: "EVIDENCE", diff: "DIFF", comments: "COMMENTS" };
+export const MAIN_TAB_LABELS: Readonly<Record<MainTab, string>> = { evidence: "EVIDENCE", diff: "DIFF", comments: "COMMENTS", messages: "MESSAGES" };
 
 /** R87: shown in place of the image when the task has no evidence. */
 export const NO_EVIDENCE_LINE = "⚠ no evidence on this task";
@@ -195,6 +196,34 @@ export const TaskView = () => {
     return () => { alive = false; };
   }, [issue?.id, fetchedAt, state.store.surface]);
 
+  // MESSAGES: the task's agent messages (tab label counts), re-read with the board.
+  const [messageCounts, setMessageCounts] = useState<{ readonly total: number; readonly open: number } | null>(null);
+  useEffect(() => {
+    if (issue === undefined) return;
+    let alive = true;
+    void state.store.surface.messageList(issue.id).then(
+      (result) => { if (alive) setMessageCounts(result.ok ? result.value.counts : null); },
+      () => { if (alive) setMessageCounts(null); },
+    );
+    return () => { alive = false; };
+  }, [issue?.id, fetchedAt, state.store.surface]);
+  const messageApi: ThreadApi | null = useMemo(() => {
+    if (issue === undefined) return null;
+    const { surface } = state.store;
+    const id = issue.id;
+    return {
+      load: async () => {
+        const result = await surface.messageList(id);
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value.messages;
+      },
+      answer: async (params) => {
+        const result = await surface.messageAnswer(params.id, params.thread, { answers: params.answers, note: params.note });
+        if (!result.ok) throw new Error(result.error.message);
+      },
+    };
+  }, [issue?.id, state.store]);
+
   const stats = source?.stats ?? [];
   const threads = review?.threads ?? [];
   const changes: readonly ChangesRow[] = changesTree(stats, threads);
@@ -229,6 +258,8 @@ export const TaskView = () => {
     if (state.diffOpen || state.composer.mode !== "closed" || state.modalId !== null || state.paletteOpen || state.helpOpen) return;
     // The Diff tab's inline hunk edit buffer owns every key.
     if ((state.review?.edit ?? null) !== null) return;
+    // The Messages tab's thread owns its keys (cards, Other / note / reply lines); only tab leaves it.
+    if (mainTabRef.current === "messages" && (key.name !== "tab" || state.inputCaptured)) return;
     if (key.name === "tab") {
       if (!key.shift) {
         // R88: tab cycles the main column's tabs — Evidence → Diff → Comments.
@@ -376,6 +407,7 @@ export const TaskView = () => {
     evidence: `${evidence.length}`,
     diff: source === null ? "…" : `${stats.length} file${stats.length === 1 ? "" : "s"}`,
     comments: `${commentTotal}`,
+    messages: messageCounts === null ? "…" : messageCounts.open > 0 ? `${messageCounts.open} open` : `${messageCounts.total}`,
   };
   const tally = bundle === null ? null : reviewTally(state.board.issues, bundle);
   const bundleAt = bundle === null ? -1 : bundleTasks(state.board.issues, bundle).findIndex((candidate) => candidate.id === issue.id);
@@ -384,7 +416,9 @@ export const TaskView = () => {
     ? [`tab main tabs  h/l image  [ ] task  c comment on the image  J/K artifacts  o open${railHint}  q quit`]
     : mainTab === "diff"
       ? [DIFF_TAB_KEYS, `tab main tabs${railHint}  V diff modal  q quit`]
-      : [`tab main tabs  [ ] task  c comment${railHint}  q quit`];
+      : mainTab === "messages"
+        ? [`tab main tabs  j/k choice  J/K card  space pick  o other  s skip  r recommended  n note  m reply  S send${railHint}  q quit`]
+        : [`tab main tabs  [ ] task  c comment${railHint}  q quit`];
   const hintRows = keyHints.flatMap((line) => wrapKeyLine(line, centerWidth));
   // The large image's cell box (R84): the rows the terminal has left once the header, the tab row, the rows under
   // the image (caption, strip, its comments, the ARTIFACTS list) and the footer are drawn — never under 6.
@@ -397,7 +431,7 @@ export const TaskView = () => {
     <box style={{ flexDirection: "column", flexShrink: 0, marginTop: 1 }}>
       <box style={{ flexDirection: "row", height: 1 }}>
         {MAIN_TABS.map((entry, index) => (
-          <box key={entry} onMouseDown={() => actions.setTaskTab(entry)}>
+          <box key={entry} style={{ flexShrink: 0 }} onMouseDown={() => actions.setTaskTab(entry)}>
             <text fg={entry === mainTab ? colors.accent : colors.dim} content={`${index === 0 ? "" : " │ "}${MAIN_TAB_LABELS[entry]} · ${tabCount[entry]}`} />
           </box>
         ))}
@@ -691,6 +725,18 @@ export const TaskView = () => {
         {mainTab === "diff" ? (
           <box key="diff" style={{ flexGrow: 1, flexDirection: "column" }}>
             <DiffTab width={centerWidth} keys={!state.diffOpen && state.modalId === null && !state.paletteOpen && !state.helpOpen} />
+          </box>
+        ) : mainTab === "messages" && messageApi !== null ? (
+          <box key="messages" style={{ flexGrow: 1, flexDirection: "column" }}>
+            <ThreadPane
+              key={issue.id}
+              task={issue.id}
+              draftKey={`${state.store.surface.store.root}:${issue.id}`}
+              api={messageApi}
+              reloadKey={fetchedAt}
+              width={centerWidth}
+              height={Math.max(8, termHeight - headerRows - (3 + hintRows.length) - 4)}
+            />
           </box>
         ) : (
           <scrollbox key={mainTab} style={{ flexGrow: 1 }} stickyScroll={false}>

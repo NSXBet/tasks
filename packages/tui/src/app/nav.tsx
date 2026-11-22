@@ -1,4 +1,5 @@
 import { useApp } from "./context.js";
+import { waitingCount } from "./inbox.js";
 import { colors } from "../theme.js";
 import type { ViewKind } from "./context.js";
 
@@ -36,7 +37,7 @@ export const NavRail = () => {
     board: String(boardCount),
     graph: String(depCount),
     insights: "",
-    inbox: state.inbox.loaded ? String(state.inbox.rows.length) : "",
+    inbox: state.inbox.loaded ? String(waitingCount(state.inbox.rows)) : "",
   };
   const count = (view: ViewKind): string => counts[view] ?? "";
 

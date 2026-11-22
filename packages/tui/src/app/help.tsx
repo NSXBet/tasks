@@ -19,7 +19,7 @@ const sections: readonly { readonly title: string; readonly lines: readonly stri
   { title: "list", lines: ["j/k move · enter detail · tab filters", "t open the highlighted task's task view · v its diff (click the doors line too) · s on a ready-to-review task only toasts (no start-work)"] },
   { title: "task view (t on a task · tk://task)", lines: [
     "◧ v open diff · V diff modal · c comment · a annotate the description · q quit — no start-work key",
-    "main tabs EVIDENCE │ DIFF │ COMMENTS (opens on Evidence): tab cycles them · click a tab",
+    "main tabs EVIDENCE │ DIFF │ COMMENTS │ MESSAGES (opens on Evidence): tab cycles them · click a tab",
     "EVIDENCE: one large image · h / l previous / next image · c comment on the image (evidence:<id>) · ⚠ when the task has none",
     "DIFF: the full diff in place — the diff's own keys win here (] [ hunk · . , file · 1 2 layout · l line numbers · c note · …)",
     "COMMENTS: every comment of the task with where it was made (file · line · evidence · task) · c comment",
@@ -54,9 +54,11 @@ const sections: readonly { readonly title: string; readonly lines: readonly stri
   { title: "graph", lines: ["j/k walk nodes · enter center (enter again → detail)"] },
   { title: "insights", lines: ["tab next panel · j/k row · enter detail"] },
   { title: "inbox (5 · I · tk://inbox)", lines: [
-    "open work across every registered project, newest updated first: project · id · status · title · age",
-    "j/k move · enter open the task (a task of another project cannot open here: the toast gives the tk-tui command)",
-    "p project picker (all + each registered project; j/k, enter) · a all projects · esc back to the list",
+    "what agents wrote and what waits for review, across every registered project, grouped as the web Inbox: Stopped on you · Holding up work · Waiting on you · New · Ready to review · Sent · Quiet",
+    "j/k move · enter opens a message row's thread (a Ready to review row opens the task view; another project's task: the toast gives the tk-tui command)",
+    "p project picker (all + each registered project; j/k, enter) · a all projects · Q show/hide Quiet · u mark unread · esc back",
+    "thread (also the task view's MESSAGES tab): j/k choice · J/K card · space pick · enter on Other types · o other · s skip · r accept recommended",
+    "n the card's note · m the reply note · S or ctrl+enter send one reply (answers + note) · typing lines: enter keep, esc drop · esc back",
     "starts on the project the TUI was started in (a all), or on all outside a workspace · live from the cross-project stream",
   ] },
   { title: "review (tk review <id> · v on a task)", lines: [
