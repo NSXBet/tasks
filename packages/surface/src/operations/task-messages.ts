@@ -5,6 +5,7 @@ import type { SurfaceStore } from '../store.js';
 import { getOrThrow } from '../store.js';
 import { MessageError } from '../errors.js';
 import { REVIEW_REGISTRY_KEY } from './review-comments.js';
+import { recommendedLabels } from '../answer-draft.js';
 import { attachEvidenceUow, type BlobContext } from './attachments.js';
 
 /**
@@ -214,16 +215,8 @@ const blockQuestion = (directiveKind: string, lines: readonly string[], key: str
   };
 };
 
-/** The labels a `Recommended:` line names on this question (`A, B and C` on multi). */
-export const recommendedLabels = (question: MessageQuestion): readonly string[] => {
-  if (question.recommended === undefined) return [];
-  const labels = (question.choices ?? []).map((choice) => choice.label);
-  const find = (text: string): string | undefined => labels.find((label) => label.toLowerCase() === text.trim().toLowerCase());
-  const whole = find(question.recommended);
-  if (whole !== undefined) return [whole];
-  if (question.kind !== 'multi') return [];
-  return question.recommended.split(/\s*,\s*|\s+and\s+/).map(find).filter((label): label is string => label !== undefined);
-};
+/** The labels a `Recommended:` line names on this question (`A, B and C` on multi): one implementation, in the browser-safe answer-draft model. */
+export { recommendedLabels };
 
 /* ------------------------------------------------------------------ */
 /* Registry records (raw JSON, unknown fields preserved).               */

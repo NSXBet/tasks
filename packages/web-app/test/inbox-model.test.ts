@@ -1,6 +1,6 @@
 import { buildMessageInbox, INBOX_GROUPS, messageGroup } from "@tasks/surface/inbox";
 import { describe, expect, it } from "vitest";
-import { EMPTY_DRAFT, acceptRecommended, answerPayload, draftStatus, pickChoice, recommendedLabels, recommendedText, replyLines, splitBody, typeOther, type InboxMessage, type InboxQuestion } from "../src/features/inbox/model";
+import type { InboxMessage, InboxQuestion } from "../src/features/inbox/model";
 
 const q = (over: Partial<InboxQuestion> & { key: string }): InboxQuestion => ({ kind: "single", prompt: `Prompt ${over.key}`, choices: [{ label: "Left" }, { label: "Right" }], ...over }) as InboxQuestion;
 
@@ -82,89 +82,5 @@ describe("Inbox grouping (@tasks/surface/inbox, shared with the TUI)", () => {
     expect(narrowed.rows.map((row) => row.qualifiedId)).toEqual(["beta-222222:b-1"]);
     expect(narrowed.skipped).toEqual([]);
     expect(buildMessageInbox(messages, null).skipped).toHaveLength(1);
-  });
-});
-
-describe("message bodies", () => {
-  it("splits markdown and question blocks in order; blocks in code fences stay prose; an unclosed block runs to the end", () => {
-    const body = ["Intro", "", ":::question", "Which?", "- [ ] A", ":::", "Between", "```", ":::question", "not a block", "```", ":::question-text", "Why?"].join("\n");
-    expect(splitBody(body)).toEqual([
-      { kind: "markdown", text: "Intro" },
-      { kind: "question", index: 0 },
-      { kind: "markdown", text: "Between\n```\n:::question\nnot a block\n```" },
-      { kind: "question", index: 1 },
-    ]);
-  });
-});
-
-describe("cards: picks, Other, Skip, Accept recommended", () => {
-  const single = q({ key: "q1", recommended: "Right" });
-  const multi = q({ key: "q2", kind: "multi", choices: [{ label: "A" }, { label: "B" }, { label: "C" }], recommended: "A and C" });
-  const text = { key: "q3", kind: "text", prompt: "Why?", recommended: "Because" } as InboxQuestion;
-
-  it("reads the Recommended line as labels, or as an answer of its own", () => {
-    expect(recommendedLabels(single)).toEqual(["Right"]);
-    expect(recommendedLabels(multi)).toEqual(["A", "C"]);
-    expect(recommendedText(q({ key: "q4", recommended: "Neither, wait" }))).toBe("Neither, wait");
-    expect(recommendedText(single)).toBeNull();
-  });
-
-  it("a radio replaces, a checkbox toggles, Other on a single question replaces the pick, a pick takes back a Skip", () => {
-    let draft = pickChoice(single, { ...EMPTY_DRAFT, skipped: true }, "Left", true);
-    expect(draft).toMatchObject({ picks: ["Left"], skipped: false });
-    draft = pickChoice(single, draft, "Right", true);
-    expect(draft.picks).toEqual(["Right"]);
-    draft = typeOther(single, draft, "Up");
-    expect(draft).toMatchObject({ picks: [], other: "Up" });
-    let many = pickChoice(multi, EMPTY_DRAFT, "A", true);
-    many = pickChoice(multi, many, "B", true);
-    many = pickChoice(multi, many, "A", false);
-    expect(many.picks).toEqual(["B"]);
-    expect(draftStatus(EMPTY_DRAFT)).toBe("open");
-    expect(draftStatus(many)).toBe("answered");
-    expect(draftStatus({ ...EMPTY_DRAFT, skipped: true })).toBe("skipped");
-  });
-
-  it("Accept recommended picks the named labels, or fills the text", () => {
-    expect(acceptRecommended(multi, EMPTY_DRAFT).picks).toEqual(["A", "C"]);
-    expect(acceptRecommended(text, EMPTY_DRAFT).other).toBe("Because");
-  });
-});
-
-describe("the one Send: message.answer payload", () => {
-  const questions = [q({ key: "q1" }), q({ key: "q2", kind: "multi", choices: [{ label: "A" }, { label: "B" }] }), { key: "q3", kind: "text", prompt: "Why?" } as InboxQuestion, q({ key: "q4" })];
-  const msg = { thread: "m-9", questions, unanswered: ["q1", "q2", "q3", "q4"] };
-
-  it("carries every answered card and the note; skipped and untouched cards stay out", () => {
-    const payload = answerPayload("tk-1", msg, {
-      q1: { ...EMPTY_DRAFT, picks: ["Right"] },
-      q2: { ...EMPTY_DRAFT, picks: ["A", "B"], other: "and maybe C", note: "B first" },
-      q3: { ...EMPTY_DRAFT, other: "  because  " },
-      q4: { ...EMPTY_DRAFT, skipped: true },
-    }, "Thanks");
-    expect(payload).toEqual({
-      id: "tk-1",
-      thread: "m-9",
-      answers: { q1: ["Right"], q2: ["A", "B"], q3: "because" },
-      note: "Thanks\n\nQ2 note: B first\n\nQ2 other: and maybe C",
-    });
-  });
-
-  it("Other words alone answer a choice question as text; a note alone is a reply; nothing is null", () => {
-    expect(answerPayload("tk-1", msg, { q1: { ...EMPTY_DRAFT, other: "Up" } }, "")).toEqual({ id: "tk-1", thread: "m-9", answers: { q1: "Up" } });
-    expect(answerPayload("tk-1", msg, {}, "just a note")).toEqual({ id: "tk-1", thread: "m-9", note: "just a note" });
-    expect(answerPayload("tk-1", msg, { q1: { ...EMPTY_DRAFT, skipped: true } }, "  ")).toBeNull();
-  });
-
-  it("never answers a question an earlier reply already answered", () => {
-    expect(answerPayload("tk-1", { ...msg, unanswered: ["q2"] }, { q1: { ...EMPTY_DRAFT, picks: ["Left"] } }, "")).toBeNull();
-  });
-
-  it("renders a sent reply's lines as the agent received them", () => {
-    expect(replyLines(questions, { commentId: "c", author: "yuri", at: "", answers: { q1: ["Left"], q2: "C", q3: "because" } })).toEqual([
-      { key: "q1", prompt: "Prompt q1", answer: "Left" },
-      { key: "q2", prompt: "Prompt q2", answer: "Other: C" },
-      { key: "q3", prompt: "Why?", answer: "because" },
-    ]);
   });
 });
