@@ -465,6 +465,10 @@ export const scrubDocHtml = (html: string): string =>
     return SAFE_URL.test(decoded) ? match : "";
   });
 
+/** `Bun.markdown` without a `bun-types` dependency: this module's types are read by browser-side typechecks (`@tasks/rpc/types`). */
+const markdownHtml = (text: string, options: { readonly noHtmlBlocks: boolean; readonly noHtmlSpans: boolean }): string =>
+  (globalThis as unknown as { Bun: { markdown: { html(input: string, options: object): string } } }).Bun.markdown.html(text, options);
+
 /**
  * A markdown doc as commentable blocks (09-08, D-05): `docBlocks` ranges, each
  * rendered by `Bun.markdown.html` with raw HTML blocks/spans disabled (escaped),
@@ -474,7 +478,7 @@ export const renderDocBlocks = (contents: string): readonly DocBlockHtml[] =>
   docBlocks(contents).map((block) => ({
     line: block.line,
     endLine: block.endLine,
-    html: scrubDocHtml(Bun.markdown.html(block.text, { noHtmlBlocks: true, noHtmlSpans: true })).trim(),
+    html: scrubDocHtml(markdownHtml(block.text, { noHtmlBlocks: true, noHtmlSpans: true })).trim(),
   }));
 
 /** Narrow a parsed JSON body to the string fields thread inputs need. */
