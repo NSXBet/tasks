@@ -110,7 +110,8 @@ describe("tk sync conflict flow", () => {
   it("leaves a resumable rebase; close and finish refuse until --continue re-pins", () => {
     const { repo, id, path } = worked(true);
     const out = json<{ state: string; conflict_files: string[] }>(repo, ["sync", id]);
-    expect(out).toMatchObject({ state: "conflict", conflict_files: ["shared.txt"] });
+    expect(out).toMatchObject({ state: "conflict", conflict_files: ["shared.txt"], conflict_hunks: { "shared.txt": 1 } });
+    expect(run(repo, ["sync", id]).stdout).not.toContain("\u2713");
     expect(report(repo, id).in_progress).toBe(true);
     for (const verb of [["close", id], ["finish", id, "--session", "s1"]]) {
       const refused = run(repo, verb);
@@ -118,8 +119,11 @@ describe("tk sync conflict flow", () => {
       expect(refused.stderr + refused.stdout).toContain(`tk sync ${id} --continue`);
       expect(refused.stderr + refused.stdout).toContain("--abort");
     }
-    // continue before resolving: still conflicted
-    expect(json<{ state: string }>(repo, ["sync", id, "--continue"]).state).toBe("conflict");
+    // continue before resolving: refused, naming the file and its hunks
+    const early = run(repo, ["sync", id, "--continue"]);
+    expect(early.status).not.toBe(0);
+    expect(early.stderr + early.stdout).toContain("conflict markers remain in shared.txt (1 hunk)");
+    expect(report(repo, id).in_progress).toBe(true);
     writeFileSync(join(path, "shared.txt"), "resolved\n");
     git(path, "add", "shared.txt");
     const done = json<{ state: string }>(repo, ["sync", id, "--continue"]);
@@ -127,6 +131,32 @@ describe("tk sync conflict flow", () => {
     expect(report(repo, id)).toMatchObject({ in_progress: false, behind: 0, ahead: 1 });
     expect(changeset(repo, id).base).toBe(git(repo, "rev-parse", "main"));
     expect(run(repo, ["finish", id, "--session", "s1"]).status).toBe(0);
+  });
+
+  it("--continue refuses while a staged file still holds markers or a resolved file has unstaged edits, naming the files", () => {
+    const { repo, id, path } = worked(true);
+    json(repo, ["sync", id]);
+    // staged with the markers still in it: git would go on; tk refuses
+    git(path, "add", "shared.txt");
+    const marked = run(repo, ["sync", id, "--continue"]);
+    expect(marked.status).not.toBe(0);
+    expect(marked.stderr + marked.stdout).toContain("conflict markers remain in shared.txt (1 hunk)");
+    // resolved and staged, then edited again without staging
+    writeFileSync(join(path, "shared.txt"), "resolved\n");
+    git(path, "add", "shared.txt");
+    writeFileSync(join(path, "shared.txt"), "resolved, then more\n");
+    const unstaged = run(repo, ["sync", id, "--continue"]);
+    expect(unstaged.status).not.toBe(0);
+    expect(unstaged.stderr + unstaged.stdout).toContain("unstaged changes in shared.txt");
+    expect(report(repo, id).in_progress).toBe(true);
+    git(path, "add", "shared.txt");
+    expect(json<{ state: string }>(repo, ["sync", id, "--continue"]).state).toBe("done");
+  });
+
+  it("the conflict report lists hunk counts per file", () => {
+    const { repo, id } = worked(true);
+    const out = run(repo, ["sync", id]);
+    expect(out.stdout).toContain("shared.txt (1 hunk)");
   });
 
   it("--abort restores the branch", () => {

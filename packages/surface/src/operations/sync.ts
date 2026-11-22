@@ -109,6 +109,8 @@ export interface SyncResult {
   readonly worktree: string;
   readonly behindBefore: number;
   readonly conflictFiles: readonly string[];
+  /** Conflict hunks per conflicted file (state `conflict`). */
+  readonly conflictHunks: Readonly<Record<string, number>>;
   /** The base `changeset.base` was re-pinned to (state `done`/`current`). */
   readonly base: string | null;
 }
@@ -139,19 +141,19 @@ export const syncIssueUow = async (
   if (mode === 'abort') {
     const aborted = await gitRebaseAbort(worktree, runner);
     if (!aborted.ok) throw new MessageError(`cannot abort sync of ${issue.id}: ${aborted.reason}`);
-    return { ...base, state: 'aborted', conflictFiles: [], base: null };
+    return { ...base, state: 'aborted', conflictFiles: [], conflictHunks: {}, base: null };
   }
   const outcome: RebaseOutcome = mode === 'continue'
     ? await gitRebaseContinue(worktree, where.baseBranch, runner)
     : await gitRebaseOntoBase(worktree, where.baseBranch, runner);
   if (!outcome.ok) {
-    if (outcome.kind === 'conflict') return { ...base, state: 'conflict', conflictFiles: outcome.files, base: null };
+    if (outcome.kind === 'conflict') return { ...base, state: 'conflict', conflictFiles: outcome.files, conflictHunks: outcome.hunks ?? {}, base: null };
     throw new MessageError(`cannot sync ${issue.id}: ${outcome.reason}`);
   }
   const changeset = record(issue.metadata['changeset']);
   // Nothing to rebase and the pin already matches: nothing changed. (A pin that is stale after a hand-run
   // `git rebase --continue` falls through and is re-pinned below.)
-  if (mode === 'update' && behindBefore === 0 && text(changeset?.['base']) === outcome.base) return { ...base, state: 'current', conflictFiles: [], base: outcome.base };
+  if (mode === 'update' && behindBefore === 0 && text(changeset?.['base']) === outcome.base) return { ...base, state: 'current', conflictFiles: [], conflictHunks: {}, base: outcome.base };
   // A frozen changeset (head recorded) is a closed task's snapshot; never re-pin it.
   const repin = changeset !== null && text(changeset['head']) === null;
   const next: Issue = repin
@@ -161,5 +163,5 @@ export const syncIssueUow = async (
     const saved = await uow.save(next);
     if (!saved.ok) throw new MessageError('save failed');
   }
-  return { ...base, issue: next, state: 'done', conflictFiles: [], base: outcome.base };
+  return { ...base, issue: next, state: 'done', conflictFiles: [], conflictHunks: {}, base: outcome.base };
 };

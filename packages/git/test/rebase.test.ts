@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { gitBranchStanding, gitRebaseAbort, gitRebaseContinue, gitRebaseInProgress, gitRebaseOntoBase } from "../src/index.js";
+import { countConflictHunks, gitBranchStanding, gitRebaseAbort, gitRebaseContinue, gitRebaseInProgress, gitRebaseOntoBase } from "../src/index.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -53,14 +53,27 @@ describe("rebase lifecycle", () => {
   it("leaves a conflicted rebase in progress, then continues or aborts", async () => {
     const r = repo("shared.txt");
     const out = await gitRebaseOntoBase(r.worktree, "main");
-    expect(out).toMatchObject({ ok: false, kind: "conflict", files: ["shared.txt"] });
+    expect(out).toMatchObject({ ok: false, kind: "conflict", files: ["shared.txt"], hunks: { "shared.txt": 1 } });
     expect(await gitRebaseInProgress(r.worktree)).toBe(true);
     expect(await gitRebaseOntoBase(r.worktree, "main")).toMatchObject({ ok: false, kind: "refused" });
-    expect(await gitRebaseContinue(r.worktree, "main")).toMatchObject({ ok: false, kind: "conflict" });
+    expect(await gitRebaseContinue(r.worktree, "main")).toMatchObject({ ok: false, kind: "refused", reason: expect.stringContaining("conflict markers remain in shared.txt (1 hunk)") });
     writeFileSync(join(r.worktree, "shared.txt"), "merged\n");
     git(r.worktree, "add shared.txt");
     expect(await gitRebaseContinue(r.worktree, "main")).toMatchObject({ ok: true });
     expect(await gitRebaseInProgress(r.worktree)).toBe(false);
+  });
+  it("continue refuses leftover markers (even staged) and unstaged edits, naming the files; resolved and staged goes on", async () => {
+    const r = repo("shared.txt");
+    await gitRebaseOntoBase(r.worktree, "main");
+    git(r.worktree, "add shared.txt"); // staged with the markers still in it
+    expect(await gitRebaseContinue(r.worktree, "main")).toMatchObject({ ok: false, kind: "refused", reason: expect.stringContaining("shared.txt (1 hunk)") });
+    writeFileSync(join(r.worktree, "shared.txt"), "merged\n");
+    git(r.worktree, "add shared.txt");
+    writeFileSync(join(r.worktree, "shared.txt"), "merged and edited\n");
+    expect(await gitRebaseContinue(r.worktree, "main")).toMatchObject({ ok: false, kind: "refused", reason: expect.stringContaining("unstaged changes in shared.txt") });
+    expect(await gitRebaseInProgress(r.worktree)).toBe(true);
+    git(r.worktree, "add shared.txt");
+    expect(await gitRebaseContinue(r.worktree, "main")).toMatchObject({ ok: true });
   });
   it("abort returns to the original tip", async () => {
     const r = repo("shared.txt");
@@ -74,5 +87,15 @@ describe("rebase lifecycle", () => {
     const r = repo("other.txt");
     writeFileSync(join(r.worktree, "shared.txt"), "dirty\n");
     expect(await gitRebaseOntoBase(r.worktree, "main")).toMatchObject({ ok: false, kind: "refused" });
+  });
+});
+
+describe("countConflictHunks", () => {
+  it("counts <<<<<<< ... ======= ... >>>>>>> blocks; a lone ======= outside one is prose; an unclosed block counts", () => {
+    const block = (n: number) => `<<<<<<< HEAD\nours${n}\n=======\ntheirs${n}\n>>>>>>> work\n`;
+    expect(countConflictHunks("a\n" + block(1) + "b\n" + block(2))).toBe(2);
+    expect(countConflictHunks("Title\n=======\ntext\n")).toBe(0);
+    expect(countConflictHunks("<<<<<<< HEAD\nours\n=======\ntheirs\n")).toBe(1);
+    expect(countConflictHunks("x <<<<<<< not a marker\n>>>>>>>x\n")).toBe(0);
   });
 });

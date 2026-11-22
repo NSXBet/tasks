@@ -216,9 +216,11 @@ tk worktree clean [--yes]      # prune merged, clean worktrees of closed tasks (
   `--check` it rebases `tk/<id>` onto the base tip inside the task worktree and re-pins
   `changeset.base` to that tip, so the changeset shows only the task's own work (a frozen, closed
   changeset is never re-pinned). It refuses a dirty worktree. On a conflict the rebase is left in
-  progress in the worktree with the conflicted files listed: resolve and `git add` them, then
+  progress in the worktree with the conflicted files listed, each with its hunk count (`conflict_hunks` in `--json`): resolve and `git add` them, then
   `tk sync <id> --continue` (or a hand-run `git rebase --continue` followed by `tk sync <id>`, which
-  re-pins) or `tk sync <id> --abort`. While a sync rebase is in progress `tk close` and `tk finish`
+  re-pins) or `tk sync <id> --abort`. `--continue` refuses, naming the files, while a file the rebase stopped on still holds
+  conflict markers (`<<<<<<<`, a lone `=======` between markers, `>>>>>>>`; the hunk count is printed) or has
+  unstaged changes (staging a file with markers in it does not get past the check). While a sync rebase is in progress `tk close` and `tk finish`
   refuse, naming `--continue`/`--abort`. A task whose worktree is gone still reports; updating is
   refused (`tk work <id>` recreates it). `tk finish`, `tk show` and `tk changes` print a
   `behind <base> by N commits; run tk sync <id>` line (and `behind` in `--json`) when the branch is

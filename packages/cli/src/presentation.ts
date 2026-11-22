@@ -332,14 +332,14 @@ export const formatSyncReport = (r: { readonly id: string; readonly branch: stri
   return `${head}\n${next}${r.worktree === null ? `\n${yellow("worktree is gone")}; \`tk work ${r.id}\` recreates it before an update` : ""}`;
 };
 
-export const formatSyncResult = (r: { readonly issue: Issue; readonly state: string; readonly baseBranch: string; readonly worktree: string; readonly behindBefore: number; readonly conflictFiles: readonly string[]; readonly base: string | null }): string => {
+export const formatSyncResult = (r: { readonly issue: Issue; readonly state: string; readonly baseBranch: string; readonly worktree: string; readonly behindBefore: number; readonly conflictFiles: readonly string[]; readonly conflictHunks?: Readonly<Record<string, number>>; readonly base: string | null }): string => {
   const id = r.issue.id;
   if (r.state === "current") return `${green("\u2713")} ${cyan(id)} is already up to date with ${r.baseBranch}`;
   if (r.state === "aborted") return `${green("\u2713")} aborted the sync of ${cyan(id)}; the branch is back where it was`;
   if (r.state === "done") return `${green("\u2713 Synced")} ${cyan(id)} onto ${r.baseBranch}${r.base === null ? "" : dim(` (base ${r.base.slice(0, 9)})`)}`;
   return [
     `${yellow("conflict")} syncing ${cyan(id)} onto ${r.baseBranch}; the rebase is left in progress in ${r.worktree}`,
-    ...r.conflictFiles.map((file) => `  ${file}`),
+    ...r.conflictFiles.map((file) => { const n = r.conflictHunks?.[file]; return n === undefined ? `  ${file}` : `  ${file} ${dim(`(${n} hunk${n === 1 ? "" : "s"})`)}`; }),
     `next: resolve the files and \`git add\` them, then \`git rebase --continue\` (or \`tk sync ${id} --continue\`, which also re-pins); or \`tk sync ${id} --abort\``,
   ].join("\n");
 };

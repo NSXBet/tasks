@@ -2004,7 +2004,7 @@ async function runAgentHooksSetup(args: ParsedArgs, start: string, json: boolean
     else if (command === "sync") {
       const outcome = await service.sync(args);
       if ("report" in outcome) { const r = outcome.report; value = { id: r.id, branch: r.branch, base_branch: r.baseBranch, pinned_base: r.pinnedBase, base_tip: r.baseTip, ahead: r.ahead, behind: r.behind, conflicts: r.conflicts, conflict_files: r.conflictFiles, worktree: r.worktree, in_progress: r.inProgress }; human = () => formatSyncReport(r); }
-      else { const r = outcome.result; value = { id: r.issue.id, state: r.state, base_branch: r.baseBranch, worktree: r.worktree, behind_before: r.behindBefore, conflict_files: r.conflictFiles, base: r.base }; human = () => formatSyncResult(r); }
+      else { const r = outcome.result; value = { id: r.issue.id, state: r.state, base_branch: r.baseBranch, worktree: r.worktree, behind_before: r.behindBefore, conflict_files: r.conflictFiles, conflict_hunks: r.conflictHunks, base: r.base }; human = () => formatSyncResult(r); }
     }
     else if (command === "pr") {
       const outcome = await service.pr(args, await webBase(root!));
