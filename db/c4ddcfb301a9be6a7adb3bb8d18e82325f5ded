@@ -1,0 +1,53 @@
+.github/assets/banner-hero-dark.svg
+  s_2441a4377d6c0b::t_ab835476799f64 1
+.github/assets/banner-hero-light.svg
+  s_2441a4377d6c0b::t_7a55bcb2ede6b6 1
+.github/assets/diagram-ready-dark.svg
+  s_2441a4377d6c0b::t_5502e582f988a7 1
+.github/assets/diagram-ready-light.svg
+  s_2441a4377d6c0b::t_653a3e1ce7b90e 1
+.github/assets/section-development-dark.svg
+  s_2441a4377d6c0b::t_cf53446c19f830 1
+.github/assets/section-development-light.svg
+  s_2441a4377d6c0b::t_0ce97f7e17bdbe 1
+.github/assets/section-install-dark.svg
+  s_2441a4377d6c0b::t_b17d2f3a229046 1
+.github/assets/section-install-light.svg
+  s_2441a4377d6c0b::t_a19457ef93e3fb 1
+.github/assets/section-license-dark.svg
+  s_2441a4377d6c0b::t_308e8c1967eead 1
+.github/assets/section-license-light.svg
+  s_2441a4377d6c0b::t_40c345e766c234 1
+.github/assets/section-quick-start-dark.svg
+  s_2441a4377d6c0b::t_19df28c01faa9c 1
+.github/assets/section-quick-start-light.svg
+  s_2441a4377d6c0b::t_2f7f526ca2366a 1
+.github/assets/section-what-else-it-does-dark.svg
+  s_2441a4377d6c0b::t_c29f3d34d6b70c 1
+.github/assets/section-what-else-it-does-light.svg
+  s_2441a4377d6c0b::t_88eac8f4cae415 1
+.github/assets/section-what-is-ready-dark.svg
+  s_2441a4377d6c0b::t_e50b41aa4d6857 1
+.github/assets/section-what-is-ready-light.svg
+  s_2441a4377d6c0b::t_735e7b09b9f796 1
+.github/assets/section-where-the-data-lives-dark.svg
+  s_2441a4377d6c0b::t_14dea21204f114 1
+.github/assets/section-where-the-data-lives-light.svg
+  s_2441a4377d6c0b::t_2ec5c0519aadde 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "dbc4ddcfb301a9be6a7adb3bb8d18e82325f5ded",
+  "prompts": {},
+  "sessions": {
+    "s_2441a4377d6c0b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4384f2ab-7f98-4d58-9770-d997de0f0cc5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "gtkatakura <gt.katakura@gmail.com>"
+    }
+  }
+}
