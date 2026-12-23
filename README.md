@@ -1,478 +1,204 @@
-# Tasks
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-hero-dark.svg">
+  <img src=".github/assets/banner-hero-light.svg" alt="tasks: an issue tracker that knows what you can start now. Issues depend on issues. They live in files in your repository, or in a database. In TypeScript on Bun, with files, SQLite or PostgreSQL, for macOS and Linux." width="100%">
+</picture>
 
-Local-first issue tracker with dependency chains. Inspired by [beads](https://github.com/steveyegge/beads), redesigned as a TypeScript library with pluggable storage adapters (SQLite, PostgreSQL, file-based).
+<p align="center">
+  <a href="#install"><b>Install</b></a>&nbsp;·&nbsp;
+  <a href="#quick-start"><b>Quick start</b></a>&nbsp;·&nbsp;
+  <a href="#what-is-ready"><b>What is ready</b></a>&nbsp;·&nbsp;
+  <a href="#where-the-data-lives">Where the data lives</a>&nbsp;·&nbsp;
+  <a href="#what-else-it-does">What else it does</a>&nbsp;·&nbsp;
+  <a href="#development">Development</a>&nbsp;·&nbsp;
+  <a href="#license">License</a>
+</p>
 
-## What's different from the original
+# tasks
 
-- **Library-first**: clean hexagonal architecture — domain, application ports, and swappable adapters
-- **Multiple backends**: file-based (default, git-committable JSON per issue), SQLite, and PostgreSQL
-- **Bun-native**: runs directly from TypeScript source via `bun`, no build step required for CLI
-- **Beads migration**: `tk migrate` imports a `.beads/` workspace issue-by-issue, non-destructively
+`tk` is an issue tracker for the command line. The issues live in a `.tasks/` folder of your project, or in a database, and the dependencies between them decide what you can start now. It is written in TypeScript on Bun, and inspired by [beads](https://github.com/steveyegge/beads).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/section-install-dark.svg">
+  <img src=".github/assets/section-install-light.svg" alt="Install: tasks / Homebrew, script or source" width="100%">
+</picture>
 
 ## Install
 
-Prebuilt self-contained binaries (no Bun required) for linux/darwin on arm64/x64:
+`tk` runs on macOS and Linux, on arm64 and x64.
 
-```bash
-# Homebrew (macOS and Linux)
-brew install nsxbet/tap/tasks
+| With     | Command                                                                              |
+| -------- | ------------------------------------------------------------------------------------ |
+| Homebrew | `brew install nsxbet/tap/tasks`                                                      |
+| Script   | `curl -fsSL https://raw.githubusercontent.com/NSXBet/tasks/main/install.sh \| sh`    |
+| Source   | Clone the repository and run it with [Bun](https://bun.sh) 1.3 or newer, as below    |
 
-# One-line script — latest stable release, checksum-verified
-curl -fsSL https://raw.githubusercontent.com/NSXBet/tasks/main/install.sh | sh
+The script checks the SHA-256 of the binary and puts it in `~/.local/bin/tk`. Set `TK_BIN_DIR` to choose another folder.
 
-# Nightly pre-release from every push to main
-curl -fsSL https://raw.githubusercontent.com/NSXBet/tasks/main/install.sh | sh -s -- --latest
-
-# Pinned version
-curl -fsSL https://raw.githubusercontent.com/NSXBet/tasks/main/install.sh | sh -s -- v0.3.0
+```sh
+git clone https://github.com/NSXBet/tasks.git
+cd tasks
+bun install
+alias tk="bun $PWD/packages/cli/src/tk.ts"
 ```
 
-The script installs to `~/.local/bin/tk` (override with `TK_BIN_DIR`). Later,
-`tk update` self-updates in place — or `brew upgrade nsxbet/tap/tasks` for
-Homebrew installs — and `tk update --latest` moves to the newest nightly.
+Choose the source when you need one of these:
 
-## Requirements
+- **The interfaces.** The binary has the command line only. `tk tui`, `tk web`, `tk review` and `tk skill` need a clone.
+- **The newest commands.** The latest release is 0.6.0. `tk finish`, `tk changes`, `tk pr`, `tk lease`, `tk daemon` and `tk mcp` came after it.
 
-- [Bun](https://bun.sh) 1.3+ (only for running from source; the installed binary is self-contained)
+To check the installation, run `tk --help`. `tk version` works only inside a project that has a `.tasks/` folder. In another folder it prints `No .tasks workspace found`, and so does the last line of the install script, even when the binary is in place.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/section-quick-start-dark.svg">
+  <img src=".github/assets/section-quick-start-light.svg" alt="Quick start: tasks / create, ready, close" width="100%">
+</picture>
 
 ## Quick start
 
-```bash
+Create two issues in your project, where the second one waits for the first:
+
+```console
+$ tk init
+$ tk create "Add the orders table"
+✓ Created issue tk-brs — Add the orders table
+$ tk create "Write the orders API" --deps tk-brs
+✓ Created issue tk-9p2 — Write the orders API
+$ tk ready
+○ tk-brs ● P2 Add the orders table
+$ tk close tk-brs
+✓ Closed tk-brs — Add the orders table
+$ tk ready
+○ tk-9p2 ● P2 Write the orders API
+```
+
+The IDs are random, so yours are different. The lists also print a legend, left out here.
+
+| Next                                   | Command                        |
+| -------------------------------------- | ------------------------------ |
+| Take the first ready issue             | `tk ready --claim`             |
+| Read one issue                         | `tk show <id>`                 |
+| Write a comment                        | `tk comment <id> "text"`       |
+| See what waits, and for which issue    | `tk blocked`                   |
+| See the chain of dependencies          | `tk tree`                      |
+| Read the output from a script          | `--json` or `--markdown`       |
+| Work on a project in another folder    | `tk -C <folder> ready`         |
+
+The [command reference](docs/src/content/docs/cli.md) has every command and flag.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/section-what-is-ready-dark.svg">
+  <img src=".github/assets/section-what-is-ready-light.svg" alt="What is ready: tasks / dependencies decide" width="100%">
+</picture>
+
+## What is ready
+
+An issue is ready when three things are true: its status is `open`, its defer date has passed or was never set, and every issue that blocks it is `closed`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/diagram-ready-dark.svg">
+  <img src=".github/assets/diagram-ready-light.svg" alt="Closing one issue frees the next one. Three issues form a chain: the orders table blocks the orders API, and the API blocks the orders page. At first only the table is ready, and the other two wait. After tk close on the table, the table is closed and the API is ready. The page still waits for the API. Ready means that the status is open, no defer date is ahead, and every blocker is closed." width="100%">
+</picture>
+
+`tk create "B" --deps A` and `tk dep add B A` say the same thing: A blocks B. A parent does not block its children, and an approved or archived issue still blocks until it is closed.
+
+`tk ready --claim` takes one ready issue, sets it to `in_progress` and assigns it to you in one step. When several people or agents run it at the same time on one tracker, only one gets each issue.
+
+Know these limits before you rely on the list:
+
+- **It reads 1,000 issues.** `tk ready` takes the first 1,000 issues by ID, closed ones included, and only then checks what blocks them. In a bigger tracker it can miss a ready issue or show a blocked one. Pass `--limit 100000`, and never a small limit.
+- **The order is not the priority.** The list follows the ID, which is random. For the most urgent work, ask for it: `tk ready --priority 0 --claim`.
+- **A wrong ID blocks nothing.** `tk` accepts a dependency on an issue that does not exist, without a warning.
+- **A cycle never becomes ready.** `tk` also accepts two issues that block each other.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/section-where-the-data-lives-dark.svg">
+  <img src=".github/assets/section-where-the-data-lives-light.svg" alt="Where the data lives: tasks / files, SQLite, PostgreSQL" width="100%">
+</picture>
+
+## Where the data lives
+
+| Storage          | Start it with                   | The issues are in                                          |
+| ---------------- | ------------------------------- | ---------------------------------------------------------- |
+| Files, the default | `tk init`                     | `.tasks/issues/*.json`, one file for each issue            |
+| SQLite           | `tk init --backend sqlite`      | `tasks.db`, in `.tasks/`                                       |
+| PostgreSQL       | `tk init --backend postgres`    | The database in `TASKS_DATABASE_URL`                       |
+
+The settings are in `.tasks/config.json`. `tk` looks for `.tasks/` in the current folder and then upward, until the root of the Git repository. Every worktree of a repository uses the tracker of the main checkout.
+
+To keep the issues in Git, commit `.tasks/` without the state of your machine. The events log holds your user and machine name, and it conflicts on every merge:
+
+```gitignore
+.tasks/events.*
+.tasks/.lock
+.tasks/cursors.json
+.tasks/inbox.json
+.tasks/leases.json
+.tasks/runtime.json
+.tasks/web-workspaces.json
+.tasks/activity.ndjson
+```
+
+Two branches that change different issues then merge without a conflict. Two branches that change the same issue conflict in its file. Two clones can also claim the same issue, because neither sees the other: use PostgreSQL when several machines share one tracker.
+
+`tk backup` copies the tracker. `tk switch-backend sqlite` moves the issues, comments and dependencies to another storage, but not the sprints, agents, runs or history. Read [Storage](docs/src/content/docs/cli.md#storage) before you switch.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/section-what-else-it-does-dark.svg">
+  <img src=".github/assets/section-what-else-it-does-light.svg" alt="What else it does: tasks / interfaces, review, agents" width="100%">
+</picture>
+
+## What else it does
+
+| You want to                                        | Use                                                        | Read                                                                              |
+| -------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| See a list, a board and a graph in the terminal    | `tk tui`                                                   | [Terminal UI](docs/src/content/docs/overview.md#terminal-ui)                      |
+| See them in the browser                            | `tk web`, and `tk web stop`                                | [Interfaces](docs/src/content/docs/cli.md#interfaces)                             |
+| Do each issue in its own branch and worktree       | `tk work <id>`, then `tk finish <id> --session <name>`     | [Task and review loop](docs/src/content/docs/overview.md#task--review-loop)       |
+| Read the diff of an issue, comment and approve     | `tk review <id>`                                           | [Review](docs/src/content/docs/overview.md#review)                                |
+| Plan in sprints and epics                          | `tk sprint start <name>`, `tk create "Title" -t epic`          | [Sprints](docs/src/content/docs/overview.md#sprints)                              |
+| Give coding agents the tracker as tools            | `tk mcp`, `tk onboard install`                             | [Agents](docs/src/content/docs/cli.md#agents-runs-and-leases)                     |
+| Import from beads, which stays unchanged           | `tk migrate`                                               | [Migration](docs/src/content/docs/overview.md#migration-from-beads)               |
+| Call it from TypeScript                            | A clone of the repository, because no package is on npm    | [Use it from code](docs/src/content/docs/library.md)                              |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/section-development-dark.svg">
+  <img src=".github/assets/section-development-light.svg" alt="Development: tasks / build and test" width="100%">
+</picture>
+
+## Development
+
+You need Bun 1.3 or newer. The tests import the built packages, so build first:
+
+```sh
 bun install
-
-# Run CLI directly from source
-tk init
-tk create "Fix login bug"
-tk ready --claim --json
+bun run build
+bun test packages/*/test/*.test.ts
 ```
 
-## Packages
-
-| Package | Description |
-|---------|-------------|
-| `@tasks/domain` | Pure issue model: branded types, Zod schemas, invariant validation |
-| `@tasks/application` | Use-case contracts, inbound/outbound ports |
-| `@tasks/sqlite` | SQLite adapter (Bun built-in `bun:sqlite`) |
-| `@tasks/postgres` | PostgreSQL adapter with migrations |
-| `@tasks/file` | File-based adapter — one JSON per issue, git-friendly |
-| `@tasks/workspace` | `.tasks/config.json` schema, backend resolution/inference, adapter lifecycle |
-| `@tasks/beads` | Beads migration: record decoding, parent ordering, transactional import |
-| `@tasks/cli` | `tk` CLI executable |
-| `@tasks/surface` | Host-agnostic typed command surface: JSON-in/JSON-out operations shared by the CLI and the pi/omp extension |
-| `@tasks/tui` | OpenTUI-based terminal UI: list, kanban board, dependency graph, insights |
-
-## Architecture
-
-```
-CLI / adapters (file, sqlite, postgres)
-              ↓
-      @tasks/application    ← ports define the contract
-              ↓
-        @tasks/domain       ← pure types, no IO
-```
-
-Domain never imports application or adapters. Application coordinates domain types without choosing persistence. Adapters implement application ports (`UnitOfWork`, `IssueUnitOfWork`, `MigrationPort`).
-
-## CLI usage
-
-```bash
-tk init [--prefix <p>] [--backend ...]  # Initialize .tasks/ workspace (default prefix: tk, backend: file)
-tk create <title> [opts]      # Create issue
-tk list [--status <s>]        # List issues; shorthands: --open --closed --all --ready-to-review --approved --rejected
-tk ready [--claim]            # List unblocked issues
-tk show <id>                  # Show issue details
-tk close <id>                 # Close issue
-tk update <id> [--branch <name>]  # Update fields; link the issue branch
-tk dep <id> add <target>      # Add dependency
-tk attach <id> <path>        # Attach a file path (--attach-metadata k=v,k2=v2)
-tk detach <id> <path>        # Remove an attachment
-tk tui [workspace] ['tk://route']  # Launch the terminal UI; deep-link boots into a state, e.g. 'tk://task/<id>'
-tk watch [--kinds a,b] [--ids x,y]   # Stream issue-change events as NDJSON (foreground)
-tk tree [--all] [--depth N]  # Tree view: epics, subtasks, dependency fan-out
-tk search <text>              # Full-text search
-tk review <id>                # Open the task's review (diff + comments) in the TUI
-tk export                     # Export all as JSONL
-tk update                     # Self-update the binary (--latest for nightlies, --check to inspect)
-tk agent create <name> [opts]  # Register an agent (see Agents and runs below)
-tk runs [--issue <id>] [--state <s>]  # List runs; tk run show|cancel|rerun|message <id>
-tk --help                     # Full command list
-```
-
-`tk` discovers `.tasks/` by walking upward from cwd. Use `-C DIR` to override. `--json` for structured output, `--markdown` (or `--md`) for markdown — issue lists render as `## id — title` sections separated by `---`. `--readonly` rejects mutations.
-
-### Sprints
-
-A sprint is a focus bucket: at most one sprint is `active` per workspace, and
-`tk list` can be scoped to it. Sprints are first-class records (`.tasks/sprints/`
-on the file backend, a `sprints` table elsewhere) and survive export/import.
-
-```bash
-tk sprint start "Week 34"     # Create + activate; completes any active sprint
-tk sprint start "Week 35" --carry   # ...moving its unfinished issues into the new sprint
-tk sprint add <id>            # Move an issue into the active sprint
-tk sprint remove <id>         # Move an issue back to the backlog
-tk sprint move <id> <slug>    # Move an issue into a named sprint (any status)
-tk sprint close               # Complete the active sprint; issues return to the backlog
-tk sprint list                # Active focus first, then completed sprints
-tk list --sprint active       # Scope: active | current | backlog | none | <slug>
-```
-
-Restarting a sprint enforces the single-active invariant in one transaction:
-the previous focus is marked `completed` (stamping `completed_at`) and its
-issues drop to the backlog unless `--carry` moves them forward.
-
-### Archive (icebox)
-
-Archiving hides work from default views without deleting it — "start from
-zero" while keeping everything for reference:
-
-```bash
-tk archive <id>               # Hide: status → archived, prior status kept in metadata.archivedFrom
-tk unarchive <id>             # Restore to the status it had when archived
-tk list --archived            # Show only the icebox
-tk list --all                 # Everything, archived included
-```
-
-Default `tk list`, `tk ready`, and the TUI/Web boards all exclude archived
-issues; `tk ready` never surfaces them regardless. The TUI has an `icebox`
-tab (`!` toggles sprint membership on a card); the extension exposes
-`archive`/`unarchive` and `sprint-*` ops on the `tasks` tool.
-
-### Agents and runs
-
-Agents are a registry — who can be dispatched on issues — with runs as the
-execution record of that dispatch. Agents are first-class records like sprints
-(`.tasks/agents/` on the file backend, an `agents` table elsewhere); runs
-persist alongside them. Agents are never deleted, only archived:
-
-```bash
-tk agent create <name> --description ... --owner ... --runtime ... \
-    --access ... --mode ... --instructions ... \
-    --skill <s> --env k=v          # repeatable; status starts offline
-tk agent list [--archived] [--status online|idle|offline]
-tk agent get <id>                # alias: tk agent show
-tk agent update <id> [--description ... --instructions ...]  # ≥1 flag required
-tk agent archive <id>            # stamps archivedAt (status → offline); idempotent
-tk agent unarchive <id>          # clears archivedAt; idempotent
-tk agent copy <id> --name <new-name>   # duplicate with a fresh slug
-tk agent issues <id>             # issues assigned to the agent
-```
-
-Every dispatched execution is a run: `<issueId>-run-<n>`, queued before it
-starts, carrying its message log and token/cost usage. Runs are driven by
-issue status moves — claiming an issue (`in_progress`) queues a run,
-`ready-to-review` moves it `in_review`, rejection marks it `failed`, archiving
-cancels it, closing marks it `done` — so the ledger stays true even for runs
-driven by outside tools:
-
-```bash
-tk runs                          # newest first; --issue <id> or --state <s> to filter
-tk run show <id>                 # full record incl. messages and usage
-tk run cancel <id>               # only queued|running runs; stamps closedAt
-tk run rerun <id>                # fresh queued run for the same issue (manual trigger)
-tk run message <id> <text>       # append a log message (--stdin to pipe; terminal runs reject)
-```
-
-A run is "active" only while `queued|running` — the states that may still
-change on their own. The extension receives a `run.changed` watch event
-(`kinds: run.changed`) so sessions can react to run lifecycle transitions.
-
-Watch children (`tk watch`) self-register as runtimes in `.tasks/runtime.json`
-and heartbeat on every poll tick, so `tk runtime list` shows what is actually
-alive. A deferred issue whose `--defer-until` has passed is undefered by the
-watch tick and — when it has an assigned agent — gets a queued run with
-trigger `wakeup` (once per expiry):
-
-```bash
-tk runtime list                  # live watch children + their heartbeat ages
-tk runtime activity [n]          # recent runtime events (starts, wakeups)
-tk inbox                         # runs awaiting attention, unread first
-tk inbox read <runId>            # mark a run's inbox entry read (also: archive; --all to include)
-```
-
-#### Walkthrough: the agent-dispatch loop
-
-The registry above is the setup; this is the daily loop. In a scratch
-workspace (or your own):
-
-```bash
-# 1. Register the agents that can be dispatched
-tk agent create scout --runtime claude --access project \
-    --instructions "Investigate, then report findings via run messages"
-tk agent create builder --runtime claude --access project
-
-# 2. Put an agent on an issue — the assignment is what runs record
-#    (`tk q` creates and prints just the new id)
-ID=$(tk q "Fix flaky sqlite test"); tk assign $ID scout
-
-# 3. Work the issue by moving its status; runs follow automatically
-tk update $ID --status in_progress          # → run $ID-run-1 queued
-tk runs --issue $ID                         # watch the ledger fill in
-tk run message $ID-run-1 "repro confirmed, poking storage adapter"
-tk update $ID --status ready-to-review      # → run in_review
-tk run message $ID-run-1 --stdin < driver-progress.log  # pipe a driver's log in
-tk update $ID --status closed               # → run done
-
-# 4. Audit the ledger — it outlives the work and stays tool-agnostic
-tk run show $ID-run-1                       # full record: trigger, messages, usage
-tk runs --state in_review                   # everything awaiting review
-```
-
-Each run records who (agent), why (trigger: `status-move`, `manual`,
-`wakeup`), and what happened (message log + token/cost usage) — no matter
-whether you flipped the status or an external tool did. Keep `tk watch`
-running in a pane: it registers itself as a live runtime (`tk runtime list`),
-fires wakeups for expired `--defer-until` deadlines on assigned issues, and
-feeds `run.changed` events to the extension. Anything an agent leaves in
-`in_review` surfaces in `tk inbox` until you `tk inbox read <runId>` — that
-is your review queue.
-
-### Terminal UI
-
-`tk tui` launches a full terminal UI (OpenTUI + React, alternate screen, mouse-aware):
-
-```bash
-tk tui                  # discover workspace from cwd like the CLI
-tk tui /path/to/ws      # or point it at a workspace
-```
-
-Four views (`1-4`), a persistent nav rail with live counts, and a statusbar:
-
-| View | Key | What it shows |
-|------|-----|---------------|
-| List | `1` | filter chips (`all/ready/open/wip/review/closed/mine`), glyph+priority rows, right-aligned ages, detail pane |
-| Board | `2` | kanban columns (Open / In Progress / Review / Closed, Parked when non-empty), `h/l/j/k` movement, in-place status moves (`s/r/o/d`) |
-| Graph | `3` | dependency tree centered on selection, `▲ BLOCKED BY` / `▼ BLOCKS` sections, `(cycle)` markers |
-| Insights | `4` | ready picks, blocked panel with unblock-gain, critical chain, cycles / DAG health |
-
-![List view with nav rail and detail pane](packages/tui/design/shots/list.png)
-
-![Kanban board](packages/tui/design/shots/board.png)
-
-Global surfaces: `:` command palette (fuzzy-filtered commands with keycaps), `/` search,
-`n` new issue, `?` key reference, `ctrl+c`/`ctrl+q` quit. Confirmation prompts take
-`↵`/`y` to accept, `n`/esc to cancel. Selection ↔ detail stays in sync, edits
-go through the same surface as the CLI, and the watch-poll picks up external `tk` changes live.
-
-### File attachments
-
-Issues can carry file-path attachments — references, not copies. Paths resolve
-against the current directory and are stored workspace-relative, so
-`tk create "x" --attach foo.yaml` attaches the repo-root `foo.yaml`. Attachments
-can carry metadata: inline `--attach 'docs/plan.md={"kind":"plan"}'` (repeatable)
-or a trailing `--attach-metadata kind=input,k2=v2` applying to the last path.
-`tk update <id> --attach <path>` and `--detach <path>` work ad hoc; attaching an
-existing path replaces its metadata.
-`--plan <path>` (on `create`/`update`) sets the issue's plan through the same
-system — it attaches the file with `kind: "plan"` metadata and replaces any
-prior plan attachment, leaving other attachments untouched.
-
-### Review
-
-```bash
-tk update tk-abc --branch feature/auth     # link the issue branch
-tk review tk-abc                           # open the task's diff review in the TUI
-```
-
-`tk review <id>` opens tk's own diff component (`packages/review`, vendored from Hunk and rendered with
-OpenTUI) over the task's tk-derived diff — the recorded `base...branch` range, resolved through `@tasks/git`.
-Reviewer line/file comments and their resolve state are written straight to the task record
-(`metadata.reviewThreads`) by the TUI and the web UI alike; there is no separate `hunk` binary to install and no
-sync step. Comments imported earlier by the removed Hunk sync command are carried into review threads
-automatically the first time the task's review is read.
-
-### Agent skill
-
-tk ships an LLM-facing skill — the authoritative machine docs for every op and
-flag (ops table, attachment/plan semantics, JSON contracts). Like Hunk's
-`hunk-review` skill, it is printed or installed from the CLI so guidance never
-drifts from the binary:
-
-```bash
-tk skill                     # print the full SKILL.md
-tk skill --json              # { path, skill } for programmatic loading
-tk skill path                # installed skill file location only
-tk skill --install ~/.pi/agent/skills   # copy the skill into an agent skills dir
-tk skill install --tool claude          # copy into .claude/skills (--global: ~/.claude/skills)
-```
-
-### Storage backend
-
-The backend is a `.tasks/config.json` property, resolved once per workspace — no command reads a runtime `--backend` flag; the only place `--backend` exists is `tk init`, as a convenience for writing the config instead of hand-editing it:
-
-```bash
-tk init                                          # storage.backend: "file" (default)
-tk init --backend sqlite [--filename <name>]     # storage.backend: "sqlite"
-tk init --backend postgres [--url-env <VAR>]     # storage.backend: "postgres"
-tk init --help                                   # full flag reference and examples
-```
-
-Each of those writes into `.tasks/config.json`:
-
-```json
-{ "prefix": "tk", "storage": { "backend": "file" } }
-```
-
-`storage.backend` is one of:
-
-| Backend | Config | Notes |
-|---|---|---|
-| `file` | `{ "backend": "file" }` | Default. One JSON file per issue under `.tasks/issues/`, see below. |
-| `sqlite` | `{ "backend": "sqlite", "filename"?: string }` | `filename` is relative to `.tasks/`, defaults to `tasks.db`. |
-| `postgres` | `{ "backend": "postgres", "urlEnv"?: string, "url"?: string }` | Connects via env var indirection by default (`urlEnv`, default name `TASKS_DATABASE_URL`) so connection strings never need to live in committed config. `url` is a literal fallback, discouraged for anything with credentials — `tk init` has no `--url` flag on purpose, to avoid connection strings landing in shell history. |
-
-Switching backends on an existing workspace: use `tk switch-backend <file|sqlite|postgres>` (see `tk switch-backend --help`). It reads every issue from the current backend, writes them all into the target, and only then flips `storage.backend` in `.tasks/config.json` — the old backend's data is never deleted automatically, so verify with `tk doctor`/`tk list` before cleaning it up by hand. `--dry-run` reports what would move without writing anything. A workspace with an existing `.tasks/tasks.db` but no `storage` key is treated as `sqlite` (inferred from disk, not silently defaulted to `file`), so upgrading `tk` never orphans pre-existing data; every workspace `tk init` creates from here on writes an explicit `storage.backend`.
-
-`tk export`/`tk import` also move data between backends manually (and between two entirely separate workspaces) using the same beads-compatible JSONL format: `tk -C <source> export | tk -C <target> import`. `switch-backend` is exactly that sequence, wrapped into one step that also updates the target workspace's own config.
-
-`tk where` reports the resolved backend and location without opening a connection; `tk doctor` opens it and reports health.
-
-### Migration from beads
-
-`tk migrate` imports a beads workspace into `.tasks/`:
-
-```bash
-tk migrate                       # import via `bd export --all` (default)
-tk migrate --dry-run --json      # report what would be imported, write nothing
-tk migrate --source jsonl        # read .beads/issues.jsonl instead of invoking bd
-tk migrate --on-conflict skip    # skip (default) | overwrite | fail
-tk migrate --bd /path/to/bd      # pin the beads executable
-```
-
-The source workspace is never renamed, moved, or modified, so `bd` keeps
-working against `.beads/` after migration. Beads stores issues in an embedded
-database that only `bd` can read — `.beads/issues.jsonl` is a passive
-export that is usually empty — so `bd export` is the default source and an
-empty JSONL is reported as an error rather than a successful empty migration.
-
-Migration runs in a single transaction: either every issue lands or none does.
-Issues are ordered parent-first so parent links resolve regardless of export
-order, and non-issue beads records (memories, infra beads, templates, gates)
-are *carried* — reported rather than rejected, so one memory cannot abort the
-run. `tk migrate` is idempotent; re-running skips issues already present.
-
-The JSON report accounts for every record read:
-
-| Field | Meaning |
-| `imported` / `skipped` / `overwritten` | issue outcomes |
-| `carried` | non-issue records, by line and type |
-| `rejected` | undecodable records, with line and field |
-| `detached_parents` | parent links dropped because the parent is absent |
-| `cycles` | parent cycles broken to stay persistable |
-
-If an older `tk` already renamed `.beads/` to `.tasks/`, `tk` detects the
-moved beads database and tells you how to restore it before migrating.
-
-## Agent extension (pi / omp)
-
-The repo ships as an installable extension for [pi](https://github.com/earendil-works/pi-coding-agent) and omp, exposing the full tk surface as LLM tools plus live change notifications.
-
-### Install
-
-```bash
-omp install github:NSXBet/tasks
-```
-
-omp (and pi) resolve the repo, read the `pi`/`omp` manifest keys in the root
-`package.json` — pointing at `packages/pi-extention/src/index.ts` and the
-`packages/pi-extention/skills/*/SKILL.md` skill — and copy the plugin into
-`~/.omp/plugins/`. `#ref` pins a branch, tag, or commit
-(`github:NSXBet/tasks#v1.2.0`).
-
-To install from a local checkout instead (symlinked, live for edits):
-
-```bash
-omp install /path/to/tasks/packages/pi-extention
-```
-
-Both hosts run TypeScript directly (omp is a Bun binary; pi loads `.ts`
-extensions via jiti under node), so there is no build step and no committed
-bundles. The extension sources `@tasks/surface` as a workspace dep; the watch
-child entry ships inside the surface package.
-
-To install from a local checkout instead (symlinked, live for edits):
-
-```bash
-omp install /path/to/tasks/packages/pi-extention
-```
-
-
-### Tools
-
-| Tool | Purpose |
-|---|---|
-| `tasks` | Full tk surface through one `op`-parameterized tool: `create`, `quick`, `show`, `list`, `ready`, `blocked`, `update`, `close`, `reopen`, `defer`, `claim`, `comment`, `dep-add`, `dep-remove`, `rename`, `delete`, `todo`, `todo-done`, `search`, `query`, `counts`, `stats`, `tree`, `graph`, `duplicates`, `lint`, `children`, `epic`. Returns JSON. |
-| `tasks_ready` | The unblocked backlog — call when about to run out of work. |
-| `tasks_watch_start` | Spawn a watcher child that notifies the session when issues change. Filter with `kinds` (`issue.created`, `issue.updated`, `issue.status_changed`, `issue.deleted`, `comment.created`, `ready.changed`), `ids`, `label`, `interval` (ms). |
-| `tasks_watch_status` | Active watchers with seq watermark and last event. |
-| `tasks_watch_stop` | Stop one watcher (by id) or all. |
-
-### Watching for changes
-
-The principal feature: a background process polls the workspace and steers a
-notification into the session when a subscribed event fires — the agent gets a
-follow-up turn without being prompted.
-
-```
-tasks_watch_start { "kinds": ["issue.created", "issue.status_changed"], "ids": ["tk-abc"] }
-```
-
-- Notifications arrive via `sendUserMessage(text, { deliverAs: "followUp" })` — identical primitive on pi and omp.
-- Keep subscriptions narrow (`kinds` + optional `ids`/`label`); a watcher on every update is noise.
-- Watchers die with the session; stop them explicitly with `tasks_watch_stop` when done.
-- The same stream is available in a terminal: `tk watch --kinds issue.created`.
-
-A widget bubble above the editor lists active watchers, their uptime, and the
-last event per watcher (hidden while no watchers run).
-
-### Commands
-
-| Command | Purpose |
-|---|---|
-| `/tasks` | Print current tasks — open issues in this workspace (id, title, assignee). |
-| `/tasks watch` | Show active task watchers — count, name, last event, seq watermark. |
-
-Agents drive everything through the tools; the commands are human-facing
-health checks in the composer.
-
-### Skill
-
-Installing the extension injects the `tasks` skill, which teaches agents the
-workflow above (tools-over-shell, claim/comment/close conventions, watcher
-etiquette). It loads through the same manifest mechanism as the extension
-bundle; no separate configuration.
-
-
-The file adapter (the default backend) stores each issue as an individual JSON file:
-
-```
-.tasks/
-├── meta.json                 # { "backend": "file", "version": null, "prefix": "tk" }
-├── issues/
-│   ├── tk-a3f2dd.json        # one file per issue (wire format)
-│   └── tk-c7e1ab.json
-└── history/
-    ├── tk-a3f2dd.jsonl       # append-only audit log
-    └── tk-c7e1ab.jsonl
-```
-
-Git-friendly: per-issue diffs, no binary DB files, merge conflicts scoped to individual issues.
-
-## Testing
-
-```bash
-# All tests (vitest + bun test)
-bun test packages/sqlite/test/sqlite.test.ts
-bun test packages/workspace/test/workspace.test.ts
-bun test packages/beads/test/beads.test.ts
-bun test packages/cli/test/tk.test.ts
-npx vitest run packages/file/test/file.test.ts
-npx vitest run packages/domain/test/issue.test.ts
-bun test packages/cli/test/tk.test.ts
-bun test --timeout 30000 packages/tui/test/app.test.tsx   # renderer tests (OpenTUI test-utils)
-bun packages/tui/test/smoke.ts                            # pty E2E via tmux (real binary, real storage)
-```
-
-## Credits
-
-Inspired by [beads](https://github.com/steveyegge/beads) by Steve Yegge. Restructured as a multi-adapter TypeScript library with pluggable storage.
+| Command            | What it does                                                    |
+| ------------------ | --------------------------------------------------------------- |
+| `bun run build`    | Builds every package                                            |
+| `bun run check`    | Runs `tsc` in each package                                      |
+| `bun run test:tui` | Runs the tests of the terminal interface                        |
+
+| Path                                                                 | What                                                                     |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| [`packages/domain`](packages/domain)                                 | The issue, its states and its rules                                      |
+| [`packages/application`](packages/application)                       | The ports that every storage implements                                  |
+| `packages/file`, `packages/sqlite`, `packages/postgres`              | The three storages                                                       |
+| [`packages/surface`](packages/surface)                               | The operations that every interface calls                                |
+| `packages/cli`, `packages/tui`, `packages/web`                       | The command line, the terminal interface and the browser interface       |
+| [`docs/`](docs/src/content/docs/architecture.md)                     | The documentation site: architecture, structure, tests, conventions      |
+| [`CHANGELOG.md`](CHANGELOG.md)                                       | The changes of each version. A release needs its section here            |
+| [`AGENTS.md`](AGENTS.md)                                             | Rules for contributors and their agents                                  |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/section-license-dark.svg">
+  <img src=".github/assets/section-license-light.svg" alt="License: tasks / no license file yet" width="100%">
+</picture>
+
+## License
+
+The repository has no LICENSE file, so it does not state how you may use the code.
+
+`tk` is inspired by [beads](https://github.com/steveyegge/beads), by Steve Yegge, and reads and writes its issue format. The diff viewer in `packages/review` comes from [Hunk](https://github.com/modem-dev/hunk), which is under the MIT license.
